@@ -161,9 +161,9 @@ function ChapterEditorContent({
   const [lineNumberDigits, setLineNumberDigits] = useState(1);
   const saveStatus = isSaving ? "saving" : hasChanges ? "unsaved" : "saved";
   const collaborationStatusText = collaboration
-    ? t(
+    ? (collaboration.error ?? t(
         `writing.${collaboration.status === "synced" ? "collaborationSynced" : collaboration.status === "offline" ? "collaborationOffline" : "collaborationPending"}`,
-      )
+      ))
     : undefined;
   const latestDraftRef = useRef(initialDraft);
   const latestDraftUpdatedAtRef = useRef(initialDraftUpdatedAt);
@@ -373,7 +373,7 @@ function ChapterEditorContent({
             syncDirtyStateFromEditor(editor);
             onChapterUpdate?.(updatedChapter);
           }
-          collaboration.provider.sendStateless(JSON.stringify({ type: "flush" }));
+          collaboration.flush();
         } catch {
           syncDirtyStateFromEditor(editor);
         } finally {
