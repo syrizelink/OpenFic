@@ -636,6 +636,13 @@ async def test_subagent_runner_passes_compaction_sinks_to_child_graph(
             tool_call_id="tool-call-compaction",
             request={"task": "compact child context", "input": {}},
         )
+        task = await session.get(Task, "task-1")
+        assert task is not None
+        task.context_input_tokens = 100
+        row.metadata_json = {**(row.metadata_json or {}), "token_usage": {
+            "context_input_tokens": 50, "context_length": 8000,
+        }}
+        await session.commit()
 
     emitted: list[tuple[str, dict[str, Any], str | None]] = []
     persisted_usage: list[tuple[str, dict[str, Any]]] = []
@@ -764,9 +771,11 @@ async def test_subagent_runner_passes_compaction_sinks_to_child_graph(
         child = await session.get(AgentChildRun, row.id)
         assert task is not None
         assert (task.token_input, task.token_output, task.token_cache) == (11, 3, 2)
+        assert task.context_input_tokens == 100
         assert task.cost == cost
         assert child is not None
         assert child.metadata_json["token_usage"]["cost"] == cost
+        assert child.metadata_json["token_usage"]["context_input_tokens"] == 50
     assert (
         "agent:task_usage_delta",
         {
@@ -1926,6 +1935,7 @@ async def test_subagent_runner_accumulates_parent_task_usage_and_persists_child_
         task = await session.get(Task, "task-1")
         assert task is not None
         task.cost = 0.25
+        task.context_input_tokens = 100
         await session.commit()
         row = await create_child_run(
             session,
@@ -2033,7 +2043,7 @@ async def test_subagent_runner_accumulates_parent_task_usage_and_persists_child_
     assert task.token_input == 18
     assert task.token_output == 7
     assert task.token_cache == 3
-    assert task.context_input_tokens == 18
+    assert task.context_input_tokens == 100
     assert task.cost == 0.25 + cost
     assert child is not None
     assert child.metadata_json["token_usage"] == {
