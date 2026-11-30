@@ -501,6 +501,7 @@ class SessionRunner:
                 token_output=int(normalized["token_output"]),
                 token_cache=int(normalized["token_cache"]),
                 cost=float(normalized["cost"]),
+                update_context=event_data.get("usage_kind") != "compaction",
             )
             await session.commit()
         finally:

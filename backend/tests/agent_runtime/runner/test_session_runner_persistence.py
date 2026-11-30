@@ -763,6 +763,14 @@ async def test_emit_persisted_task_usage_events_preserves_compaction_usage_kind(
     captured_events: list[tuple[str, dict]] = []
     observed: list[dict] = []
 
+    from app.storage.models.task import Task
+
+    async with isolated_db() as session:
+        task = await session.get(Task, "task_x")
+        assert task is not None
+        task.context_input_tokens = 100
+        await session.commit()
+
     async def observe_committed(name, payload):
         from app.storage.models.task import Task
 
@@ -824,7 +832,7 @@ async def test_emit_persisted_task_usage_events_preserves_compaction_usage_kind(
             "token_output": 3,
             "token_cache": 2,
             "cost": cost,
-            "context_input_tokens": 7,
+            "context_input_tokens": 100,
             "context_length": 8000,
             "usage_kind": "compaction",
         }

@@ -939,11 +939,21 @@ class SubagentRunner:
                     token_output=token_output,
                     token_cache=token_cache,
                     cost=cost,
+                    update_context=False,
                 )
                 child_row = await session.get(AgentChildRun, row.id)
                 if child_row is None:
                     raise ValueError(f"child run not found: {row.id}")
                 metadata = dict(child_row.metadata_json or {})
+                if payload.get("usage_kind") == "compaction":
+                    previous_usage = metadata.get("token_usage")
+                    previous_usage = previous_usage if isinstance(previous_usage, dict) else {}
+                    usage_snapshot["context_input_tokens"] = previous_usage.get(
+                        "context_input_tokens", 0
+                    )
+                    usage_snapshot["context_length"] = previous_usage.get(
+                        "context_length", context_length
+                    )
                 metadata["token_usage"] = usage_snapshot
                 child_row.metadata_json = metadata
                 child_row.updated_at = datetime.now(UTC)
