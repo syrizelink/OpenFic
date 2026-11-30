@@ -46,8 +46,6 @@ cd backend
 uv run pytest tests/api/test_collaboration.py tests/api/test_collaboration_document.py tests/api/test_collaboration_in_process.py tests/agent_runtime/tools/test_chapter_tools.py
 cd ../frontend
 pnpm type-check
-# 启动现有后端与前端后
-pnpm exec playwright test chapter-collaboration.spec.ts chapter-whitespace.spec.ts
 ```
 
-真实 Python/SQL 集成测试不调用 LLM：覆盖 Agent 工具写入、Revision 快照、二进制恢复及保留用户尾部修改的反向编辑。测试禁止协同逻辑创建子进程。浏览器测试覆盖双编辑器同步、光标、局部撤销、Agent 运行期间继续输入和刷新恢复。
+真实 Python/SQL 集成测试不调用 LLM：覆盖 Agent 工具写入、Revision 快照、二进制恢复及保留用户尾部修改的反向编辑。测试禁止协同逻辑创建子进程。
