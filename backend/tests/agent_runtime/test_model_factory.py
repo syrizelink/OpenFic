@@ -1,3 +1,7 @@
+import json
+
+import httpx
+import respx
 import tiktoken.load
 import tiktoken.registry
 import pytest
@@ -15,6 +19,63 @@ _ANTHROPIC_COMPATIBLE_PROVIDER_TYPES = [
     "subconscious",
     "thinkingmachines",
 ]
+
+
+@pytest.mark.parametrize("usage_every_chunk", [False, True])
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.asyncio
+async def test_stream_uses_final_cumulative_usage(
+    usage_every_chunk: bool, is_async: bool
+):
+    def usage(output: int) -> dict:
+        return {
+            "prompt_tokens": 200,
+            "completion_tokens": output,
+            "total_tokens": 200 + output,
+            "prompt_tokens_details": {"cached_tokens": 180},
+        }
+
+    chunks = []
+    for index in range(1, 4):
+        chunk = {
+            "id": "test",
+            "object": "chat.completion.chunk",
+            "choices": [{"index": 0, "delta": {"content": "a"}, "finish_reason": None}],
+        }
+        if usage_every_chunk:
+            chunk["usage"] = usage(index)
+        chunks.append(chunk)
+    if not usage_every_chunk:
+        chunks.append({"id": "test", "object": "chat.completion.chunk", "choices": [], "usage": usage(3)})
+    body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+    model = create_chat_model(ModelConfig(
+        provider_type="openai-compatible", base_url="https://gateway.example/v1",
+        api_key="test-key", model_id="test-model",
+    ))
+    with respx.mock:
+        respx.post("https://gateway.example/v1/chat/completions").mock(
+            return_value=httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+        )
+        if is_async:
+            results = [chunk async for chunk in model.astream("hi")]
+            events = [event async for event in model.astream_events("hi", version="v2")]
+            end = next(event for event in events if event["event"] == "on_chat_model_end")
+            assert end["data"]["output"].usage_metadata["input_tokens"] == 200
+            assert end["data"]["output"].usage_metadata["output_tokens"] == 3
+        else:
+            results = list(model.stream("hi"))
+
+    full = results[0]
+    for chunk in results[1:]:
+        full += chunk
+    assert full.content == "aaa"
+    assert full.usage_metadata == {
+        "input_tokens": 200,
+        "output_tokens": 3,
+        "total_tokens": 203,
+        "input_token_details": {"cache_read": 180},
+        "output_token_details": {},
+    }
 
 
 def test_to_client_model_config_excludes_internal_model_record_id():
