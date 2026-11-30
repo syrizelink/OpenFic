@@ -1,9 +1,12 @@
 from dataclasses import dataclass
+from collections.abc import AsyncIterator, Iterator
 from typing import Any, cast
 from urllib.parse import urlparse
 
 from langchain_core.language_models import LanguageModelInput
-from langchain_core.messages import BaseMessage
+from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
+from langchain_core.messages import AIMessageChunk, BaseMessage
+from langchain_core.messages.ai import UsageMetadata
 from langchain_core.runnables import Runnable
 
 from app.core.ids import generate_id
@@ -474,6 +477,52 @@ def create_chat_model(config: ModelConfig) -> Runnable[LanguageModelInput, BaseM
     )
 
     class ChatOpenAI(_ChatOpenAI):
+        def _stream(
+            self,
+            messages: list[BaseMessage],
+            stop: list[str] | None = None,
+            run_manager: CallbackManagerForLLMRun | None = None,
+            **kwargs: Any,
+        ) -> Iterator[ChatGenerationChunk]:
+            usage: UsageMetadata | None = None
+            for chunk in super()._stream(messages, stop=stop, **kwargs):
+                if isinstance(chunk.message, AIMessageChunk) and chunk.message.usage_metadata:
+                    usage = chunk.message.usage_metadata
+                    chunk.message.usage_metadata = None
+                if run_manager:
+                    run_manager.on_llm_new_token(
+                        chunk.text, chunk=chunk, logprobs=(chunk.generation_info or {}).get("logprobs")
+                    )
+                yield chunk
+            if usage is not None:
+                chunk = ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=usage))
+                if run_manager:
+                    run_manager.on_llm_new_token(chunk.text, chunk=chunk)
+                yield chunk
+
+        async def _astream(
+            self,
+            messages: list[BaseMessage],
+            stop: list[str] | None = None,
+            run_manager: AsyncCallbackManagerForLLMRun | None = None,
+            **kwargs: Any,
+        ) -> AsyncIterator[ChatGenerationChunk]:
+            usage: UsageMetadata | None = None
+            async for chunk in super()._astream(messages, stop=stop, **kwargs):
+                if isinstance(chunk.message, AIMessageChunk) and chunk.message.usage_metadata:
+                    usage = chunk.message.usage_metadata
+                    chunk.message.usage_metadata = None
+                if run_manager:
+                    await run_manager.on_llm_new_token(
+                        chunk.text, chunk=chunk, logprobs=(chunk.generation_info or {}).get("logprobs")
+                    )
+                yield chunk
+            if usage is not None:
+                chunk = ChatGenerationChunk(message=AIMessageChunk(content="", usage_metadata=usage))
+                if run_manager:
+                    await run_manager.on_llm_new_token(chunk.text, chunk=chunk)
+                yield chunk
+
         def _convert_chunk_to_generation_chunk(
             self,
             chunk: dict,
