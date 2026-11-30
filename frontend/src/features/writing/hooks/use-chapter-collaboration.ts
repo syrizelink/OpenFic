@@ -8,15 +8,17 @@ import * as Y from "yjs";
 import { apiClient, getApiBaseUrl } from "@/lib/api-client";
 
 export interface ChapterCollaboration {
-  document?: Y.Doc;
+  document: Y.Doc;
   status: "connecting" | "synced" | "pending" | "offline";
   hasPendingChanges: boolean;
   error?: string;
   flush: () => void;
 }
 
+type ChapterCollaborationState = Omit<ChapterCollaboration, "document"> & { document?: Y.Doc };
+
 export function useChapterCollaboration(chapterId: string) {
-  const [collaboration, setCollaboration] = useState<ChapterCollaboration>({
+  const [collaboration, setCollaboration] = useState<ChapterCollaborationState>({
     status: "connecting",
     hasPendingChanges: false,
     flush: () => {},
@@ -26,7 +28,7 @@ export function useChapterCollaboration(chapterId: string) {
     let provider: WebsocketProvider | undefined;
     let persistence: IndexeddbPersistence | undefined;
     const document = new Y.Doc();
-    const update = (patch: Partial<ChapterCollaboration>) => {
+    const update = (patch: Partial<ChapterCollaborationState>) => {
       if (!disposed) setCollaboration((current) => ({ ...current, ...patch }));
     };
     void (async () => {

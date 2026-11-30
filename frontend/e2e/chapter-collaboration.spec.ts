@@ -39,14 +39,8 @@ window.__vite_plugin_react_preamble_installed__ = true;
   );
   const first = await context.newPage(),
     second = await context.newPage();
-  let allowSession = () => {};
-  const sessionGate = new Promise<void>((resolve) => {
-    allowSession = resolve;
-  });
-  await first.route(`**/collaboration/chapters/${chapter.id}/session`, async (route) => {
-    await sessionGate;
-    await route.continue();
-  });
+  let holdInitialSync = true;
+  const deliverInitialSync: (() => void)[] = [];
   let holdSaveAcknowledgements = false;
   let flushCount = 0;
   await first.routeWebSocket(`**/collaboration/chapters/${chapter.id}/*`, (socket) => {
@@ -56,6 +50,10 @@ window.__vite_plugin_react_preamble_installed__ = true;
       server.send(message);
     });
     server.onMessage((message) => {
+      if (holdInitialSync && typeof message !== "string" && message[0] === 0 && message[1] === 1) {
+        deliverInitialSync.push(() => socket.send(message));
+        return;
+      }
       if (typeof message !== "string" && message[0] === 4 && holdSaveAcknowledgements) return;
       socket.send(message);
     });
@@ -68,10 +66,13 @@ window.__vite_plugin_react_preamble_installed__ = true;
     await second.goto(`/__chapter_collaboration_fixture?chapter=${chapter.id}`);
     const left = first.locator(".chapter-editor-content .ProseMirror");
     const right = second.locator(".chapter-editor-content .ProseMirror");
-    await expect(left).toContainText("Sunny morning");
-    await expect(left).toHaveAttribute("contenteditable", "false");
+    await expect.poll(() => deliverInitialSync.length).toBeGreaterThan(0);
+    await expect(first.getByRole("status", { name: "Loading", exact: true })).toBeVisible();
+    await expect(left).toHaveCount(0);
     await expect(first.getByText("正在连接协同文档", { exact: false })).toHaveCount(0);
-    allowSession();
+    holdInitialSync = false;
+    deliverInitialSync.splice(0).forEach((deliver) => deliver());
+    await expect(left).toContainText("Sunny morning");
     await expect(right).toContainText("Sunny morning");
     await first.getByRole("button", { name: "Toggle Agent running" }).click();
     await expect(left).toHaveAttribute("contenteditable", "true");
@@ -136,7 +137,6 @@ window.__vite_plugin_react_preamble_installed__ = true;
     expect(errors).toEqual([]);
     await first.screenshot({ path: "/tmp/openfic-collaboration.png", fullPage: true });
   } finally {
-    allowSession();
     await first.close();
     await second.close();
     await request.patch(`${api}/settings`, { data: { human_ai_collaboration: false } });

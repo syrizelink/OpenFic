@@ -116,7 +116,7 @@ function ChapterEditorContent({
 }: ChapterEditorContentProps) {
   const isCollaborative = collaboration !== undefined;
   const sharedDocument = collaboration?.document;
-  const isAgentLocked = isCollaborative ? !sharedDocument : agentLocked;
+  const isAgentLocked = !isCollaborative && agentLocked;
   const flushCollaboration = collaboration?.flush;
   const { t } = useTranslation();
   const { mutateAsync: updateChapter } = useUpdateChapter();
@@ -170,8 +170,8 @@ function ChapterEditorContent({
   const baseUpdatedAtRef = useRef(chapter.updatedAt);
 
   const showLockedToast = useMemo(
-    () => (isCollaborative ? () => {} : createToastThrottler(t("writing.agentLockedChapterEdit"))),
-    [isCollaborative, t],
+    () => createToastThrottler(t("writing.agentLockedChapterEdit")),
+    [t],
   );
   const rejectedContentRef = useRef<string | null>(null);
 
@@ -747,11 +747,8 @@ function ChapterEditorContent({
     : undefined;
   let saveMessage = "";
   if (collaboration?.error) saveMessage = collaboration.error;
-  else if (collaboration?.status === "offline") {
-    saveMessage = t(
-      sharedDocument ? "writing.collaborationOffline" : "writing.collaborationUnavailable",
-    );
-  } else if (isSaving) saveMessage = t("writing.saving");
+  else if (collaboration?.status === "offline") saveMessage = t("writing.collaborationOffline");
+  else if (isSaving) saveMessage = t("writing.saving");
   else if (hasChanges) saveMessage = t("writing.unsavedChanges");
   else if (collaboration?.status === "pending") saveMessage = t("writing.collaborationPending");
   else if (collaboration?.status === "synced") saveMessage = t("writing.collaborationSynced");
@@ -858,6 +855,18 @@ function ChapterEditorContent({
   );
 }
 
+function ChapterEditorLoading() {
+  return (
+    <Flex
+      align="center"
+      justify="center"
+      style={{ flex: 1, minHeight: 0, height: "100%" }}
+    >
+      <Spinner size={18} />
+    </Flex>
+  );
+}
+
 export function ChapterEditor({
   chapterId,
   onCloseTab,
@@ -950,15 +959,7 @@ export function ChapterEditor({
   }
 
   if (shouldShowWritingEditorLoading(data) || !editorSettings) {
-    return (
-      <Flex
-        align="center"
-        justify="center"
-        style={{ flex: 1, minHeight: 0, height: "100%" }}
-      >
-        <Spinner size={18} />
-      </Flex>
-    );
+    return <ChapterEditorLoading />;
   }
 
   if (editorSettings.humanAiCollaboration) {
@@ -1054,12 +1055,21 @@ function CollaborativeChapterEditor(
 function ConnectedChapterEditor(
   props: Omit<ChapterEditorContentProps, "workingCopy" | "collaboration">,
 ) {
+  const { t } = useTranslation();
   const collaboration = useChapterCollaboration(props.chapter.id);
+  const { document } = collaboration;
+  if (!document) {
+    if (collaboration.status !== "offline") return <ChapterEditorLoading />;
+    return (
+      <Flex p="5">
+        <Text role="status">{collaboration.error ?? t("writing.collaborationUnavailable")}</Text>
+      </Flex>
+    );
+  }
   return (
     <ChapterEditorWorkingCopy
-      key={collaboration.document ? "shared" : "preview"}
       {...props}
-      collaboration={collaboration}
+      collaboration={{ ...collaboration, document }}
     />
   );
 }
