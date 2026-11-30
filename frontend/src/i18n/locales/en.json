@@ -425,7 +425,7 @@
     "agentLockedChapterEdit": "The Agent is running, so chapters cannot be edited right now",
     "agentLockedNoteEdit": "The Agent is running, so notes cannot be edited right now",
     "titlePlaceholder": "Chapter title",
-    "collaborationConnecting": "Connecting to shared document…",
+    "collaborationUnavailable": "Could not connect to the shared document. Reconnecting…",
     "collaborationSynced": "Collaboration · synced",
     "collaborationPending": "Collaboration · saving",
     "collaborationOffline": "Reconnecting; local changes are retained",

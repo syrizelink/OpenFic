@@ -39,6 +39,27 @@ window.__vite_plugin_react_preamble_installed__ = true;
   );
   const first = await context.newPage(),
     second = await context.newPage();
+  let allowSession = () => {};
+  const sessionGate = new Promise<void>((resolve) => {
+    allowSession = resolve;
+  });
+  await first.route(`**/collaboration/chapters/${chapter.id}/session`, async (route) => {
+    await sessionGate;
+    await route.continue();
+  });
+  let holdSaveAcknowledgements = false;
+  let flushCount = 0;
+  await first.routeWebSocket(`**/collaboration/chapters/${chapter.id}/*`, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      if (typeof message !== "string" && message[0] === 4) flushCount += 1;
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      if (typeof message !== "string" && message[0] === 4 && holdSaveAcknowledgements) return;
+      socket.send(message);
+    });
+  });
   const errors: string[] = [];
   first.on("pageerror", (e) => errors.push(e.message));
   second.on("pageerror", (e) => errors.push(e.message));
@@ -48,9 +69,13 @@ window.__vite_plugin_react_preamble_installed__ = true;
     const left = first.locator(".chapter-editor-content .ProseMirror");
     const right = second.locator(".chapter-editor-content .ProseMirror");
     await expect(left).toContainText("Sunny morning");
+    await expect(left).toHaveAttribute("contenteditable", "false");
+    await expect(first.getByText("正在连接协同文档", { exact: false })).toHaveCount(0);
+    allowSession();
     await expect(right).toContainText("Sunny morning");
     await first.getByRole("button", { name: "Toggle Agent running" }).click();
     await expect(left).toHaveAttribute("contenteditable", "true");
+    await expect(first.getByText("协同编辑 · 已同步")).toBeVisible();
     await left.click();
     await first.keyboard.press("Control+End");
     await first.keyboard.insertText(" and bells");
@@ -64,17 +89,38 @@ window.__vite_plugin_react_preamble_installed__ = true;
     await expect
       .poll(async () => (await (await request.get(`${api}/chapters/${chapter.id}`)).json()).content)
       .toBe("Rain instead. Sunny morning\nThe end and bells ring");
+    // Delay the acknowledgement to exercise both save controls with an unconfirmed edit.
+    holdSaveAcknowledgements = true;
+    await first.keyboard.press("Backspace");
+    await expect(first.getByText("协同编辑 · 正在保存")).toBeVisible();
+    const beforeAutoSave = flushCount;
+    await expect.poll(() => flushCount).toBeGreaterThan(beforeAutoSave);
+    await expect
+      .poll(async () => (await (await request.get(`${api}/chapters/${chapter.id}`)).json()).content)
+      .toBe("Rain instead. Sunny morning\nThe end and bells rin");
+    const beforeManualSave = flushCount;
+    holdSaveAcknowledgements = false;
+    await first.keyboard.press("Control+s");
+    await expect.poll(() => flushCount, { timeout: 2000 }).toBeGreaterThan(beforeManualSave);
+    await expect(first.getByText("协同编辑 · 已同步")).toBeVisible();
+    await first.keyboard.insertText("g");
     await second.keyboard.press("Control+z");
     await expect(left).not.toContainText("Rain instead.");
     await expect(left).toContainText("and bells ring");
     await expect
       .poll(async () => (await (await request.get(`${api}/chapters/${chapter.id}`)).json()).content)
       .toBe("Sunny morning\nThe end and bells ring");
+    const title = first.locator('.chapter-editor-content input[type="text"]');
+    await title.fill("Renamed while Agent runs");
+    await expect
+      .poll(async () => (await (await request.get(`${api}/chapters/${chapter.id}`)).json()).title)
+      .toBe("Renamed while Agent runs");
     await first.reload();
     await expect(first.locator(".ProseMirror")).toContainText("and bells ring");
     // Pending CRDT edits survive an offline interval and converge on reconnect.
-    await context.setOffline(true);
     const reloaded = first.locator(".chapter-editor-content .ProseMirror");
+    await expect(reloaded).toHaveAttribute("contenteditable", "true");
+    await context.setOffline(true);
     await reloaded.click();
     await first.keyboard.press("Control+End");
     await first.keyboard.insertText(" offline");
@@ -90,6 +136,7 @@ window.__vite_plugin_react_preamble_installed__ = true;
     expect(errors).toEqual([]);
     await first.screenshot({ path: "/tmp/openfic-collaboration.png", fullPage: true });
   } finally {
+    allowSession();
     await first.close();
     await second.close();
     await request.patch(`${api}/settings`, { data: { human_ai_collaboration: false } });

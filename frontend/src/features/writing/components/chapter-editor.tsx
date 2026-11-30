@@ -111,9 +111,12 @@ function ChapterEditorContent({
   onSelectionChange,
   addSelectionToConversationRef,
 }: ChapterEditorContentProps) {
-  const isAgentLocked = collaboration ? !collaboration.ready : agentLocked;
+  const isCollaborative = collaboration !== undefined;
+  const sharedDocument = collaboration?.document;
+  const isAgentLocked = isCollaborative ? !sharedDocument : agentLocked;
+  const flushCollaboration = collaboration?.flush;
   const { t } = useTranslation();
-  const updateMutation = useUpdateChapter();
+  const { mutateAsync: updateChapter } = useUpdateChapter();
   const { containerRef, scrollbarProps } = useScrollbarAutoHide();
   const editorContentRef = useRef<HTMLDivElement>(null);
   const initialScrollTopRef = useRef(scrollTop);
@@ -153,18 +156,19 @@ function ChapterEditorContent({
     isChapterEditorDraftDirty(lastSavedDraftRef.current, initialDraft),
   );
   const [isSaving, setIsSaving] = useState(false);
+  const savingTitleRef = useRef(false);
+  const hasUnsavedChanges = hasChanges || (collaboration?.hasPendingChanges ?? false);
   const [findReplaceMode, setFindReplaceMode] = useState<"closed" | "find" | "replace">("closed");
   const [wordCount, setWordCount] = useState(() => wordsCount(initialDraft.content));
   const [lineNumberDigits, setLineNumberDigits] = useState(1);
-  const saveStatus = isSaving ? "saving" : hasChanges ? "unsaved" : "saved";
   const latestDraftRef = useRef(initialDraft);
   const latestDraftUpdatedAtRef = useRef(initialDraftUpdatedAt);
   const hasChangesRef = useRef(isChapterEditorDraftDirty(lastSavedDraftRef.current, initialDraft));
   const baseUpdatedAtRef = useRef(chapter.updatedAt);
 
   const showLockedToast = useMemo(
-    () => createToastThrottler(t("writing.agentLockedChapterEdit")),
-    [t],
+    () => (isCollaborative ? () => {} : createToastThrottler(t("writing.agentLockedChapterEdit"))),
+    [isCollaborative, t],
   );
   const rejectedContentRef = useRef<string | null>(null);
 
@@ -234,10 +238,10 @@ function ChapterEditorContent({
       latestDraftUpdatedAtRef.current = getNextWritingWorkingCopyTimestamp(
         latestDraftUpdatedAtRef.current,
       );
-      if (!collaboration)
+      if (!isCollaborative)
         persistWorkingCopy(draft, baseUpdatedAtRef.current, latestDraftUpdatedAtRef.current);
     },
-    [persistWorkingCopy, collaboration],
+    [persistWorkingCopy, isCollaborative],
   );
 
   const updateDirtyState = useCallback(
@@ -246,7 +250,7 @@ function ChapterEditorContent({
         title: nextTitle,
         content: htmlToNewlines(nextHtmlContent),
       });
-      const isDirty = collaboration
+      const isDirty = isCollaborative
         ? lastSavedDraftRef.current.title !== nextDraft.title
         : isChapterEditorDraftDirty(lastSavedDraftRef.current, nextDraft);
       latestDraftRef.current = nextDraft;
@@ -257,7 +261,7 @@ function ChapterEditorContent({
       }
       return { draft: nextDraft, isDirty };
     },
-    [persistDraft, collaboration],
+    [persistDraft, isCollaborative],
   );
 
   const syncDirtyStateFromEditor = useCallback(
@@ -278,35 +282,30 @@ function ChapterEditorContent({
           onFind: openFind,
           onReplace: openReplace,
           onSave: () => {
-            if (isAgentLocked) {
-              showLockedToast();
-              return;
-            }
             window.dispatchEvent(new Event(MANUAL_SAVE_EVENT));
           },
         },
       }),
-    [isAgentLocked, openFind, openReplace, showLockedToast, t],
+    [openFind, openReplace, t],
   );
   const initialContentRef = useRef(
     initialDraft.content ? newlinesToHtml(initialDraft.content, true) : "",
   );
 
   const editor = useEditor({
-    extensions: collaboration
+    extensions: sharedDocument
       ? [
           ...editorExtensions.filter(
             (extension) => extension.name !== "undoRedo" && extension.name !== "history",
           ),
-          Collaboration.configure({ document: collaboration.document }),
+          Collaboration.configure({ document: sharedDocument }),
         ]
       : editorExtensions,
     editable: !isAgentLocked,
-    content: collaboration ? undefined : initialContentRef.current,
+    content: sharedDocument ? undefined : initialContentRef.current,
     parseOptions: { preserveWhitespace: "full" },
     onUpdate: ({ editor }) => {
       if (isAgentLocked) return;
-      collaboration?.markPending();
       syncDirtyStateFromEditor(editor);
       setLineNumberDigits(getLineNumberDigits(editor.state.doc.childCount));
       setWordCount(wordsCount(editor.getText()));
@@ -350,25 +349,25 @@ function ChapterEditorContent({
         return;
       }
 
-      if (collaboration) {
+      if (flushCollaboration) {
+        flushCollaboration();
+        const titleToSave = titleRef.current;
+        if (titleToSave === lastSavedDraftRef.current.title || savingTitleRef.current) return;
+        savingTitleRef.current = true;
         setIsSaving(true);
         try {
-          if (titleRef.current !== lastSavedDraftRef.current.title) {
-            const updatedChapter = await updateMutation.mutateAsync({
-              chapterId: chapter.id,
-              data: { title: titleRef.current },
-            });
-            lastSavedDraftRef.current = createChapterEditorDraft({
-              title: updatedChapter.title,
-              content: editor.getText({ blockSeparator: "\n" }),
-            });
-            syncDirtyStateFromEditor(editor);
-            onChapterUpdate?.(updatedChapter);
-          }
-          collaboration.flush();
+          const updatedChapter = await updateChapter({
+            chapterId: chapter.id,
+            data: { title: titleToSave },
+          });
+          lastSavedDraftRef.current = { ...lastSavedDraftRef.current, title: updatedChapter.title };
+          baseUpdatedAtRef.current = updatedChapter.updatedAt;
+          syncDirtyStateFromEditor(editor);
+          onChapterUpdate?.(updatedChapter);
         } catch {
           syncDirtyStateFromEditor(editor);
         } finally {
+          savingTitleRef.current = false;
           setIsSaving(false);
         }
         return;
@@ -389,7 +388,7 @@ function ChapterEditorContent({
       setIsSaving(true);
       try {
         persistWorkingCopy(draftToSave, baseUpdatedAtRef.current, draftUpdatedAt);
-        const updatedChapter = await updateMutation.mutateAsync({
+        const updatedChapter = await updateChapter({
           chapterId: chapter.id,
           data: {
             title: draftToSave.title,
@@ -418,14 +417,14 @@ function ChapterEditorContent({
     },
     [
       chapter.id,
-      collaboration,
+      flushCollaboration,
       editor,
       isAgentLocked,
       onChapterUpdate,
       showLockedToast,
       syncDirtyStateFromEditor,
       t,
-      updateMutation,
+      updateChapter,
       clearWorkingCopy,
       persistWorkingCopy,
       showContentLimitToast,
@@ -508,12 +507,12 @@ function ChapterEditorContent({
 
   useEffect(() => {
     if (!editor) return;
-    editor.setEditable(!isAgentLocked);
+    editor.setEditable(!isAgentLocked, false);
   }, [editor, isAgentLocked]);
 
   useEffect(() => {
     return () => {
-      if (hasChangesRef.current && !collaboration) {
+      if (hasChangesRef.current && !isCollaborative) {
         persistWorkingCopy(
           latestDraftRef.current,
           baseUpdatedAtRef.current,
@@ -521,12 +520,12 @@ function ChapterEditorContent({
         );
       }
     };
-  }, [persistWorkingCopy, collaboration]);
+  }, [persistWorkingCopy, isCollaborative]);
 
   useEffect(() => {
     if (
       !editor ||
-      collaboration ||
+      isCollaborative ||
       hasChanges ||
       !isRemoteWritingEntityNewer(chapter.updatedAt, baseUpdatedAtRef.current)
     ) {
@@ -564,7 +563,7 @@ function ChapterEditorContent({
     }
   }, [
     editor,
-    collaboration,
+    isCollaborative,
     chapter.title,
     chapter.content,
     chapter.id,
@@ -575,7 +574,7 @@ function ChapterEditorContent({
   ]);
 
   useEffect(() => {
-    if (!collaboration || titleRef.current !== lastSavedDraftRef.current.title) return;
+    if (!isCollaborative || titleRef.current !== lastSavedDraftRef.current.title) return;
     if (isRemoteWritingEntityNewer(chapter.updatedAt, baseUpdatedAtRef.current)) {
       titleRef.current = chapter.title;
       lastSavedDraftRef.current = { ...lastSavedDraftRef.current, title: chapter.title };
@@ -583,11 +582,11 @@ function ChapterEditorContent({
       setTitle(chapter.title);
       updateTabTitle(chapter.id, chapter.title);
     }
-  }, [collaboration, chapter.title, chapter.updatedAt, chapter.id, updateTabTitle]);
+  }, [isCollaborative, chapter.title, chapter.updatedAt, chapter.id, updateTabTitle]);
 
   useAutoSave({
     onSave: handleSave,
-    hasChanges,
+    hasChanges: hasUnsavedChanges,
     enabled: !isAgentLocked,
     interval: 3000,
   });
@@ -743,6 +742,17 @@ function ChapterEditorContent({
   const lineNumberWidthStyle = showLineNumbers
     ? ({ "--editor-line-number-width": lineNumberWidth } as React.CSSProperties)
     : undefined;
+  let saveMessage = "";
+  if (collaboration?.error) saveMessage = collaboration.error;
+  else if (collaboration?.status === "offline") {
+    saveMessage = t(
+      sharedDocument ? "writing.collaborationOffline" : "writing.collaborationUnavailable",
+    );
+  } else if (isSaving) saveMessage = t("writing.saving");
+  else if (hasChanges) saveMessage = t("writing.unsavedChanges");
+  else if (collaboration?.status === "pending") saveMessage = t("writing.collaborationPending");
+  else if (collaboration?.status === "synced") saveMessage = t("writing.collaborationSynced");
+  else if (!collaboration) saveMessage = t("writing.saved");
 
   return (
     <Box
@@ -756,8 +766,8 @@ function ChapterEditorContent({
       <EditorToolbar
         editor={editor}
         onSave={handleSave}
-        isSaving={saveStatus === "saving"}
-        hasChanges={hasChanges}
+        isSaving={isSaving}
+        hasChanges={hasUnsavedChanges}
         isAgentLocked={isAgentLocked}
         onLockedAction={showLockedToast}
         onOpenFind={openFind}
@@ -855,14 +865,7 @@ function ChapterEditorContent({
           size="1"
           color="gray"
         >
-          {collaboration &&
-            (collaboration.error ??
-              t(
-                `writing.${collaboration.status === "synced" ? "collaborationSynced" : collaboration.status === "offline" ? "collaborationOffline" : "collaborationPending"}`,
-              ))}
-          {!collaboration && saveStatus === "saving" && t("writing.saving")}
-          {!collaboration && saveStatus === "saved" && t("writing.saved")}
-          {!collaboration && saveStatus === "unsaved" && t("writing.unsavedChanges")}
+          {saveMessage}
         </Text>
       </Flex>
     </Box>
@@ -1025,16 +1028,10 @@ function CollaborativeChapterEditor(
 function ConnectedChapterEditor(
   props: Omit<ChapterEditorContentProps, "workingCopy" | "collaboration">,
 ) {
-  const { t } = useTranslation();
-  const { collaboration, error } = useChapterCollaboration(props.chapter.id);
-  if (!collaboration)
-    return (
-      <Flex p="5">
-        <Text>{error ?? t("writing.collaborationConnecting")}</Text>
-      </Flex>
-    );
+  const collaboration = useChapterCollaboration(props.chapter.id);
   return (
     <ChapterEditorWorkingCopy
+      key={collaboration.document ? "shared" : "preview"}
       {...props}
       collaboration={collaboration}
     />
