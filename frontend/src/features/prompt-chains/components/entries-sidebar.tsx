@@ -307,10 +307,11 @@ const EntryItem = React.forwardRef<HTMLDivElement, EntryItemProps>(
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
       id: entry.id || "",
     });
+    const [isHovered, setIsHovered] = useState(false);
 
     const style = {
       transform: CSS.Transform.toString(transform),
-      transition,
+      transition: [transition, "background-color 0.15s ease"].filter(Boolean).join(", "),
       opacity: isDragging ? 0.5 : 1,
     };
 
@@ -334,7 +335,11 @@ const EntryItem = React.forwardRef<HTMLDivElement, EntryItemProps>(
         style={{
           ...style,
           borderBottom: "1px solid var(--gray-a5)",
-          background: isSelected ? "var(--accent-a3)" : "transparent",
+          backgroundColor: isSelected
+            ? "var(--accent-a3)"
+            : !isDragging && isHovered
+              ? "var(--theme-list-hover-background)"
+              : "transparent",
           cursor: "pointer",
           width: "100%",
           minWidth: 0,
@@ -345,6 +350,8 @@ const EntryItem = React.forwardRef<HTMLDivElement, EntryItemProps>(
           WebkitTouchCallout: "none",
           WebkitTapHighlightColor: "transparent",
         }}
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
         onContextMenu={(e) => e.preventDefault()}
         onClick={onSelect}
       >

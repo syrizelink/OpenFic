@@ -111,10 +111,15 @@
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
   contain: layout style;
+  transition: background-color 0.15s ease;
 }
 
 .characters-list-item[data-state="selected"] {
   background: var(--accent-a3);
+}
+
+.characters-list-item[data-state="idle"]:hover {
+  background: var(--theme-list-hover-background);
 }
 
 .characters-list-item-row {

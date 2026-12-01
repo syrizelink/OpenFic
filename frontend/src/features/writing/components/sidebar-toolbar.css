@@ -4,6 +4,16 @@
   flex-shrink: 0;
 }
 
+.chapter-sidebar-toolbar button:not(:disabled, [data-disabled]),
+.chapter-sidebar-toolbar button:not(:disabled, [data-disabled]) * {
+  cursor: pointer !important;
+}
+
+.chapter-sidebar-toolbar button:is(:disabled, [data-disabled]),
+.chapter-sidebar-toolbar button:is(:disabled, [data-disabled]) * {
+  cursor: not-allowed !important;
+}
+
 .radix-themes .chapter-sidebar-toolbar-actions .rt-BaseButton:disabled {
   background-color: transparent;
 }

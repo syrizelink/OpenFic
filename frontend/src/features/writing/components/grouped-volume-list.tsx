@@ -88,6 +88,14 @@ const EMPTY_DRAG_ORDER_MAP: Readonly<Record<string, number>> = Object.freeze({})
 const VIRTUOSO_FALLBACK_MEASURE_HEIGHT = 1;
 const CHAPTER_LIST_VIRTUAL_OVERSCAN = 320;
 
+function isLastChapterInVolume(items: GroupedVolumeListItem[], index: number): boolean {
+  const item = items[index];
+  if (!item || item.type !== "chapter") return false;
+
+  const nextItem = items[index + 1];
+  return !nextItem || nextItem.type !== "chapter" || nextItem.volumeId !== item.volumeId;
+}
+
 function assignForwardedRef<T>(ref: ForwardedRef<T>, value: T | null) {
   if (typeof ref === "function") {
     ref(value);
@@ -482,6 +490,12 @@ export function GroupedVolumeList({
     () => (activeChapterId ? (listModel.chapterById.get(activeChapterId) ?? null) : null),
     [activeChapterId, listModel.chapterById],
   );
+  const activeChapterScrollIndex = activeChapter
+    ? listModel.getChapterScrollIndex(activeChapter.id)
+    : undefined;
+  const isActiveChapterLastInVolume =
+    activeChapterScrollIndex !== undefined &&
+    isLastChapterInVolume(listModel.items, activeChapterScrollIndex);
   const structureSignature = useMemo(
     () => getGroupedVolumeListStructureSignature(volumes, expandedVolumeIds),
     [expandedVolumeIds, volumes],
@@ -1274,6 +1288,8 @@ export function GroupedVolumeList({
         return <VirtuosoFallbackMeasuredItem />;
       }
 
+      const isLastInVolume = isLastChapterInVolume(listModel.items, index);
+
       if (row.type === "empty") {
         return (
           <Box
@@ -1310,6 +1326,7 @@ export function GroupedVolumeList({
           <DraggableChapterListItem
             chapter={row.chapter}
             isActive={currentChapterId === row.chapter.id}
+            isLastInVolume={isLastInVolume}
             isDragSource={activeChapterId === row.chapter.id}
             isDragActive={dragState !== null}
             dragOffset={dragOffset}
@@ -1324,6 +1341,7 @@ export function GroupedVolumeList({
       return (
         <ChapterListItem
           chapter={row.chapter}
+          isLastInVolume={isLastInVolume}
           isActive={
             isSelectMode
               ? selectedChapterIds.has(row.chapter.id)
@@ -1370,6 +1388,12 @@ export function GroupedVolumeList({
     (groupIndex: number) => {
       const volume = volumes[groupIndex];
       if (!volume) return <VirtuosoFallbackMeasuredItem />;
+      const previousVolume = volumes[groupIndex - 1];
+      const hasTopBorder = Boolean(
+        previousVolume &&
+        expandedVolumeIds.has(previousVolume.id) &&
+        previousVolume.chapters.length > 0,
+      );
 
       return (
         <VolumeHeader
@@ -1377,6 +1401,7 @@ export function GroupedVolumeList({
           isExpanded={expandedVolumeIds.has(volume.id)}
           isRenaming={renamingVolumeId === volume.id}
           isFirst={groupIndex === 0}
+          hasTopBorder={hasTopBorder}
           isLast={groupIndex === volumes.length - 1}
           canDelete={canDeleteVolume}
           isAgentLocked={isAgentLocked}
@@ -1449,6 +1474,7 @@ export function GroupedVolumeList({
               <DraggableChapterListItem
                 chapter={activeChapter}
                 isActive={currentChapterId === activeChapter.id}
+                isLastInVolume={isActiveChapterLastInVolume}
                 isDragOverlay
                 summaryStatus={summaryStatusMap[activeChapter.id]?.status}
                 summaryIsStale={summaryStatusMap[activeChapter.id]?.isStale}

@@ -306,7 +306,7 @@
     "deleteChapterFailed": "Failed to delete chapter. Please try again.",
     "search": "Search chapters",
     "searchPlaceholder": "Enter chapter name...",
-    "contentSearchPlaceholder": "Search chapter content...",
+    "contentSearchPlaceholder": "Search titles or content...",
     "searching": "Searching...",
     "searchResultSummary": "Found {{matches}} results across {{items}} items",
     "expandAll": "Expand all",

@@ -64,6 +64,7 @@ export function RightSidebarTabs(props: RightSidebarTabsProps) {
   const { t } = useTranslation();
   const listRef = useRef<HTMLDivElement>(null);
   const previousTabIdsRef = useRef(new Set(props.tabs.map((tab) => tab.id)));
+  const previousTabOrderRef = useRef(props.tabs.map((tab) => tab.id));
   const previousActiveIdRef = useRef<string | undefined>(undefined);
   const [draggedTab, setDraggedTab] = useState<SidebarTab | null>(null);
   const [contextMenu, setContextMenu] = useState<{ tabId: string; x: number; y: number } | null>(
@@ -71,6 +72,10 @@ export function RightSidebarTabs(props: RightSidebarTabsProps) {
   );
   const handleCloseContextMenu = useCallback(() => setContextMenu(null), []);
   const DragIcon = draggedTab ? TAB_ICONS[draggedTab.kind] : null;
+  const isReordering =
+    props.tabs.length === previousTabOrderRef.current.length &&
+    props.tabs.every((tab) => previousTabIdsRef.current.has(tab.id)) &&
+    props.tabs.some((tab, index) => tab.id !== previousTabOrderRef.current[index]);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -134,6 +139,7 @@ export function RightSidebarTabs(props: RightSidebarTabsProps) {
       revealActiveTab();
     }
     previousTabIdsRef.current = new Set(props.tabs.map((tab) => tab.id));
+    previousTabOrderRef.current = props.tabs.map((tab) => tab.id);
     previousActiveIdRef.current = props.activeId;
   }, [props.activeId, props.tabs, revealActiveTab]);
 
@@ -236,6 +242,7 @@ export function RightSidebarTabs(props: RightSidebarTabsProps) {
                     key={tab.id}
                     tab={tab}
                     index={index}
+                    isReordering={isReordering}
                     {...props}
                     onReveal={revealActiveTab}
                     onNavigate={handleTabKeyDown}
@@ -327,6 +334,7 @@ export function RightSidebarTabs(props: RightSidebarTabsProps) {
 interface SortableSidebarTabProps extends RightSidebarTabsProps {
   tab: SidebarTab;
   index: number;
+  isReordering: boolean;
   onReveal: () => void;
   onNavigate: (event: KeyboardEvent<HTMLButtonElement>, index: number) => void;
   onContextMenu: (event: MouseEvent<HTMLDivElement>) => void;
@@ -335,6 +343,7 @@ interface SortableSidebarTabProps extends RightSidebarTabsProps {
 function SortableSidebarTab({
   tab,
   index,
+  isReordering,
   prefix,
   activeId,
   runningTabIds,
@@ -361,6 +370,10 @@ function SortableSidebarTab({
   const title = tab.title || t(`rightSidebar.${tab.kind}`);
   const Icon = TAB_ICONS[tab.kind];
   const isRunning = runningTabIds.includes(tab.id);
+  const tabTransition =
+    transition && transition !== "none"
+      ? `${transition}, background-color 0.15s ease`
+      : "background-color 0.15s ease";
 
   return (
     <motion.div
@@ -375,7 +388,7 @@ function SortableSidebarTab({
       initial={shouldReduceMotion ? false : { width: 0 }}
       animate={{ width: "auto" }}
       exit={{ width: 0 }}
-      transition={{ duration: shouldReduceMotion ? 0 : 0.18, ease: "easeOut" }}
+      transition={{ duration: shouldReduceMotion || isReordering ? 0 : 0.18, ease: "easeOut" }}
       onAnimationStart={() => setIsWidthAnimating(true)}
       onAnimationComplete={() => {
         setIsWidthAnimating(false);
@@ -384,7 +397,7 @@ function SortableSidebarTab({
       onContextMenu={onContextMenu}
       style={{
         transform: transform ? `translate3d(${transform.x}px, 0, 0)` : undefined,
-        transition,
+        transition: tabTransition,
       }}
       onMouseDown={(event) => {
         if (event.button === 1) event.preventDefault();
@@ -406,7 +419,6 @@ function SortableSidebarTab({
         aria-controls={`${prefix}-panel-${tab.id}`}
         aria-selected={activeId === tab.id}
         tabIndex={activeId === tab.id ? 0 : -1}
-        title={title}
         className="right-sidebar-tab-select"
         onClick={() => onActivate(tab)}
         onKeyDown={(event) => {

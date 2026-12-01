@@ -175,11 +175,15 @@ export function SidebarToolbar({
     }
   }, [contentSearchQuery]);
 
-  const handleContentSearchBlur = useCallback(() => {
-    if (!contentSearchQuery.trim()) {
-      setContentSearchExpanded(false);
-    }
-  }, [contentSearchQuery]);
+  const handleContentSearchBlur = useCallback(
+    (event: React.FocusEvent<HTMLInputElement>) => {
+      if (searchContainerRef.current?.contains(event.relatedTarget as Node)) return;
+      if (!contentSearchQuery.trim()) {
+        setContentSearchExpanded(false);
+      }
+    },
+    [contentSearchQuery],
+  );
 
   const handlePopoverOpenChange = useCallback((open: boolean) => {
     setContentSearchOpen(open);
@@ -204,6 +208,7 @@ export function SidebarToolbar({
 
   return (
     <Box
+      className="chapter-sidebar-toolbar"
       px="3"
       py="2"
       style={{
@@ -232,7 +237,7 @@ export function SidebarToolbar({
                 paddingRight: contentSearchExpanded ? "var(--space-2)" : 0,
                 border: "1px solid transparent",
                 borderColor: contentSearchExpanded ? "var(--gray-a7)" : "transparent",
-                borderRadius: "max(var(--radius-2), var(--radius-full))",
+                borderRadius: "8px",
                 background: contentSearchExpanded ? "var(--color-background)" : "transparent",
                 flex: contentSearchExpanded ? 1 : undefined,
                 minWidth: 0,
@@ -261,11 +266,11 @@ export function SidebarToolbar({
                 color="gray"
                 highContrast
                 size="2"
-                onClick={contentSearchExpanded ? undefined : handleContentSearchToggle}
+                onClick={handleContentSearchToggle}
                 style={{
                   flexShrink: 0,
                   opacity: contentSearchExpanded ? 0.5 : 1,
-                  transition: "opacity 0.15s ease",
+                  transition: "opacity 0.15s ease, background-color 0.15s ease, color 0.15s ease",
                   cursor: contentSearchExpanded ? "default" : undefined,
                 }}
               >

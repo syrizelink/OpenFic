@@ -73,6 +73,7 @@ function EntryListItemComponent({
   onKeyboardReorder,
 }: EntryListItemProps) {
   const { t } = useTranslation();
+  const [isHovered, setIsHovered] = useState(false);
   const [isHandlePressed, setIsHandlePressed] = useState(false);
   const [isLongPressPending, setIsLongPressPending] = useState(false);
   const [isLongPressActive, setIsLongPressActive] = useState(false);
@@ -105,11 +106,13 @@ function EntryListItemComponent({
       transition: getEntryListTransition(isDragActive),
       opacity: shouldHideDraggedEntry({ isDragSource }) ? 0 : isPressed ? 0.5 : 1,
       borderBottom: isSelected ? "1px solid var(--gray-6)" : "1px solid var(--gray-a5)",
-      background: isDarkPressed
+      backgroundColor: isDarkPressed
         ? "var(--gray-12)"
         : isSelected
           ? "var(--accent-a3)"
-          : "transparent",
+          : !isDragOverlay && !isDragging && isHovered
+            ? "var(--theme-list-hover-background)"
+            : "transparent",
       cursor: "pointer",
       height: ENTRY_LIST_ITEM_HEIGHT,
       width: "100%",
@@ -132,8 +135,10 @@ function EntryListItemComponent({
       isDragSource,
       isPressed,
       isDarkPressed,
+      isHovered,
       isSelected,
       isLanding,
+      isDragOverlay,
     ],
   );
 
@@ -297,6 +302,8 @@ function EntryListItemComponent({
       ref={setCombinedRef}
       data-entry-id={entry.id}
       style={style}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
       onClick={handleClick}
       onContextMenu={handleContextMenu}
       onPointerDown={handleContentPointerDown}

@@ -23,7 +23,7 @@ import {
   horizontalListSortingStrategy,
   useSortable,
 } from "@dnd-kit/sortable";
-import { Flex, Text } from "@radix-ui/themes";
+import { Flex, Text, Tooltip } from "@radix-ui/themes";
 import {
   AtSign,
   FileText,
@@ -160,7 +160,6 @@ const SortableTabItem = memo(function SortableTabItem({
         role="tab"
         aria-selected={isActive}
         className="editor-tab-select"
-        title={displayTitle}
         onClick={onActivate}
       >
         <Icon
@@ -509,15 +508,18 @@ export function EditorTabBar({
           items={tabs}
           isDragging={draggedTab !== null}
         />
-        <button
-          type="button"
-          className="editor-tabs-add editor-tabs-sidebar-open"
-          aria-label={t(isAssistantSidebarOpen ? "rightSidebar.collapse" : "rightSidebar.expand")}
-          title={t(isAssistantSidebarOpen ? "rightSidebar.collapse" : "rightSidebar.expand")}
-          onClick={isAssistantSidebarOpen ? closeAssistantSidebar : openAssistantSidebar}
+        <Tooltip
+          content={t(isAssistantSidebarOpen ? "rightSidebar.collapse" : "rightSidebar.expand")}
         >
-          {isAssistantSidebarOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
-        </button>
+          <button
+            type="button"
+            className="editor-tabs-add editor-tabs-sidebar-open"
+            aria-label={t(isAssistantSidebarOpen ? "rightSidebar.collapse" : "rightSidebar.expand")}
+            onClick={isAssistantSidebarOpen ? closeAssistantSidebar : openAssistantSidebar}
+          >
+            {isAssistantSidebarOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+          </button>
+        </Tooltip>
       </div>
 
       {/* 标签页右键菜单 */}

@@ -77,7 +77,7 @@ export function SidebarBrand({
           height: SIDEBAR_ITEM_HEIGHT,
           width: isExpanded ? SIDEBAR_EXPANDED_WIDTH - 72 : SIDEBAR_ITEM_HEIGHT,
           cursor: "pointer",
-          borderRadius: "var(--radius-3)",
+          borderRadius: "8px",
           backgroundColor:
             !isExpanded && isHovered ? "var(--theme-hover-background)" : "transparent",
           justifyContent: "flex-start",

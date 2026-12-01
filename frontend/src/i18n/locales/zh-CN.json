@@ -306,7 +306,7 @@
     "deleteChapterFailed": "删除章节失败，请重试",
     "search": "搜索章节",
     "searchPlaceholder": "输入章节名...",
-    "contentSearchPlaceholder": "搜索章节内容...",
+    "contentSearchPlaceholder": "搜索标题或内容...",
     "searching": "搜索中...",
     "searchResultSummary": "检索到 {{items}} 个条目中的 {{matches}} 个结果",
     "expandAll": "全部展开",

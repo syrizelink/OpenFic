@@ -33,18 +33,16 @@
   pointer-events: auto;
   border: 1px solid var(--gray-a5);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--color-surface) 96%, var(--gray-2));
+  background: color-mix(in srgb, var(--color-panel-solid) 96%, var(--gray-2));
   font-family: inherit;
-  box-shadow:
-    0 10px 18px color-mix(in srgb, var(--color-panel-solid) 48%, transparent),
-    inset 0 1px 0 var(--gray-a4);
+  box-shadow: 0 10px 18px color-mix(in srgb, var(--color-panel-solid) 48%, transparent);
 }
 
 .agent-composer-add-card-body {
   max-height: calc(8 * 28px + 12px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-top: 6px;
+  padding-block: 8px;
   outline: none;
 }
 

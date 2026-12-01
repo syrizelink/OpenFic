@@ -397,13 +397,9 @@ export function MarkdownEditor({
 
       <Flex
         px="6"
-        py="3"
+        className="editor-status-bar"
         justify="between"
         align="center"
-        style={{
-          borderTop: "1px solid var(--gray-a4)",
-          background: "var(--theme-editor-bar-background)",
-        }}
       >
         <Text
           size="1"

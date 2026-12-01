@@ -1,5 +1,5 @@
 import { Box, Button, Flex, IconButton, Popover, Text, TextField, Tooltip } from "@radix-ui/themes";
-import { AlertCircle, ChevronDown, Component, RefreshCw, Search } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, Component, RefreshCw, Search } from "lucide-react";
 import { motion } from "motion/react";
 /* oxlint-disable react-refresh/only-export-components */
 import { startTransition, useEffect, useMemo, useRef, useState } from "react";
@@ -376,10 +376,10 @@ export function ModelIdSelect({
             {showSearchBox ? (
               <TextField.Root
                 size={compact ? "1" : "2"}
+                className="model-id-select-search"
                 placeholder={t("models.searchModel")}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                autoFocus={!isMobile}
                 style={{ flex: 1 }}
               >
                 <TextField.Slot>
@@ -546,6 +546,7 @@ export function ModelIdSelect({
             ) : null}
 
             {filteredModels.map((model, index) => {
+              const isSelected = getModelValue(model) === value;
               const capabilityKeys = getModelCapabilityKeys(model);
               const contextLabel = formatContextWindow(model.contextWindow);
               const hasMetadata =
@@ -573,6 +574,8 @@ export function ModelIdSelect({
               return (
                 <MotionBox
                   key={getModelValue(model)}
+                  className="model-id-select-option"
+                  data-selected={isSelected}
                   onClick={() => handleSelectModel(model)}
                   style={{
                     padding: itemPadding,
@@ -580,7 +583,8 @@ export function ModelIdSelect({
                     borderBottom:
                       index < filteredModels.length - 1 ? "1px solid var(--gray-a3)" : undefined,
                   }}
-                  whileHover={{ backgroundColor: "var(--gray-a2)" }}
+                  animate={{ backgroundColor: isSelected ? "var(--gray-a3)" : "transparent" }}
+                  whileHover={{ backgroundColor: isSelected ? "var(--gray-a4)" : "var(--gray-a2)" }}
                   whileTap={{ scale: 0.98 }}
                   transition={{ duration: 0.15 }}
                 >
@@ -607,7 +611,7 @@ export function ModelIdSelect({
                       >
                         <Flex
                           align="center"
-                          gap="1"
+                          gap={compact ? "2" : "1"}
                           style={{ minWidth: 0, flex: "0 1 auto" }}
                         >
                           {compact && model.providerIconPath ? (
@@ -658,6 +662,13 @@ export function ModelIdSelect({
                         </Text>
                       )}
                     </Flex>
+                    {isSelected ? (
+                      <Check
+                        className="model-id-select-check"
+                        size={16}
+                        aria-hidden="true"
+                      />
+                    ) : null}
                   </Flex>
                 </MotionBox>
               );
@@ -706,9 +717,7 @@ export function ModelIdSelect({
       <Popover.Content
         container={portalContainer}
         className={contentClassName}
-        onOpenAutoFocus={(event) => {
-          if (isMobile) event.preventDefault();
-        }}
+        onOpenAutoFocus={(event) => event.preventDefault()}
         style={{
           width: popoverWidth,
           minWidth: popoverWidth,

@@ -1,6 +1,6 @@
 .app-sidebar-nav-item {
   width: 100%;
-  border-radius: var(--radius-3);
+  border-radius: 8px;
   justify-content: flex-start;
   text-decoration: none;
   overflow: hidden;

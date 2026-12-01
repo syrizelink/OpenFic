@@ -9,7 +9,7 @@ export const SIDEBAR_ICON_ACTIVE_COLOR = "var(--gray-12)";
 export const sidebarActionButtonStyle = {
   width: SIDEBAR_ITEM_HEIGHT,
   height: SIDEBAR_ITEM_HEIGHT,
-  borderRadius: "var(--radius-3)",
+  borderRadius: "8px",
 } as const;
 
 export interface AppSidebarNavItem {

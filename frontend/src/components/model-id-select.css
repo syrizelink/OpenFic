@@ -12,11 +12,28 @@
   flex-shrink: 0;
 }
 
+.rt-TextFieldRoot.model-id-select-search {
+  height: 28px;
+}
+
 .model-id-select-list {
   min-height: 0;
   max-height: 300px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.model-id-select-option {
+  background-clip: padding-box;
+}
+
+.model-id-select-option[data-selected="true"] {
+  border-radius: var(--radius-2);
+}
+
+.model-id-select-check {
+  flex-shrink: 0;
+  color: var(--gray-11);
 }
 
 .model-id-select-trigger {

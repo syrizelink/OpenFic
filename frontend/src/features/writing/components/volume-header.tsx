@@ -83,6 +83,7 @@ interface VolumeHeaderProps {
   isExpanded: boolean;
   isRenaming: boolean;
   isFirst: boolean;
+  hasTopBorder: boolean;
   isLast: boolean;
   canDelete?: boolean;
   isAgentLocked?: boolean;
@@ -104,6 +105,7 @@ export function VolumeHeader({
   isExpanded,
   isRenaming,
   isFirst,
+  hasTopBorder,
   isLast,
   canDelete = true,
   isAgentLocked = false,
@@ -217,6 +219,7 @@ export function VolumeHeader({
   return (
     <>
       <MotionBox
+        className="volume-header"
         initial={false}
         onContextMenu={(event: MouseEvent<HTMLDivElement>) => {
           event.preventDefault();
@@ -224,8 +227,7 @@ export function VolumeHeader({
         }}
         transition={VOLUME_HEADER_TRANSITION}
         style={{
-          borderTop: "1px solid var(--gray-a4)",
-          background: "var(--theme-sidebar-background)",
+          borderTop: hasTopBorder ? "1px solid var(--gray-a4)" : "none",
           overflow: "hidden",
           position: "relative",
         }}
@@ -233,7 +235,7 @@ export function VolumeHeader({
         <motion.div
           initial={false}
           aria-hidden="true"
-          animate={{ opacity: isExpanded ? 1 : 0 }}
+          animate={{ opacity: isExpanded ? 0 : 1 }}
           transition={VOLUME_HEADER_TRANSITION}
           style={{
             position: "absolute",
@@ -242,21 +244,15 @@ export function VolumeHeader({
             pointerEvents: "none",
           }}
         />
-        <motion.div
-          initial={false}
+        <div
           aria-hidden="true"
-          animate={{
-            opacity: isExpanded ? 1 : 0,
-            scaleX: isExpanded ? 1 : 0.96,
-          }}
-          transition={VOLUME_HEADER_TRANSITION}
           style={{
             position: "absolute",
             right: 0,
             bottom: 0,
             left: 0,
             height: 1,
-            background: "var(--theme-hover-background)",
+            background: "var(--gray-a4)",
             transformOrigin: "left center",
             pointerEvents: "none",
           }}
@@ -269,6 +265,7 @@ export function VolumeHeader({
           style={{ minWidth: 0 }}
         >
           <IconButton
+            className="volume-header-icon-button"
             variant="ghost"
             color="gray"
             size="1"
@@ -337,6 +334,7 @@ export function VolumeHeader({
 
           <Tooltip content={t("volume.menu.moreActions")}>
             <IconButton
+              className="volume-header-icon-button"
               variant="ghost"
               color="gray"
               size="1"

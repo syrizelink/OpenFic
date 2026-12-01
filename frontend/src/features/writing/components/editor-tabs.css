@@ -75,7 +75,8 @@
 }
 
 .editor-tab-shape-hover {
-  visibility: hidden;
+  opacity: 0;
+  transition: opacity 150ms ease;
 }
 
 .editor-tab-shape-hover .editor-tab-shape-fill {
@@ -83,7 +84,7 @@
 }
 
 .editor-tab:hover .editor-tab-shape-hover {
-  visibility: visible;
+  opacity: 1;
 }
 
 .editor-tab-shape-border {
@@ -151,6 +152,10 @@
   width: 26px;
   height: 26px;
   margin-bottom: 4px;
+  border-radius: 8px;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .editor-tabs-sidebar-open {

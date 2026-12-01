@@ -94,9 +94,45 @@ button[data-state="closed"] {
     .rt-BaseButton:where(.rt-variant-ghost, .rt-variant-outline):where(
       :not([data-accent-color]),
       [data-accent-color="gray"]
-    ):hover {
+    ):not(:disabled, [data-disabled]):hover {
     background-color: var(--theme-hover-background);
   }
+
+  .radix-themes
+    .rt-IconButton:where(.rt-variant-ghost, .rt-variant-outline):where(
+      :not([data-accent-color]),
+      [data-accent-color="gray"]
+    ):not(:disabled, [data-disabled]):hover {
+    background-color: var(--theme-hover-background);
+  }
+
+  .rt-IconButton:where(.rt-variant-ghost, .rt-variant-outline):where(
+    :not([data-accent-color]),
+    [data-accent-color="gray"]
+  ):where(:not(:disabled, [data-disabled])):hover {
+    color: var(--gray-12);
+  }
+
+  .radix-themes .rt-IconButton[data-active="true"]:not(:disabled, [data-disabled]):hover {
+    background-color: var(--gray-a4);
+  }
+}
+
+.rt-IconButton:where(.rt-variant-ghost, .rt-variant-outline):where(
+  :not([data-accent-color]),
+  [data-accent-color="gray"]
+):where(:not(:disabled, [data-disabled])) {
+  color: var(--gray-11);
+}
+
+.radix-themes .rt-IconButton[data-active="true"] {
+  background-color: var(--gray-a3);
+  color: var(--gray-12);
+}
+
+.radix-themes .rt-IconButton[data-active="true"]:is(:disabled, [data-disabled]) {
+  background-color: transparent;
+  color: var(--gray-a8);
 }
 
 .radix-themes
@@ -152,6 +188,13 @@ button[data-state="closed"] {
   min-height: var(--icon-button-size);
   margin: 0;
   padding: 0;
+}
+
+.radix-themes .rt-BaseButton.rt-IconButton {
+  border-radius: 8px;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .rt-IconButton.rt-variant-ghost.rt-r-size-1 {

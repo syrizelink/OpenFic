@@ -15,6 +15,12 @@
   overscroll-behavior-y: contain;
 }
 
+.editor-status-bar {
+  box-sizing: border-box;
+  flex: 0 0 30px;
+  height: 30px;
+}
+
 .tiptap-editor-wrapper > .chapter-editor-content,
 .tiptap-editor-wrapper > .markdown-editor-content {
   padding-bottom: var(--editor-mobile-keyboard-inset, 0px);

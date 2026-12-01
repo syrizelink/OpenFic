@@ -133,10 +133,12 @@ export function EditorPluginCommandButton({
       </button>
     );
   return (
-    <Tooltip content={view.title}>
+    <Tooltip
+      content={view.title}
+      disableHoverableContent
+    >
       <IconButton
         type="button"
-        className="editor-toolbar-button"
         variant="ghost"
         color="gray"
         highContrast
