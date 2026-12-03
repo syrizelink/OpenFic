@@ -13,10 +13,6 @@
   gap: var(--space-4);
 }
 
-.agent-turn-process-card .agent-message-card {
-  animation: none;
-}
-
 .agent-process-content {
   position: relative;
   display: flex;

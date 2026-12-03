@@ -5,7 +5,7 @@ import type { AssistantSidebarHostRegistration } from "./assistant-sidebar-host-
 
 interface AssistantSidebarHostProps extends Omit<
   AssistantSidebarHostRegistration,
-  "id" | "host" | "isOpen" | "onClose"
+  "id" | "host" | "onClose"
 > {
   className?: string;
 }
@@ -19,12 +19,8 @@ export function AssistantSidebarHost({
 }: AssistantSidebarHostProps) {
   const id = useId();
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const {
-    clearAssistantSidebarHost,
-    closeAssistantSidebar,
-    isAssistantSidebarOpen,
-    registerAssistantSidebarHost,
-  } = useAppShell();
+  const { clearAssistantSidebarHost, closeAssistantSidebar, registerAssistantSidebarHost } =
+    useAppShell();
   const callbacksRef = useRef({ onOpenMentionChapter, onStateChange });
   callbacksRef.current = { onOpenMentionChapter, onStateChange };
 
@@ -38,20 +34,12 @@ export function AssistantSidebarHost({
       host: isMobileOverlay ? null : hostRef.current,
       projectId,
       isMobileOverlay,
-      isOpen: isAssistantSidebarOpen,
       onStateChange: (state) => callbacksRef.current.onStateChange?.(state),
       onOpenMentionChapter: (chapterId, chapterTitle) =>
         callbacksRef.current.onOpenMentionChapter?.(chapterId, chapterTitle),
       onClose: closeAssistantSidebar,
     });
-  }, [
-    id,
-    isMobileOverlay,
-    isAssistantSidebarOpen,
-    projectId,
-    closeAssistantSidebar,
-    registerAssistantSidebarHost,
-  ]);
+  }, [id, isMobileOverlay, projectId, closeAssistantSidebar, registerAssistantSidebarHost]);
 
   if (isMobileOverlay) return null;
   return (

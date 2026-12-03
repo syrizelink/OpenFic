@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Panel, Separator, usePanelRef } from "react-resizable-panels";
 
-import { useAppShell } from "./app-shell-context";
+import { useAppShell, useAssistantSidebarOpen } from "./app-shell-context";
 
 interface RightSidebarPanelProps {
   id: string;
@@ -11,7 +11,8 @@ interface RightSidebarPanelProps {
 const COLLAPSED_WIDTH = 0;
 
 export function RightSidebarPanel({ id, children }: RightSidebarPanelProps) {
-  const { isAssistantSidebarOpen, closeAssistantSidebar } = useAppShell();
+  const { closeAssistantSidebar } = useAppShell();
+  const isAssistantSidebarOpen = useAssistantSidebarOpen();
   const panelRef = usePanelRef();
   const expandedWidthRef = useRef(500);
   const previousOpenRef = useRef(isAssistantSidebarOpen);
@@ -48,6 +49,7 @@ export function RightSidebarPanel({ id, children }: RightSidebarPanelProps) {
       <Panel
         id={id}
         className="right-sidebar-resizable-panel"
+        data-sidebar-open={isAssistantSidebarOpen}
         data-sidebar-transitioning={isTransitioning || undefined}
         data-sidebar-width={expandedWidthRef.current}
         panelRef={panelRef}

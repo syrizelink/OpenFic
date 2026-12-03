@@ -1,6 +1,7 @@
-import { Box, Flex, Text } from "@radix-ui/themes";
+import { Box, Button, Flex, Text } from "@radix-ui/themes";
 import { useQuery } from "@tanstack/react-query";
 import { useEditor, EditorContent } from "@tiptap/react";
+import { isAxiosError } from "axios";
 import { AtSign } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
@@ -11,6 +12,7 @@ import wordsCountModule from "words-count";
 import { toast } from "@/components";
 import { TitleInput, EditorToolbar, Spinner } from "@/components";
 import { ContextMenu } from "@/components";
+import { EditorStatusBar } from "@/components/editor-status-bar";
 import {
   buildChapterMentionTag,
   buildLineRangeMentionTag,
@@ -67,6 +69,7 @@ function getLineNumberDigits(lineCount: number): number {
 
 interface ChapterEditorProps {
   chapterId: string | null;
+  onCloseTab?: () => void;
   scrollTop?: number;
   onChapterUpdate?: (chapter: Chapter) => void;
   onScrollPositionChange?: (chapterId: string, scrollTop: number) => void;
@@ -777,33 +780,18 @@ function ChapterEditorContent({
         />
       )}
 
-      <Flex
-        px="6"
-        className="editor-status-bar"
-        justify="between"
-        align="center"
-      >
-        <Text
-          size="1"
-          color="gray"
-        >
-          {wordCount} {t("writing.words")}
-        </Text>
-        <Text
-          size="1"
-          color="gray"
-        >
-          {saveStatus === "saving" && t("writing.saving")}
-          {saveStatus === "saved" && t("writing.saved")}
-          {saveStatus === "unsaved" && t("writing.unsavedChanges")}
-        </Text>
-      </Flex>
+      <EditorStatusBar
+        scope="chapter"
+        count={wordCount}
+        saveStatus={saveStatus}
+      />
     </Box>
   );
 }
 
 export function ChapterEditor({
   chapterId,
+  onCloseTab,
   scrollTop = 0,
   onChapterUpdate,
   onScrollPositionChange,
@@ -813,10 +801,12 @@ export function ChapterEditor({
   addSelectionToConversationRef,
 }: ChapterEditorProps) {
   const { t } = useTranslation();
-  const { data } = useWritingEditorEntity({
+  const { data, error, isError, refetch } = useWritingEditorEntity({
     type: "chapter",
     entityId: chapterId,
     fetchEntity: fetchChapter,
+    retry: (failureCount, error) =>
+      !(isAxiosError(error) && error.response?.status === 404) && failureCount < 1,
   });
 
   if (!chapterId) {
@@ -832,6 +822,43 @@ export function ChapterEditor({
         >
           {t("writing.selectChapter")}
         </Text>
+      </Flex>
+    );
+  }
+
+  const isNotFound = isAxiosError(error) && error.response?.status === 404;
+  if (isError && (isNotFound || !data)) {
+    return (
+      <Flex
+        direction="column"
+        align="center"
+        justify="center"
+        gap="3"
+        className="editor-load-error"
+      >
+        <Text
+          size="2"
+          color="gray"
+        >
+          {t(isNotFound ? "writing.chapterNotFound" : "writing.chapterLoadFailed")}
+        </Text>
+        {isNotFound ? (
+          onCloseTab && (
+            <Button
+              variant="soft"
+              onClick={onCloseTab}
+            >
+              {t("common.close")}
+            </Button>
+          )
+        ) : (
+          <Button
+            variant="soft"
+            onClick={() => void refetch()}
+          >
+            {t("writing.retryChapterLoad")}
+          </Button>
+        )}
       </Flex>
     );
   }

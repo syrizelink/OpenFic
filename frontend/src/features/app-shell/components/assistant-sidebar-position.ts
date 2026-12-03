@@ -7,7 +7,9 @@ export function syncAssistantSidebarPosition(sidebar: HTMLElement, host: HTMLEle
   const panel = host.closest<HTMLElement>("[data-panel]");
   const expandedWidth = Number(panel?.dataset.sidebarWidth);
   if (
-    panel?.dataset.sidebarTransitioning === "true" &&
+    (panel?.dataset.sidebarTransitioning === "true" ||
+      panel?.dataset.sidebarOpen === "false" ||
+      bounds.width < 1) &&
     Number.isFinite(expandedWidth) &&
     expandedWidth > 0
   ) {

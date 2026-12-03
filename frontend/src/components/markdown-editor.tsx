@@ -1,12 +1,12 @@
-import { Box, Flex, Text, Tooltip } from "@radix-ui/themes";
+import { Box, Tooltip } from "@radix-ui/themes";
 import type { EditorView } from "@tiptap/pm/view";
 import { useEditor, EditorContent } from "@tiptap/react";
 import type { Editor } from "@tiptap/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
-import { useTranslation } from "react-i18next";
 
 import { ContextMenu } from "./context-menu";
+import { EditorStatusBar, type EditorStatusBarScope } from "./editor-status-bar";
 import {
   EditorToolbar,
   type EditorToolbarActions,
@@ -17,6 +17,7 @@ import { createMarkdownEditorExtensions } from "./markdown-editor-config";
 import { TitleInput } from "./title-input";
 
 export interface MarkdownEditorProps {
+  scope: Exclude<EditorStatusBarScope, "chapter">;
   title: string;
   onTitleChange: (title: string) => void;
   content: string;
@@ -75,6 +76,7 @@ function EditorLinkTooltip({ link }: { link: HoveredEditorLink | null }) {
 }
 
 export function MarkdownEditor({
+  scope,
   title,
   onTitleChange,
   content,
@@ -101,7 +103,6 @@ export function MarkdownEditor({
   scrollTop = 0,
   onScrollPositionChange,
 }: MarkdownEditorProps) {
-  const { t } = useTranslation();
   // Multipart form submissions normalize line endings to CRLF.
   const normalizedContent = useMemo(() => content.replace(/\r\n?/g, "\n"), [content]);
   const contentSyncedRef = useRef(normalizedContent);
@@ -395,27 +396,13 @@ export function MarkdownEditor({
 
       <EditorLinkTooltip link={hoveredEditorLink} />
 
-      <Flex
-        px="6"
-        className="editor-status-bar"
-        justify="between"
-        align="center"
-      >
-        <Text
-          size="1"
-          color="gray"
-        >
-          {wordCount} {wordCountLabel ?? t("writing.words")}
-        </Text>
-        <Text
-          size="1"
-          color="gray"
-        >
-          {saveStatus === "saving" && (saveStatusText?.saving ?? t("writing.saving"))}
-          {saveStatus === "saved" && (saveStatusText?.saved ?? t("writing.saved"))}
-          {saveStatus === "unsaved" && (saveStatusText?.unsaved ?? t("writing.unsavedChanges"))}
-        </Text>
-      </Flex>
+      <EditorStatusBar
+        scope={scope}
+        count={wordCount}
+        countLabel={wordCountLabel}
+        saveStatus={saveStatus}
+        saveStatusText={saveStatusText}
+      />
     </Box>
   );
 }

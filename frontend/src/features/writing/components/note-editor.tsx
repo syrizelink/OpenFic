@@ -344,6 +344,7 @@ function NoteEditorContent({
 
   return (
     <MarkdownEditor
+      scope="note"
       title={title}
       onTitleChange={handleTitleChange}
       content={editorContent}

@@ -1,4 +1,4 @@
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useQuery, type QueryClient, type UseQueryOptions } from "@tanstack/react-query";
 
 import {
   deleteWritingWorkingCopyIfUpdatedAt,
@@ -53,6 +53,7 @@ interface UseWritingEditorEntityOptions<TEntity extends WritingEditorEntity> {
   type: WritingWorkingCopyType;
   entityId: string | null;
   fetchEntity: (entityId: string) => Promise<TEntity>;
+  retry?: UseQueryOptions<WritingEditorEntityResult<TEntity>>["retry"];
 }
 
 export function invalidateWritingEditorEntityQueries(
@@ -75,6 +76,7 @@ export function useWritingEditorEntity<TEntity extends WritingEditorEntity>({
   type,
   entityId,
   fetchEntity,
+  retry,
 }: UseWritingEditorEntityOptions<TEntity>) {
   return useQuery<WritingEditorEntityResult<TEntity>>({
     queryKey: ["writing-editor", type, entityId],
@@ -83,5 +85,6 @@ export function useWritingEditorEntity<TEntity extends WritingEditorEntity>({
     staleTime: 0,
     gcTime: 0,
     refetchOnMount: "always",
+    ...(retry === undefined ? {} : { retry }),
   });
 }

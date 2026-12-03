@@ -46,7 +46,8 @@ export function UserRequestMessage({ message, onOpenMentionChapter }: UserReques
 
   const updateMeasurements = useCallback(() => {
     const text = textRef.current;
-    if (!text) return;
+    if (!text || text.getClientRects().length === 0 || text.getBoundingClientRect().width === 0)
+      return;
 
     const lineHeight = Number.parseFloat(window.getComputedStyle(text).lineHeight);
     const contentHeight = text.scrollHeight;

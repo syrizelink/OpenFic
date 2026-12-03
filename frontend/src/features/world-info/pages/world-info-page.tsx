@@ -16,6 +16,11 @@ import { useSearchParams } from "react-router";
 import "./world-info-page.css";
 
 import { PanelLayoutLoading } from "@/components";
+import {
+  EditorSidebarControlsContext,
+  useEditorSidebarControls,
+} from "@/components/editor-sidebar-controls";
+import { EditorSidebarPanelContent } from "@/components/editor-sidebar-panel-content";
 import { toast } from "@/components/toast";
 import { AssistantSidebarHost, MobileAppSidebarTrigger, useAppShell } from "@/features/app-shell";
 import { RightSidebarPanel } from "@/features/app-shell/components/right-sidebar-panel";
@@ -73,6 +78,7 @@ function generateUniqueEntryName(baseName: string, entries: WorldInfoEntryBrief[
 
 export function WorldInfoPage() {
   const { t } = useTranslation();
+  const editorSidebarControls = useEditorSidebarControls();
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { closeAssistantSidebar, isMobile, openAssistantSidebar } = useAppShell();
@@ -799,30 +805,42 @@ export function WorldInfoPage() {
             >
               <Panel
                 id="left-sidebar"
+                className="editor-sidebar-panel"
                 defaultSize={300}
                 minSize={250}
                 maxSize={400}
                 groupResizeBehavior="preserve-pixel-size"
-                collapsible={false}
+                panelRef={editorSidebarControls.panelRef}
+                data-sidebar-transitioning={editorSidebarControls.isLeftTransitioning || undefined}
+                collapsible
+                collapsedSize={0}
+                onResize={editorSidebarControls.onLeftResize}
               >
-                <Box className="world-info-page-sidebar world-info-page-sidebar--left">
-                  {sidebarContent}
-                </Box>
+                <EditorSidebarPanelContent controls={editorSidebarControls}>
+                  <Box className="world-info-page-sidebar world-info-page-sidebar--left">
+                    {sidebarContent}
+                  </Box>
+                </EditorSidebarPanelContent>
               </Panel>
 
-              <Separator className="resize-handle world-info-page-separator" />
+              <Separator
+                className="resize-handle world-info-page-separator"
+                disabled={!editorSidebarControls.isLeftOpen}
+              />
 
               <Panel
                 id="editor"
                 minSize={30}
               >
-                <Box
-                  data-scroll-container
-                  className="world-info-page-editor-shell"
-                >
-                  {entityTabs.isLoaded && <EditorTabBar {...entityTabs} />}
-                  <Box className="world-info-page-content-fill">{editorContent}</Box>
-                </Box>
+                <EditorSidebarControlsContext.Provider value={editorSidebarControls}>
+                  <Box
+                    data-scroll-container
+                    className="world-info-page-editor-shell"
+                  >
+                    {entityTabs.isLoaded && <EditorTabBar {...entityTabs} />}
+                    <Box className="world-info-page-content-fill">{editorContent}</Box>
+                  </Box>
+                </EditorSidebarControlsContext.Provider>
               </Panel>
 
               <RightSidebarPanel id="right-sidebar">

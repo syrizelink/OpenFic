@@ -23,25 +23,16 @@ import {
   horizontalListSortingStrategy,
   useSortable,
 } from "@dnd-kit/sortable";
-import { Flex, Text, Tooltip } from "@radix-ui/themes";
-import {
-  AtSign,
-  FileText,
-  Lock,
-  NotebookText,
-  PanelRightClose,
-  PanelRightOpen,
-  Unlock,
-  X,
-  XCircle,
-} from "lucide-react";
+import { Flex, Text } from "@radix-ui/themes";
+import { AtSign, FileText, Lock, NotebookText, Unlock, X, XCircle } from "lucide-react";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { memo, useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ContextMenu, type ContextMenuItem } from "@/components";
+import { useEditorSidebarControlsContext } from "@/components/editor-sidebar-controls";
+import { EditorStatusBar } from "@/components/editor-status-bar";
 import { TabScrollbar } from "@/components/tab-scrollbar";
-import { useAppShell } from "@/features/app-shell";
 import { buildChapterMentionTag, buildNoteMentionTag } from "@/features/assistant/lib/mention-text";
 
 import type { EditorTab } from "../lib/tab.types";
@@ -185,28 +176,32 @@ const SortableTabItem = memo(function SortableTabItem({
 
 export function EmptyEditorTabs() {
   const { t } = useTranslation();
+  const controls = useEditorSidebarControlsContext();
 
   return (
-    <Flex
-      align="center"
-      justify="center"
-      direction="column"
-      gap="2"
-      className="editor-tabs-empty"
-    >
-      <Text
-        size="2"
-        color="gray"
+    <div className="editor-tabs-empty-container">
+      <Flex
+        align="center"
+        justify="center"
+        direction="column"
+        gap="2"
+        className="editor-tabs-empty"
       >
-        {t("rightSidebar.empty")}
-      </Text>
-      <Text
-        size="1"
-        color="gray"
-      >
-        {t("tabs.emptyHint")}
-      </Text>
-    </Flex>
+        <Text
+          size="2"
+          color="gray"
+        >
+          {t("rightSidebar.empty")}
+        </Text>
+        <Text
+          size="1"
+          color="gray"
+        >
+          {t("tabs.emptyHint")}
+        </Text>
+      </Flex>
+      {controls && <EditorStatusBar />}
+    </div>
   );
 }
 
@@ -254,7 +249,6 @@ export function EditorTabBar({
   showMentionAction = false,
 }: EditorTabBarProps) {
   const { t } = useTranslation();
-  const { isAssistantSidebarOpen, openAssistantSidebar, closeAssistantSidebar } = useAppShell();
   const listRef = useRef<HTMLDivElement>(null);
   const previousTabIdsRef = useRef(new Set(tabs.map((tab) => tab.id)));
   const previousActiveTabIdRef = useRef<string | null | undefined>(undefined);
@@ -508,18 +502,6 @@ export function EditorTabBar({
           items={tabs}
           isDragging={draggedTab !== null}
         />
-        <Tooltip
-          content={t(isAssistantSidebarOpen ? "rightSidebar.collapse" : "rightSidebar.expand")}
-        >
-          <button
-            type="button"
-            className="editor-tabs-add editor-tabs-sidebar-open"
-            aria-label={t(isAssistantSidebarOpen ? "rightSidebar.collapse" : "rightSidebar.expand")}
-            onClick={isAssistantSidebarOpen ? closeAssistantSidebar : openAssistantSidebar}
-          >
-            {isAssistantSidebarOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
-          </button>
-        </Tooltip>
       </div>
 
       {/* 标签页右键菜单 */}
