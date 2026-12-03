@@ -14,7 +14,7 @@
   min-width: 0;
   gap: 0;
   border: 1px solid transparent;
-  border-radius: max(var(--radius-2), var(--radius-full));
+  border-radius: 8px;
   background: transparent;
   transition:
     border-color 0.15s ease,

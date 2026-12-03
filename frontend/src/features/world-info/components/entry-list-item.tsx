@@ -106,13 +106,19 @@ function EntryListItemComponent({
       transition: getEntryListTransition(isDragActive),
       opacity: shouldHideDraggedEntry({ isDragSource }) ? 0 : isPressed ? 0.5 : 1,
       borderBottom: isSelected ? "1px solid var(--gray-6)" : "1px solid var(--gray-a5)",
-      backgroundColor: isDarkPressed
-        ? "var(--gray-12)"
-        : isSelected
-          ? "var(--accent-a3)"
-          : !isDragOverlay && !isDragging && isHovered
-            ? "var(--theme-list-hover-background)"
-            : "transparent",
+      backgroundColor: isDragOverlay
+        ? "var(--theme-sidebar-background)"
+        : isDarkPressed
+          ? "var(--gray-12)"
+          : isSelected
+            ? "var(--accent-a3)"
+            : !isDragOverlay && !isDragging && isHovered
+              ? "var(--theme-list-hover-background)"
+              : "transparent",
+      backgroundImage:
+        isDragOverlay && isSelected
+          ? "linear-gradient(var(--accent-a3), var(--accent-a3))"
+          : undefined,
       cursor: "pointer",
       height: ENTRY_LIST_ITEM_HEIGHT,
       width: "100%",
@@ -121,7 +127,6 @@ function EntryListItemComponent({
       contain: "layout style" as const,
       position: isLanding ? ("relative" as const) : undefined,
       zIndex: isLanding ? 1 : undefined,
-      boxShadow: isLanding ? "0 4px 12px var(--gray-a5)" : undefined,
       touchAction: isDragging ? "none" : "pan-y",
       userSelect: "none" as const,
       WebkitUserSelect: "none" as const,
@@ -445,6 +450,8 @@ export const EntryListItem = memo(
     prev.isMultiSelect === next.isMultiSelect &&
     prev.isChecked === next.isChecked &&
     prev.isDragSource === next.isDragSource &&
+    prev.isDragActive === next.isDragActive &&
+    prev.isLanding === next.isLanding &&
     prev.dragOffset === next.dragOffset &&
     prev.isDragOverlay === next.isDragOverlay,
 );

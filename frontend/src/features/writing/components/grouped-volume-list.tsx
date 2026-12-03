@@ -7,6 +7,7 @@ import {
   type DragEndEvent,
   type DragMoveEvent,
   type DragStartEvent,
+  type Modifier,
 } from "@dnd-kit/core";
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { Box, Text } from "@radix-ui/themes";
@@ -876,6 +877,25 @@ export function GroupedVolumeList({
     });
   }, []);
 
+  const restrictToChapterVolume = useCallback<Modifier>(({ transform, activeNodeRect }) => {
+    const session = dragSessionRef.current;
+    const scroller = scrollerElementRef.current;
+    if (!session || session.groupContentTop === null || !scroller || !activeNodeRect) {
+      return transform;
+    }
+
+    const groupTop =
+      scroller.getBoundingClientRect().top + session.groupContentTop - scroller.scrollTop;
+    const groupBottom = groupTop + session.chapterIds.length * CHAPTER_LIST_ITEM_HEIGHT;
+    return {
+      ...transform,
+      y: Math.max(
+        groupTop - activeNodeRect.top,
+        Math.min(transform.y, groupBottom - activeNodeRect.height - activeNodeRect.top),
+      ),
+    };
+  }, []);
+
   const startAutoScroll = useCallback(() => {
     if (autoScrollFrameRef.current !== null) return;
 
@@ -883,10 +903,26 @@ export function GroupedVolumeList({
       autoScrollFrameRef.current = null;
       const scroller = scrollerElementRef.current;
       const speed = autoScrollSpeedRef.current;
-      if (!scroller || speed === 0) return;
+      const session = dragSessionRef.current;
+      if (!scroller || !session || session.groupContentTop === null || speed === 0) return;
 
       const maxScrollTop = scroller.scrollHeight - scroller.clientHeight;
-      const nextScrollTop = Math.max(0, Math.min(scroller.scrollTop + speed, maxScrollTop));
+      const groupBottom =
+        session.groupContentTop + session.chapterIds.length * CHAPTER_LIST_ITEM_HEIGHT;
+      const nextScrollTop =
+        speed < 0
+          ? Math.min(
+              scroller.scrollTop,
+              Math.max(0, session.groupContentTop, scroller.scrollTop + speed),
+            )
+          : Math.max(
+              scroller.scrollTop,
+              Math.min(
+                maxScrollTop,
+                groupBottom - scroller.clientHeight,
+                scroller.scrollTop + speed,
+              ),
+            );
       if (nextScrollTop === scroller.scrollTop) {
         autoScrollSpeedRef.current = 0;
         return;
@@ -1468,7 +1504,10 @@ export function GroupedVolumeList({
         autoScroll={false}
       >
         {groupedVolumeList}
-        <DragOverlay dropAnimation={null}>
+        <DragOverlay
+          modifiers={[restrictToChapterVolume]}
+          zIndex={10}
+        >
           {isDragMode && activeChapter ? (
             <Box style={{ width: scrollerElementRef.current?.clientWidth }}>
               <DraggableChapterListItem

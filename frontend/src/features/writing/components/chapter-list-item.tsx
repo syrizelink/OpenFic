@@ -547,14 +547,20 @@ function DraggableChapterListItemComponent({
     () => ({
       transform: dragOffset === 0 ? undefined : `translateY(${dragOffset}px)`,
       transition: isDragActive
-        ? "transform 0.14s ease, background-color 0.15s ease, color 0.08s ease, opacity 0.08s ease"
-        : "background-color 0.15s ease, color 0.08s ease, opacity 0.08s ease",
+        ? "transform 0.14s ease, background-color 0.15s ease, color 0.08s ease"
+        : "background-color 0.15s ease, color 0.08s ease",
       opacity: isDragSource ? 0 : 1,
-      backgroundColor: isActive
-        ? "var(--accent-a3)"
-        : isHovered
-          ? "var(--theme-list-hover-background)"
-          : "transparent",
+      backgroundColor: isDragOverlay
+        ? "var(--theme-sidebar-background)"
+        : isActive
+          ? "var(--accent-a3)"
+          : isHovered
+            ? "var(--theme-list-hover-background)"
+            : "transparent",
+      backgroundImage:
+        isDragOverlay && isActive
+          ? "linear-gradient(var(--accent-a3), var(--accent-a3))"
+          : undefined,
       cursor: isDragging ? "grabbing" : "grab",
       width: "100%",
       minWidth: 0,
@@ -568,7 +574,7 @@ function DraggableChapterListItemComponent({
       WebkitTouchCallout: "none" as const,
       WebkitTapHighlightColor: "transparent",
     }),
-    [dragOffset, isActive, isDragActive, isDragSource, isDragging, isHovered],
+    [dragOffset, isActive, isDragActive, isDragOverlay, isDragSource, isDragging, isHovered],
   );
 
   const handleSelect = useCallback(() => {

@@ -62,9 +62,13 @@ export function EntriesToolbar({
     if (!searchExpanded && query.trim()) setSearchOpen(true);
   }, [query, searchExpanded]);
 
-  const handleSearchBlur = useCallback(() => {
-    if (!query.trim()) setSearchExpanded(false);
-  }, [query]);
+  const handleSearchBlur = useCallback(
+    (event: React.FocusEvent<HTMLInputElement>) => {
+      if (searchContainerRef.current?.contains(event.relatedTarget as Node)) return;
+      if (!query.trim()) setSearchExpanded(false);
+    },
+    [query],
+  );
 
   const handlePopoverOpenChange = useCallback((open: boolean) => {
     setSearchOpen(open);
@@ -109,7 +113,7 @@ export function EntriesToolbar({
             highContrast
             size="2"
             aria-label={t("promptChains.searchEntries")}
-            onClick={searchExpanded ? undefined : handleSearchToggle}
+            onClick={handleSearchToggle}
             className="prompt-chain-entries-search-button"
             data-expanded={searchExpanded}
           >

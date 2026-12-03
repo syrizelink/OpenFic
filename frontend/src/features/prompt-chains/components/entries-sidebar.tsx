@@ -6,12 +6,14 @@
 
 import {
   DndContext,
+  DragOverlay,
   closestCenter,
   KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
   type DragEndEvent,
+  type DragStartEvent,
 } from "@dnd-kit/core";
 import { restrictToVerticalAxis, restrictToParentElement } from "@dnd-kit/modifiers";
 import {
@@ -93,6 +95,8 @@ export function EntriesSidebar({
   const entryRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
   const [isResetDialogOpen, setIsResetDialogOpen] = useState(false);
+  const [activeEntryId, setActiveEntryId] = useState<string | null>(null);
+  const activeEntry = entries.find((entry) => entry.id === activeEntryId);
   const canCompile = !hasUnsavedChanges && !isLoading && !isCompiling && !!currentVersion;
 
   const sensors = useSensors(
@@ -108,6 +112,7 @@ export function EntriesSidebar({
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
+    setActiveEntryId(null);
 
     if (over && active.id !== over.id) {
       const oldIndex = entries.findIndex((e) => e.id === active.id);
@@ -119,6 +124,10 @@ export function EntriesSidebar({
       }));
       onReorderEntries(reordered);
     }
+  };
+
+  const handleDragStart = (event: DragStartEvent) => {
+    setActiveEntryId(String(event.active.id));
   };
 
   // 滚动到选中的条目
@@ -256,12 +265,16 @@ export function EntriesSidebar({
       {/* 条目列表 */}
       <Box
         ref={listRef}
+        className="prompt-entry-list"
+        data-dragging={activeEntryId !== null || undefined}
         style={{ flex: 1, overflow: "auto" }}
       >
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
+          onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
+          onDragCancel={() => setActiveEntryId(null)}
           modifiers={[restrictToVerticalAxis, restrictToParentElement]}
           autoScroll={false}
         >
@@ -286,6 +299,19 @@ export function EntriesSidebar({
               />
             ))}
           </SortableContext>
+          <DragOverlay>
+            {activeEntry ? (
+              <EntryItem
+                entry={activeEntry}
+                isSelected={activeEntry.id === selectedEntryId}
+                isHighlighted={false}
+                isDragOverlay
+                onSelect={() => undefined}
+                onToggle={() => undefined}
+                onDelete={() => undefined}
+              />
+            ) : null}
+          </DragOverlay>
         </DndContext>
       </Box>
       {confirmationDialogs}
@@ -297,22 +323,27 @@ interface EntryItemProps {
   entry: PromptEntryData;
   isSelected: boolean;
   isHighlighted: boolean;
+  isDragOverlay?: boolean;
   onSelect: () => void;
   onToggle: () => void;
   onDelete: () => void;
 }
 
 const EntryItem = React.forwardRef<HTMLDivElement, EntryItemProps>(
-  ({ entry, isSelected, isHighlighted, onSelect, onToggle, onDelete }, ref) => {
+  (
+    { entry, isSelected, isHighlighted, isDragOverlay = false, onSelect, onToggle, onDelete },
+    ref,
+  ) => {
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
       id: entry.id || "",
+      disabled: isDragOverlay,
     });
     const [isHovered, setIsHovered] = useState(false);
 
     const style = {
       transform: CSS.Transform.toString(transform),
       transition: [transition, "background-color 0.15s ease"].filter(Boolean).join(", "),
-      opacity: isDragging ? 0.5 : 1,
+      opacity: isDragging ? 0 : 1,
     };
 
     // 角色图标
@@ -335,11 +366,17 @@ const EntryItem = React.forwardRef<HTMLDivElement, EntryItemProps>(
         style={{
           ...style,
           borderBottom: "1px solid var(--gray-a5)",
-          backgroundColor: isSelected
-            ? "var(--accent-a3)"
-            : !isDragging && isHovered
-              ? "var(--theme-list-hover-background)"
-              : "transparent",
+          backgroundColor: isDragOverlay
+            ? "var(--color-background)"
+            : isSelected
+              ? "var(--accent-a3)"
+              : !isDragging && isHovered
+                ? "var(--theme-list-hover-background)"
+                : "transparent",
+          backgroundImage:
+            isDragOverlay && isSelected
+              ? "linear-gradient(var(--accent-a3), var(--accent-a3))"
+              : undefined,
           cursor: "pointer",
           width: "100%",
           minWidth: 0,

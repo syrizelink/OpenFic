@@ -127,8 +127,13 @@ export function PromptChainsPage() {
 
   // 获取当前选中的条目（如果没有选中且有条目，自动选择第一个）
   const actualSelectedId: string | null =
-    selectedEntryId || (entries.length > 0 ? entries[0].id || null : null);
+    entries.find((entry) => entry.id === selectedEntryId)?.id ?? entries[0]?.id ?? null;
   const selectedEntry = entries.find((e) => e.id === actualSelectedId) || null;
+
+  const handleReorderEntries = (reorderedEntries: PromptEntryData[]) => {
+    setSelectedEntryId(actualSelectedId);
+    setEntries(reorderedEntries);
+  };
 
   // 更新条目（使用 useCallback 优化）
   const handleUpdateEntry = useCallback(
@@ -296,7 +301,7 @@ export function PromptChainsPage() {
           onSelectEntry={handleSelectEntry}
           onToggleEntry={handleToggleEntry}
           onDeleteEntry={setDeletingEntryId}
-          onReorderEntries={setEntries}
+          onReorderEntries={handleReorderEntries}
           onCreateEntry={handleCreateEntry}
           currentVersion={currentVersion}
           versions={versions}
