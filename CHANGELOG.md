@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.14.1](https://github.com/syrizelink/OpenFic/compare/v0.14.0...v0.14.1) (2026-12-03)
+
+
+### 🐛 问题修复
+
+* **agent:** 修复 web_fetch 工具拒绝 text/* 类型内容的问题 ([#513](https://github.com/syrizelink/OpenFic/issues/513)) ([9d7376e](https://github.com/syrizelink/OpenFic/commit/9d7376e9814846135323a52ef34b350c73625185))
+* **agent:** 修复压缩和子代理调用覆盖上下文占用的问题 ([#524](https://github.com/syrizelink/OpenFic/issues/524)) ([a8dea74](https://github.com/syrizelink/OpenFic/commit/a8dea74e383ea6fcb96de0fce6f510238b2f3fdd))
+* **backend:** 修复流式累计用量导致 usage_metadata 重复统计的问题 ([#523](https://github.com/syrizelink/OpenFic/issues/523)) ([2cfc5d8](https://github.com/syrizelink/OpenFic/commit/2cfc5d8d0e631a35af5e16e6615e8d8a13b7e9da))
+
+
+### 🔧 杂项
+
+* **frontend:** 全面优化各个页面的 UI/UX 细节问题 ([#530](https://github.com/syrizelink/OpenFic/issues/530)) ([e2b7c4b](https://github.com/syrizelink/OpenFic/commit/e2b7c4b0aa9b5183365a39307fa323bcb31172a3))
+
 ## [0.14.0](https://github.com/syrizelink/OpenFic/compare/v0.13.0...v0.14.0) (2026-11-27)
 
 
