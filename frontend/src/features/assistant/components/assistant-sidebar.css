@@ -1443,6 +1443,10 @@
   flex: 1 0 auto;
 }
 
+.ai-sidebar-header .rt-IconButton:not(:disabled) {
+  cursor: pointer;
+}
+
 .ai-sidebar-rollback-overlay {
   position: absolute;
   inset: 0;
@@ -1536,6 +1540,18 @@
   }
 }
 
+.all-tasks-search.rt-TextFieldRoot {
+  border-radius: 8px;
+  background-color: var(--color-background);
+  background-image: none;
+}
+
+.all-tasks-page .all-tasks-delete-all:not(:disabled),
+.all-tasks-page .task-list-item .rt-IconButton:not(:disabled),
+.ai-sidebar-recent-tasks .task-list-item .rt-IconButton:not(:disabled) {
+  cursor: pointer;
+}
+
 .task-list-item {
   margin-bottom: 8px;
   padding: 12px;
@@ -1548,7 +1564,7 @@
 
 .task-list-item:hover {
   border-color: var(--gray-a6);
-  background: var(--gray-a2);
+  background: var(--theme-list-hover-background);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 

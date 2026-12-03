@@ -24,6 +24,7 @@
 .app-sidebar-action-button[data-accent-color="gray"] {
   color: var(--gray-11);
   background: transparent;
+  cursor: pointer;
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
