@@ -8,7 +8,7 @@ import respx
 from httpx import Response
 
 from app.core.errors import ProviderAuthError, ValidationError
-from app.models.clients.rerank_client import RerankClient, RerankConfig
+from app.models.clients.rerank_client import RerankClient, RerankConfig, resolve_rerank_url
 
 
 def _make_client() -> RerankClient:
@@ -154,3 +154,55 @@ def test_rerank_client_routes_nvidia_provider_as_openai_compatible() -> None:
     )
 
     assert client.runtime_provider_type == "openai-compatible"
+
+
+def test_resolve_rerank_url_handles_dashscope_and_explicit_suffixes() -> None:
+    assert (
+        resolve_rerank_url("https://dashscope.aliyuncs.com/compatible-api/v1")
+        == "https://dashscope.aliyuncs.com/compatible-api/v1/reranks"
+    )
+    assert (
+        resolve_rerank_url("https://dashscope-intl.aliyuncs.com/compatible-api/v1/")
+        == "https://dashscope-intl.aliyuncs.com/compatible-api/v1/reranks"
+    )
+    assert (
+        resolve_rerank_url("https://custom.example/v1/reranks")
+        == "https://custom.example/v1/reranks"
+    )
+    assert (
+        resolve_rerank_url("https://custom.example/v1/rerank/")
+        == "https://custom.example/v1/rerank"
+    )
+    assert (
+        resolve_rerank_url("https://api.siliconflow.cn/v1")
+        == "https://api.siliconflow.cn/v1/rerank"
+    )
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_rerank_uses_plural_endpoint_for_dashscope() -> None:
+    route = respx.post("https://dashscope.aliyuncs.com/compatible-api/v1/reranks").mock(
+        return_value=Response(
+            200,
+            json={
+                "model": "qwen3.7-text-rerank",
+                "results": [{"index": 0, "relevance_score": 0.92}],
+                "usage": {"total_tokens": 47},
+            },
+        )
+    )
+    client = RerankClient(
+        RerankConfig(
+            provider_type="openai-compatible",
+            base_url="https://dashscope.aliyuncs.com/compatible-api/v1",
+            api_key="test-key",
+            model_id="qwen3.7-text-rerank",
+        )
+    )
+
+    response = await client.rerank("query", ["doc 1"])
+
+    assert route.called
+    assert response.model == "qwen3.7-text-rerank"
+    assert [(item.index, item.relevance_score) for item in response.results] == [(0, 0.92)]

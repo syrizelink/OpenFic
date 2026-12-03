@@ -6,6 +6,29 @@ Rerank Client - Rerank 模型调用客户端。
 import math
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
+
+_PLURAL_RERANK_HOSTS = {
+    "dashscope.aliyuncs.com",
+    "dashscope-intl.aliyuncs.com",
+}
+
+
+def resolve_rerank_url(base_url: str) -> str:
+    """Resolve the rerank endpoint URL.
+
+    Preserves explicit ``/rerank`` or ``/reranks`` suffixes, uses plural ``/reranks``
+    for Aliyun DashScope compatible endpoints, and defaults to ``/rerank``.
+    """
+    normalized = base_url.rstrip("/")
+    parsed = urlsplit(normalized)
+    path = parsed.path.rstrip("/")
+    if path.endswith("/rerank") or path.endswith("/reranks"):
+        return normalized
+    if (parsed.hostname or "").lower() in _PLURAL_RERANK_HOSTS:
+        return f"{normalized}/reranks"
+    return f"{normalized}/rerank"
+
 
 import asyncio
 
@@ -106,7 +129,7 @@ class RerankClient:
                     headers.update(get_openrouter_attribution_headers())
                 headers.update(self.config.custom_headers or {})
                 response = await client.post(
-                    f"{self.config.base_url.rstrip('/')}/rerank",
+                    resolve_rerank_url(self.config.base_url),
                     json=payload,
                     headers=headers,
                 )
