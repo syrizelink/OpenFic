@@ -1,0 +1,13 @@
+.editor-sidebar-panel {
+  position: relative;
+  min-width: 0;
+  overflow: hidden !important;
+}
+
+.editor-sidebar-panel-content {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+}

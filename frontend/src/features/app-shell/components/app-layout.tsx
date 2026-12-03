@@ -8,7 +8,7 @@ import { SettingsDialog } from "@/features/settings";
 import type { SettingsDialogRoute } from "@/features/settings/lib/settings-route";
 import type { ThemeMode, ThemeSettings } from "@/lib/theme";
 
-import { AppShellContext } from "./app-shell-context";
+import { AppShellContext, AssistantSidebarVisibilityContext } from "./app-shell-context";
 import { AppSidebar } from "./app-sidebar";
 import {
   clearAssistantSidebarHost as clearAssistantSidebarHostState,
@@ -175,7 +175,6 @@ export function AppLayout({
       },
       closeSettings: () => setIsSettingsOpen(false),
       appendToAssistant,
-      isAssistantSidebarOpen,
       openAssistantSidebar,
       closeAssistantSidebar,
       registerAssistantSidebarHost,
@@ -185,7 +184,6 @@ export function AppLayout({
       appendToAssistant,
       closeAssistantSidebar,
       clearAssistantSidebarHost,
-      isAssistantSidebarOpen,
       isMobile,
       isSettingsOpen,
       isSidebarOpen,
@@ -198,58 +196,60 @@ export function AppLayout({
 
   return (
     <AppShellContext.Provider value={contextValue}>
-      <PluginRuntime />
-      <PluginOverlays />
-      <div className="app-layout-root">
-        <div className="app-layout-body">
-          <AppSidebar
-            appearance={appearance}
-            themeMode={themeMode}
-            onToggleTheme={onToggleTheme}
-          />
+      <AssistantSidebarVisibilityContext.Provider value={isAssistantSidebarOpen}>
+        <PluginRuntime />
+        <PluginOverlays />
+        <div className="app-layout-root">
+          <div className="app-layout-body">
+            <AppSidebar
+              appearance={appearance}
+              themeMode={themeMode}
+              onToggleTheme={onToggleTheme}
+            />
 
-          <div className="app-layout-content">
-            <Outlet />
-          </div>
-          {assistantSidebarHost ? (
-            <div
-              ref={assistantSidebarContainerRef}
-              className="app-layout-assistant-sidebar"
-              hidden={!isAssistantSidebarVisible}
-              inert={!isAssistantSidebarVisible || !assistantSidebarHost.isOpen}
-              data-active={isAssistantSidebarVisible}
-              data-mobile-overlay={String(assistantSidebarHost.isMobileOverlay)}
-              data-open={String(assistantSidebarHost.isOpen)}
-            >
-              <RightSidebar
-                key={assistantSidebarHost.projectId}
-                ref={assistantSidebarRef}
-                projectId={assistantSidebarHost.projectId}
-                onStateChange={
-                  assistantSidebarHost.isActive ? assistantSidebarHost.onStateChange : undefined
-                }
-                onOpenMentionChapter={
-                  assistantSidebarHost.isActive
-                    ? assistantSidebarHost.onOpenMentionChapter
-                    : undefined
-                }
-              />
+            <div className="app-layout-content">
+              <Outlet />
             </div>
-          ) : null}
+            {assistantSidebarHost ? (
+              <div
+                ref={assistantSidebarContainerRef}
+                className="app-layout-assistant-sidebar"
+                hidden={!isAssistantSidebarVisible}
+                inert={!isAssistantSidebarVisible || !isAssistantSidebarOpen}
+                data-active={isAssistantSidebarVisible}
+                data-mobile-overlay={String(assistantSidebarHost.isMobileOverlay)}
+                data-open={String(isAssistantSidebarOpen)}
+              >
+                <RightSidebar
+                  key={assistantSidebarHost.projectId}
+                  ref={assistantSidebarRef}
+                  projectId={assistantSidebarHost.projectId}
+                  onStateChange={
+                    assistantSidebarHost.isActive ? assistantSidebarHost.onStateChange : undefined
+                  }
+                  onOpenMentionChapter={
+                    assistantSidebarHost.isActive
+                      ? assistantSidebarHost.onOpenMentionChapter
+                      : undefined
+                  }
+                />
+              </div>
+            ) : null}
+          </div>
+
+          <StatusBar version={version} />
+
+          <SettingsDialog
+            themeMode={themeMode}
+            onThemeModeChange={onThemeModeChange}
+            onThemeSettingsChange={onThemeSettingsChange}
+            onThemePreviewChange={onThemePreviewChange}
+            open={isSettingsOpen}
+            onOpenChange={setIsSettingsOpen}
+            route={settingsRoute}
+          />
         </div>
-
-        <StatusBar version={version} />
-
-        <SettingsDialog
-          themeMode={themeMode}
-          onThemeModeChange={onThemeModeChange}
-          onThemeSettingsChange={onThemeSettingsChange}
-          onThemePreviewChange={onThemePreviewChange}
-          open={isSettingsOpen}
-          onOpenChange={setIsSettingsOpen}
-          route={settingsRoute}
-        />
-      </div>
+      </AssistantSidebarVisibilityContext.Provider>
     </AppShellContext.Provider>
   );
 }

@@ -182,6 +182,7 @@ export function EntryEditor({
 
   return (
     <MarkdownEditor
+      scope="world-info"
       selectionSource={{ kind: "world-info", id: entry.id, projectId }}
       title={name}
       onTitleChange={handleTitleChange}

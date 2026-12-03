@@ -35,6 +35,8 @@ export function AgentIndexStatusIndicator({ projectId }: AgentIndexStatusIndicat
     <Tooltip content={t(labelKey)}>
       <span
         aria-label={t(labelKey)}
+        className="ai-sidebar-index-status"
+        data-disabled={status === "disabled" || undefined}
         style={{
           display: "inline-flex",
           alignItems: "center",

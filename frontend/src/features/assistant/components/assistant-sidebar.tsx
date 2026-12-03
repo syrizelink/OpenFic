@@ -360,9 +360,55 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
       [],
     );
     const [isLoadingTask, setIsLoadingTask] = useState(Boolean(initialTaskId));
+    const sessionEntryRequestedRef = useRef(false);
+    const sessionEntryAnimationRef = useRef<Animation | null>(null);
+    const sessionEntryObserverRef = useRef<MutationObserver | null>(null);
     const initialTaskIdRef = useRef(initialTaskId);
     const [isMessagesLoading, setIsMessagesLoading] = useState(false);
     const [messageViewport, setMessageViewport] = useState<HTMLDivElement | null>(null);
+    useEffect(() => {
+      if (isLoadingTask || !messageViewport || !sessionEntryRequestedRef.current) return;
+      sessionEntryRequestedRef.current = false;
+      const content = messageViewport.querySelector<HTMLElement>(".agent-message-scroll-content");
+      if (
+        !content ||
+        content.closest("[hidden], [inert]") ||
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      )
+        return;
+
+      sessionEntryAnimationRef.current?.cancel();
+      sessionEntryObserverRef.current?.disconnect();
+      const animation = content.animate(
+        [
+          { opacity: 0, transform: "translateY(10px)" },
+          { opacity: 1, transform: "translateY(0)" },
+        ],
+        { duration: 300, easing: "ease-out" },
+      );
+      const observer = new MutationObserver(() => {
+        if (content.closest("[hidden], [inert]")) animation.cancel();
+      });
+      for (let parent = content.parentElement; parent; parent = parent.parentElement) {
+        observer.observe(parent, { attributes: true, attributeFilter: ["hidden", "inert"] });
+      }
+      sessionEntryAnimationRef.current = animation;
+      sessionEntryObserverRef.current = observer;
+      const cleanup = () => {
+        observer.disconnect();
+        if (sessionEntryAnimationRef.current === animation) sessionEntryAnimationRef.current = null;
+        if (sessionEntryObserverRef.current === observer) sessionEntryObserverRef.current = null;
+      };
+      animation.onfinish = cleanup;
+      animation.oncancel = cleanup;
+    }, [isLoadingTask, messageViewport]);
+    useEffect(
+      () => () => {
+        sessionEntryAnimationRef.current?.cancel();
+        sessionEntryObserverRef.current?.disconnect();
+      },
+      [],
+    );
     const [historyStatusHost, setHistoryStatusHost] = useState<HTMLDivElement | null>(null);
     const [currentTaskTitle, setCurrentTaskTitle] = useState<string>("");
     const [currentTaskId, setCurrentTaskId] = useState<string | null>(null);
@@ -1019,6 +1065,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
       ): Promise<boolean> => {
         const generation = ++taskLoadGenerationRef.current;
         agentSidebar.invalidatePagination();
+        sessionEntryRequestedRef.current = false;
         setView("tasks");
         setIsLoadingTask(true);
         setActiveSubagents([]);
@@ -1116,6 +1163,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
             ),
           }));
 
+          sessionEntryRequestedRef.current = Boolean(options.initialTask);
           setIsLoadingTask(false);
           return true;
         } catch {
@@ -1172,6 +1220,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
     );
 
     const backToTaskList = useCallback(() => {
+      sessionEntryRequestedRef.current = false;
       taskLoadGenerationRef.current += 1;
       setSessionTotalUsage(createSessionTotalUsageState());
       setConversationUsageBySession({});

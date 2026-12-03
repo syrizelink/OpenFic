@@ -1,4 +1,8 @@
 {
+  "editorSidebar": {
+    "collapseLeft": "收起左侧栏",
+    "expandLeft": "展开左侧栏"
+  },
   "rightSidebar": {
     "tabs": "右侧栏标签页",
     "scrollTabs": "滚动右侧栏标签页",
@@ -306,7 +310,7 @@
     "deleteChapterFailed": "删除章节失败，请重试",
     "search": "搜索章节",
     "searchPlaceholder": "输入章节名...",
-    "contentSearchPlaceholder": "搜索章节内容...",
+    "contentSearchPlaceholder": "搜索标题或内容...",
     "searching": "搜索中...",
     "searchResultSummary": "检索到 {{items}} 个条目中的 {{matches}} 个结果",
     "expandAll": "全部展开",
@@ -457,6 +461,9 @@
     },
     "backToProjects": "返回项目列表",
     "selectChapter": "选择一个章节开始编辑",
+    "chapterNotFound": "该章节不存在或已被删除",
+    "chapterLoadFailed": "章节加载失败，请稍后重试",
+    "retryChapterLoad": "重新加载",
     "aiSidebar": {
       "thinking": "AI 思考中...",
       "inputPlaceholder": "随心输入，用 @ 提及内容，用 / 引用提示词... (Shift+Enter 换行)",

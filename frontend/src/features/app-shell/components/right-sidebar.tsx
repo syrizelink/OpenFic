@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import {
   forwardRef,
+  memo,
   useCallback,
   useEffect,
   useId,
@@ -54,8 +55,11 @@ const INITIAL_TAB: SidebarTab = { id: "agent:initial", kind: "agent", title: "" 
 const MAX_LOADED_TABS = 5;
 const IDLE_STATE: AssistantSidebarState = { agentStatus: "idle", isAgentRunning: false };
 
-export const RightSidebar = forwardRef<AssistantSidebarHandle, RightSidebarProps>(
-  function RightSidebar({ projectId, onStateChange, onOpenMentionChapter }, ref) {
+export const RightSidebar = memo(
+  forwardRef<AssistantSidebarHandle, RightSidebarProps>(function RightSidebar(
+    { projectId, onStateChange, onOpenMentionChapter },
+    ref,
+  ) {
     const { t } = useTranslation();
     const { isMobile, closeAssistantSidebar, openAssistantSidebar } = useAppShell();
     const [tabs, setTabs] = useState<SidebarTab[]>([INITIAL_TAB]);
@@ -349,6 +353,7 @@ export const RightSidebar = forwardRef<AssistantSidebarHandle, RightSidebarProps
                 projectId={projectId}
                 isMobile={isMobile}
                 onClose={closeAssistantSidebar}
+                onCloseTab={() => handleCloseTabs([tab.id])}
                 isAgentLocked={isAgentRunning}
                 agentRefs={agentRefs.current}
                 onStateChange={handleAgentStateChange}
@@ -399,7 +404,7 @@ export const RightSidebar = forwardRef<AssistantSidebarHandle, RightSidebarProps
         )}
       </div>
     );
-  },
+  }),
 );
 
 interface SidebarTabPanelProps {
@@ -410,6 +415,7 @@ interface SidebarTabPanelProps {
   projectId: string;
   isMobile: boolean;
   onClose: () => void;
+  onCloseTab: () => void;
   isAgentLocked: boolean;
   agentRefs: Map<string, AssistantSidebarHandle>;
   onStateChange: (id: string, state: AssistantSidebarState) => void;
@@ -426,6 +432,7 @@ function SidebarTabPanel({
   projectId,
   isMobile,
   onClose,
+  onCloseTab,
   isAgentLocked,
   agentRefs,
   onStateChange,
@@ -480,6 +487,7 @@ function SidebarTabPanel({
           entityId={tab.entityId!}
           projectId={projectId}
           isAgentLocked={isAgentLocked}
+          onCloseTab={onCloseTab}
           onTitleChange={handleTitleChange}
           onAddToConversation={onAddToConversation}
         />

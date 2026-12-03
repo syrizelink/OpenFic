@@ -15,6 +15,52 @@
   overscroll-behavior-y: contain;
 }
 
+.editor-load-error {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+
+.editor-status-bar {
+  box-sizing: border-box;
+  flex: 0 0 30px;
+  height: 30px;
+}
+
+.editor-status-bar__section,
+.editor-status-bar__item {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+
+.editor-status-bar__item:not([data-button]) {
+  padding: 0 8px;
+}
+
+.editor-status-bar__button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--gray-11);
+  background: transparent;
+  cursor: pointer;
+}
+
+.editor-status-bar__button:hover {
+  background: var(--gray-a3);
+}
+
+.editor-status-bar__button:focus-visible {
+  outline: 1px solid var(--accent-8);
+  outline-offset: -2px;
+}
+
 .tiptap-editor-wrapper > .chapter-editor-content,
 .tiptap-editor-wrapper > .markdown-editor-content {
   padding-bottom: var(--editor-mobile-keyboard-inset, 0px);

@@ -115,6 +115,10 @@
   background: var(--gray-a3);
 }
 
+.agent-message-block-toolbar .rt-IconButton.agent-message-block-toolbar-button:not(:disabled) {
+  cursor: pointer;
+}
+
 .rt-IconButton.agent-message-block-toolbar-button[data-copied="true"] {
   color: var(--green-10);
 }

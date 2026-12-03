@@ -36,6 +36,21 @@
   background-image: linear-gradient(var(--theme-input-background), var(--theme-input-background));
 }
 
+.writing-sidebar-segmented-control .rt-SegmentedControlItem[data-state="off"]:not([disabled]),
+.writing-sidebar-segmented-control .rt-SegmentedControlItem[data-state="off"]:not([disabled]) * {
+  cursor: pointer !important;
+}
+
+.note-sidebar-toolbar button:not(:disabled, [data-disabled]),
+.note-sidebar-toolbar button:not(:disabled, [data-disabled]) * {
+  cursor: pointer;
+}
+
+.note-sidebar-toolbar button:is(:disabled, [data-disabled]),
+.note-sidebar-toolbar button:is(:disabled, [data-disabled]) * {
+  cursor: not-allowed;
+}
+
 .writing-page-group .writing-page-sidebar--left,
 .writing-page-group .writing-page-sidebar--right {
   border-right: none;
@@ -67,9 +82,8 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 50%;
+  left: 0;
   width: 0.3px;
-  transform: translateX(-50%);
   background: var(--gray-a5);
   transition:
     width 0.18s ease,
@@ -78,7 +92,9 @@
 }
 
 .resize-handle[data-separator]:hover::after {
+  left: 50%;
   width: 4px;
+  transform: translateX(-50%);
   background: var(--gray-a7);
 }
 
@@ -152,6 +168,8 @@
 }
 
 .resize-handle[data-separator][data-resize-handle-state="drag"]::after {
+  left: 50%;
   width: 4px;
+  transform: translateX(-50%);
   background: var(--accent-a5);
 }

@@ -124,11 +124,12 @@ export function AllTasksPage({ projectId, onBack, onTaskClick }: AllTasksPagePro
 
   return (
     <Box
+      className="all-tasks-page"
       style={{
         height: "100%",
         display: "flex",
         flexDirection: "column",
-        background: "var(--color-panel-solid)",
+        background: "var(--color-background)",
       }}
     >
       {/* 顶部栏 */}
@@ -164,6 +165,7 @@ export function AllTasksPage({ projectId, onBack, onTaskClick }: AllTasksPagePro
         align="center"
       >
         <TextField.Root
+          className="all-tasks-search"
           placeholder={t("writing.aiSidebar.searchTasks")}
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
@@ -177,6 +179,7 @@ export function AllTasksPage({ projectId, onBack, onTaskClick }: AllTasksPagePro
         {hasAnyTasks && (
           <Tooltip content={t("writing.aiSidebar.deleteAllTasks")}>
             <IconButton
+              className="all-tasks-delete-all"
               variant="ghost"
               color="red"
               size="2"

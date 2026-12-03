@@ -6,6 +6,10 @@
   overflow: hidden;
 }
 
+.prompt-entry-list[data-dragging="true"] {
+  pointer-events: none;
+}
+
 .rt-Box.prompt-chains-page-main {
   display: flex;
   flex: 1;
@@ -79,6 +83,7 @@
   width: auto;
   height: 4px;
   background: var(--gray-a7);
+  transform: translateY(-50%);
 }
 
 .prompt-chains-page-editor-panel {

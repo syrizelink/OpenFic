@@ -13,6 +13,7 @@ import {
   type DragEndEvent,
   type DragStartEvent,
   type DragMoveEvent,
+  type Modifier,
 } from "@dnd-kit/core";
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import {
@@ -254,11 +255,15 @@ export function EntryList({
     }
   }, [searchQuery]);
 
-  const handleSearchBlur = useCallback(() => {
-    if (!searchQuery.trim()) {
-      setSearchExpanded(false);
-    }
-  }, [searchQuery]);
+  const handleSearchBlur = useCallback(
+    (event: React.FocusEvent<HTMLInputElement>) => {
+      if (searchContainerRef.current?.contains(event.relatedTarget as Node)) return;
+      if (!searchQuery.trim()) {
+        setSearchExpanded(false);
+      }
+    },
+    [searchQuery],
+  );
 
   const handlePopoverOpenChange = useCallback((open: boolean) => {
     setSearchOpen(open);
@@ -420,6 +425,25 @@ export function EntryList({
     setLandingEntryId(null);
   }, []);
 
+  const restrictToEntryList = useCallback<Modifier>(({ transform, activeNodeRect }) => {
+    const container = scrollContainerRef.current;
+    if (!container || !activeNodeRect) return transform;
+
+    const rect = container.getBoundingClientRect();
+    const contentTop = rect.top - container.scrollTop;
+    const contentBottom =
+      contentTop + (draggedEntriesRef.current?.length ?? 0) * ENTRY_LIST_ITEM_HEIGHT;
+    const top = Math.max(rect.top, contentTop);
+    const bottom = Math.min(rect.bottom, contentBottom);
+    return {
+      ...transform,
+      y: Math.max(
+        top - activeNodeRect.top,
+        Math.min(transform.y, bottom - activeNodeRect.height - activeNodeRect.top),
+      ),
+    };
+  }, []);
+
   const startAutoScroll = useCallback(() => {
     if (autoScrollFrameRef.current !== null) return;
 
@@ -464,30 +488,29 @@ export function EntryList({
       }
 
       const reordered = reorderEntries(draggedEntries, String(active.id), newIndex);
-      if (!reordered) {
-        clearDragState();
-        return;
-      }
-
       const scrollContainer = scrollContainerRef.current;
       const slotTop = scrollContainer
         ? scrollContainer.getBoundingClientRect().top +
           newIndex * ENTRY_LIST_ITEM_HEIGHT -
           scrollContainer.scrollTop
         : undefined;
-      const pointerTop = lastDragClientYRef.current - ENTRY_LIST_ITEM_HEIGHT / 2;
+      const pointerTop = overlayNodeRef.current?.getBoundingClientRect().top ?? slotTop ?? 0;
       const dy = slotTop != null ? pointerTop - slotTop : 0;
 
-      flushSync(() => {
+      if (reordered) {
+        flushSync(() => {
+          setDragState(null);
+          setLocalEntries(reordered);
+          onReorderEntries(reordered);
+        });
+      } else {
         setDragState(null);
-        setLocalEntries(reordered);
-        onReorderEntries(reordered);
-      });
+      }
 
       // 保持源项隐藏，直到 Virtuoso 应用重排后再在目标槽位揭示并滑入
       setDropPending({ entryId: String(active.id), targetIndex: newIndex, dy });
 
-      if (onSaveDragOrder) {
+      if (reordered && onSaveDragOrder) {
         void Promise.resolve(onSaveDragOrder(String(active.id), newIndex + 1)).catch((error) => {
           console.error("Failed to save drag order:", error);
         });
@@ -605,7 +628,6 @@ export function EntryList({
         el?.animate([{ transform: `translateY(${dy}px)` }, { transform: "translateY(0px)" }], {
           duration: 140,
           easing: "ease",
-          fill: "both",
         });
       });
     }
@@ -655,7 +677,7 @@ export function EntryList({
                   paddingRight: searchExpanded ? "var(--space-2)" : 0,
                   border: "1px solid transparent",
                   borderColor: searchExpanded ? "var(--gray-a7)" : "transparent",
-                  borderRadius: "max(var(--radius-2), var(--radius-full))",
+                  borderRadius: "8px",
                   background: searchExpanded ? "var(--color-background)" : "transparent",
                   flex: searchExpanded ? 1 : undefined,
                   minWidth: 0,
@@ -684,7 +706,7 @@ export function EntryList({
                   color="gray"
                   highContrast
                   size="2"
-                  onClick={searchExpanded ? undefined : handleSearchToggle}
+                  onClick={handleSearchToggle}
                   style={{
                     flexShrink: 0,
                     opacity: searchExpanded ? 0.5 : 1,
@@ -853,7 +875,7 @@ export function EntryList({
               </Tooltip>
             ) : (
               <Tooltip content={t("worldInfo.newEntry")}>
-                <IconButton
+                <Button
                   size="2"
                   variant="soft"
                   onClick={onCreateEntry}
@@ -866,7 +888,7 @@ export function EntryList({
                   >
                     {t("worldInfo.newEntry")}
                   </Text>
-                </IconButton>
+                </Button>
               </Tooltip>
             )}
           </Flex>
@@ -990,7 +1012,10 @@ export function EntryList({
                 );
               }}
             />
-            <DragOverlay dropAnimation={null}>
+            <DragOverlay
+              dropAnimation={null}
+              modifiers={[restrictToEntryList]}
+            >
               {activeEntry ? (
                 <Box
                   ref={overlayNodeRef}

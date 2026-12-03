@@ -3,6 +3,20 @@
   -ms-overflow-style: none;
 }
 
+.volume-header-icon-button:enabled,
+.volume-header-icon-button:enabled * {
+  cursor: pointer !important;
+}
+
+.volume-header {
+  background: var(--theme-sidebar-background);
+  transition: background-color 150ms ease;
+}
+
+.volume-header:hover {
+  background: var(--theme-list-hover-background);
+}
+
 .grouped-volume-list-scroller::-webkit-scrollbar {
   width: 0;
   height: 0;
@@ -63,4 +77,8 @@
     transparent 100%
   );
   pointer-events: none;
+}
+
+.chapter-list-item-row[data-last-in-volume="true"]::after {
+  display: none;
 }

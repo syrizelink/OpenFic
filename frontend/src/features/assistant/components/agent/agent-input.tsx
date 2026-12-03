@@ -935,7 +935,6 @@ export function AgentInput({
                         triggerStyle={{
                           fontSize: "var(--font-size-sm)",
                           border: "none",
-                          background: "transparent",
                           boxShadow: "none",
                         }}
                       />
@@ -1096,7 +1095,6 @@ export function AgentInput({
                     justifyContent: "center",
                     padding: 0,
                     opacity: 1,
-                    pointerEvents: buttonActive ? undefined : "none",
                   }}
                 >
                   {isStopping ? (

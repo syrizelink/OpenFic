@@ -14,7 +14,6 @@ interface AppShellContextValue {
   openSettings: (route?: SettingsDialogRoute) => void;
   closeSettings: () => void;
   appendToAssistant: (markup: string) => void;
-  isAssistantSidebarOpen: boolean;
   openAssistantSidebar: () => void;
   closeAssistantSidebar: () => void;
   registerAssistantSidebarHost: (registration: AssistantSidebarHostRegistration) => void;
@@ -22,6 +21,11 @@ interface AppShellContextValue {
 }
 
 export const AppShellContext = createContext<AppShellContextValue | null>(null);
+export const AssistantSidebarVisibilityContext = createContext(false);
+
+export function useAssistantSidebarOpen() {
+  return useContext(AssistantSidebarVisibilityContext);
+}
 
 export function useAppShell(): AppShellContextValue {
   const context = useContext(AppShellContext);

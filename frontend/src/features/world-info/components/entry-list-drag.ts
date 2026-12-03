@@ -102,7 +102,7 @@ export function shouldHideDraggedEntry({ isDragSource }: DragVisibilityState): b
 
 export function getEntryListTransition(isDragActive: boolean): string {
   if (isDragActive) {
-    return "transform 0.14s ease, background-color 0.08s ease, color 0.08s ease";
+    return "transform 0.14s ease, background-color 0.15s ease, color 0.08s ease";
   }
-  return "background-color 0.08s ease, color 0.08s ease";
+  return "background-color 0.15s ease, color 0.08s ease";
 }

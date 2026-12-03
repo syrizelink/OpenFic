@@ -288,11 +288,15 @@ export function CharacterList({
     if (!searchExpanded && searchQuery.trim()) setSearchOpen(true);
   }, [searchExpanded, searchQuery]);
 
-  const handleSearchBlur = useCallback(() => {
-    if (!searchQuery.trim()) {
-      setSearchExpanded(false);
-    }
-  }, [searchQuery]);
+  const handleSearchBlur = useCallback(
+    (event: React.FocusEvent<HTMLInputElement>) => {
+      if (searchContainerRef.current?.contains(event.relatedTarget as Node)) return;
+      if (!searchQuery.trim()) {
+        setSearchExpanded(false);
+      }
+    },
+    [searchQuery],
+  );
 
   const handlePopoverOpenChange = useCallback((open: boolean) => {
     setSearchOpen(open);
@@ -422,7 +426,7 @@ export function CharacterList({
                   paddingRight: searchExpanded ? "var(--space-2)" : 0,
                   border: "1px solid transparent",
                   borderColor: searchExpanded ? "var(--gray-a7)" : "transparent",
-                  borderRadius: "max(var(--radius-2), var(--radius-full))",
+                  borderRadius: "8px",
                   background: searchExpanded ? "var(--color-background)" : "transparent",
                   flex: searchExpanded ? 1 : undefined,
                   minWidth: 0,
@@ -452,7 +456,7 @@ export function CharacterList({
                   highContrast
                   size="2"
                   aria-label={t("characters.search")}
-                  onClick={searchExpanded ? undefined : handleSearchToggle}
+                  onClick={handleSearchToggle}
                   style={{
                     flexShrink: 0,
                     opacity: searchExpanded ? 0.5 : 1,

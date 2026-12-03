@@ -5,7 +5,6 @@ export interface AssistantSidebarHostRegistration {
   host: HTMLElement | null;
   projectId: string;
   isMobileOverlay: boolean;
-  isOpen: boolean;
   onStateChange?: (state: AssistantSidebarState) => void;
   onOpenMentionChapter?: (chapterId: string, chapterTitle: string) => void;
   onClose?: () => void;
@@ -25,7 +24,6 @@ export function registerAssistantSidebarHost(
     current.host === registration.host &&
     current.projectId === registration.projectId &&
     current.isMobileOverlay === registration.isMobileOverlay &&
-    current.isOpen === registration.isOpen &&
     current.onStateChange === registration.onStateChange &&
     current.onOpenMentionChapter === registration.onOpenMentionChapter &&
     current.onClose === registration.onClose

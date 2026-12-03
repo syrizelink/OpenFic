@@ -7,10 +7,16 @@ import { Panel, Group, Separator } from "react-resizable-panels";
 import { useParams } from "react-router";
 
 import { PanelLayoutLoading } from "@/components";
+import {
+  EditorSidebarControlsContext,
+  useEditorSidebarControls,
+} from "@/components/editor-sidebar-controls";
+import { EditorSidebarPanelContent } from "@/components/editor-sidebar-panel-content";
 
 import "./writing-page.css";
 
 import { AssistantSidebarHost, MobileAppSidebarTrigger, useAppShell } from "@/features/app-shell";
+import { useAssistantSidebarOpen } from "@/features/app-shell/components/app-shell-context";
 import { RightSidebarPanel } from "@/features/app-shell/components/right-sidebar-panel";
 import type { AssistantSidebarState } from "@/features/assistant";
 import { useMobileSidebarSwipe } from "@/hooks/use-mobile-sidebar-swipe";
@@ -46,9 +52,10 @@ function blurMobileEditorElement(): void {
 
 export function WritingPage() {
   const { t } = useTranslation();
+  const editorSidebarControls = useEditorSidebarControls();
   const { projectId } = useParams<{ projectId: string }>();
-  const { appendToAssistant, isAssistantSidebarOpen, isMobile, openAssistantSidebar } =
-    useAppShell();
+  const { appendToAssistant, isMobile, openAssistantSidebar } = useAppShell();
+  const isAssistantSidebarOpen = useAssistantSidebarOpen();
 
   const { setCurrentChapter, hydrateSidebarView } = useWritingStore();
   const {
@@ -57,6 +64,7 @@ export function WritingPage() {
     syncTabsWithChapters,
     syncTabs,
     closeAllTabs,
+    closeTab,
     setCurrentProject,
     updateTabScrollPosition,
   } = useTabsStore();
@@ -308,54 +316,71 @@ export function WritingPage() {
           >
             <Panel
               id="left-sidebar"
+              className="editor-sidebar-panel"
               defaultSize={300}
               minSize={250}
               maxSize={400}
               groupResizeBehavior="preserve-pixel-size"
-              collapsible={false}
+              panelRef={editorSidebarControls.panelRef}
+              data-sidebar-transitioning={editorSidebarControls.isLeftTransitioning || undefined}
+              collapsible
+              collapsedSize={0}
+              onResize={editorSidebarControls.onLeftResize}
             >
-              <Box className="writing-page-sidebar writing-page-sidebar--left">
-                {sidebarContent}
-              </Box>
+              <EditorSidebarPanelContent controls={editorSidebarControls}>
+                <Box className="writing-page-sidebar writing-page-sidebar--left">
+                  {sidebarContent}
+                </Box>
+              </EditorSidebarPanelContent>
             </Panel>
 
-            <Separator className="resize-handle writing-page-separator" />
+            <Separator
+              className="resize-handle writing-page-separator"
+              disabled={!editorSidebarControls.isLeftOpen}
+            />
 
             <Panel
               id="editor"
               minSize={30}
             >
-              <div className="writing-page-editor-shell">
-                <EditorTabs
-                  onAddToConversation={isViewingSubagent ? undefined : handleAddToConversation}
-                />
+              <EditorSidebarControlsContext.Provider value={editorSidebarControls}>
+                <div className="writing-page-editor-shell">
+                  <EditorTabs
+                    onAddToConversation={isViewingSubagent ? undefined : handleAddToConversation}
+                  />
 
-                <Box className="writing-page-content-fill">
-                  {activeTabId ? (
-                    activeType === "note" ? (
-                      <NoteEditor
-                        noteId={activeRefId}
-                        scrollTop={activeEditorScrollTop}
-                        projectId={projectId}
-                        isAgentLocked={isAgentLocked}
-                        onScrollPositionChange={handleNoteScrollPositionChange}
-                      />
+                  <Box className="writing-page-content-fill">
+                    {activeTabId ? (
+                      activeType === "note" ? (
+                        <NoteEditor
+                          noteId={activeRefId}
+                          scrollTop={activeEditorScrollTop}
+                          projectId={projectId}
+                          isAgentLocked={isAgentLocked}
+                          onScrollPositionChange={handleNoteScrollPositionChange}
+                        />
+                      ) : (
+                        <ChapterEditor
+                          chapterId={activeRefId}
+                          onCloseTab={
+                            activeTabId && !activeTab?.isLocked
+                              ? () => closeTab(activeTabId)
+                              : undefined
+                          }
+                          scrollTop={activeEditorScrollTop}
+                          isAgentLocked={isAgentLocked}
+                          onScrollPositionChange={handleChapterScrollPositionChange}
+                          onAddToConversation={
+                            isViewingSubagent ? undefined : handleAddToConversation
+                          }
+                        />
+                      )
                     ) : (
-                      <ChapterEditor
-                        chapterId={activeRefId}
-                        scrollTop={activeEditorScrollTop}
-                        isAgentLocked={isAgentLocked}
-                        onScrollPositionChange={handleChapterScrollPositionChange}
-                        onAddToConversation={
-                          isViewingSubagent ? undefined : handleAddToConversation
-                        }
-                      />
-                    )
-                  ) : (
-                    <EmptyEditorTabs />
-                  )}
-                </Box>
-              </div>
+                      <EmptyEditorTabs />
+                    )}
+                  </Box>
+                </div>
+              </EditorSidebarControlsContext.Provider>
             </Panel>
 
             <RightSidebarPanel id="right-sidebar">
@@ -444,6 +469,11 @@ export function WritingPage() {
                   ) : (
                     <ChapterEditor
                       chapterId={activeRefId}
+                      onCloseTab={
+                        activeTabId && !activeTab?.isLocked
+                          ? () => closeTab(activeTabId)
+                          : undefined
+                      }
                       scrollTop={activeEditorScrollTop}
                       isAgentLocked={isAgentLocked}
                       onScrollPositionChange={handleChapterScrollPositionChange}

@@ -196,7 +196,7 @@ export const NoteTreeItem = memo(function NoteTreeItem({
     transform: CSS.Translate.toString(transform),
     transition: isDragging
       ? "none"
-      : "background-color 0.08s ease, color 0.08s ease, opacity 0.08s ease",
+      : "transform 0.2s ease, background-color 0.08s ease, color 0.08s ease, opacity 0.08s ease",
     opacity: isDragging ? 0.4 : isPressed ? 0.5 : 1,
     position: "relative" as const,
     cursor: isDragging ? "grabbing" : "pointer",

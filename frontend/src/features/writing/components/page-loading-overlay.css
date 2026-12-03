@@ -6,7 +6,7 @@
 }
 
 @media (max-width: 767px) {
-  .writing-page-loading-sidebar {
+  .rt-Box.writing-page-loading-sidebar {
     display: none;
   }
 

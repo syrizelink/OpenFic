@@ -90,6 +90,7 @@ function RenameInput({
 interface ChapterListItemBaseProps {
   chapter: ChapterListItemType;
   isActive: boolean;
+  isLastInVolume?: boolean;
   isSelected?: boolean;
   isRenaming?: boolean;
   onSelectChapter: (chapterId: string) => void;
@@ -257,6 +258,7 @@ function ChapterRowContent({
 function ChapterListItemComponent({
   chapter,
   isActive,
+  isLastInVolume = false,
   isSelected,
   isRenaming = false,
   onSelectChapter,
@@ -288,13 +290,15 @@ function ChapterListItemComponent({
   const style = useMemo(
     () => ({
       opacity: isPressed ? 0.5 : 1,
-      background: isDarkPressed
+      backgroundColor: isDarkPressed
         ? "var(--gray-12)"
         : isPendingPressed
           ? "var(--gray-a6)"
           : isActive
             ? "var(--accent-a3)"
-            : "transparent",
+            : isHovered
+              ? "var(--theme-list-hover-background)"
+              : "transparent",
       cursor: "pointer",
       width: "100%",
       minWidth: 0,
@@ -306,9 +310,9 @@ function ChapterListItemComponent({
       WebkitUserSelect: "none" as const,
       WebkitTouchCallout: "none" as const,
       WebkitTapHighlightColor: "transparent",
-      transition: "background-color 0.08s ease, color 0.08s ease, opacity 0.08s ease",
+      transition: "background-color 0.15s ease, color 0.08s ease, opacity 0.08s ease",
     }),
-    [isActive, isDarkPressed, isPendingPressed, isPressed],
+    [isActive, isDarkPressed, isHovered, isPendingPressed, isPressed],
   );
 
   useEffect(() => {
@@ -469,6 +473,7 @@ function ChapterListItemComponent({
   return (
     <Box
       className="chapter-list-item-row"
+      data-last-in-volume={isLastInVolume ? "true" : undefined}
       style={style}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
@@ -508,6 +513,7 @@ function ChapterListItemComponent({
 interface DraggableChapterListItemProps {
   chapter: ChapterListItemType;
   isActive: boolean;
+  isLastInVolume?: boolean;
   onSelectChapter: (chapterId: string) => void;
   summaryStatus?: SummaryStatus;
   summaryIsStale?: boolean;
@@ -521,6 +527,7 @@ interface DraggableChapterListItemProps {
 function DraggableChapterListItemComponent({
   chapter,
   isActive,
+  isLastInVolume = false,
   onSelectChapter,
   summaryStatus,
   summaryIsStale = false,
@@ -534,15 +541,26 @@ function DraggableChapterListItemComponent({
     id: chapter.id,
     disabled: isDragOverlay,
   });
+  const [isHovered, setIsHovered] = useState(false);
 
   const style = useMemo(
     () => ({
       transform: dragOffset === 0 ? undefined : `translateY(${dragOffset}px)`,
       transition: isDragActive
-        ? "transform 0.14s ease, background-color 0.08s ease, color 0.08s ease, opacity 0.08s ease"
-        : "background-color 0.08s ease, color 0.08s ease, opacity 0.08s ease",
+        ? "transform 0.14s ease, background-color 0.15s ease, color 0.08s ease"
+        : "background-color 0.15s ease, color 0.08s ease",
       opacity: isDragSource ? 0 : 1,
-      background: isActive ? "var(--accent-a3)" : "transparent",
+      backgroundColor: isDragOverlay
+        ? "var(--theme-sidebar-background)"
+        : isActive
+          ? "var(--accent-a3)"
+          : isHovered
+            ? "var(--theme-list-hover-background)"
+            : "transparent",
+      backgroundImage:
+        isDragOverlay && isActive
+          ? "linear-gradient(var(--accent-a3), var(--accent-a3))"
+          : undefined,
       cursor: isDragging ? "grabbing" : "grab",
       width: "100%",
       minWidth: 0,
@@ -556,7 +574,7 @@ function DraggableChapterListItemComponent({
       WebkitTouchCallout: "none" as const,
       WebkitTapHighlightColor: "transparent",
     }),
-    [dragOffset, isActive, isDragActive, isDragSource, isDragging],
+    [dragOffset, isActive, isDragActive, isDragOverlay, isDragSource, isDragging, isHovered],
   );
 
   const handleSelect = useCallback(() => {
@@ -575,7 +593,10 @@ function DraggableChapterListItemComponent({
     <Box
       ref={setNodeRef}
       className="chapter-list-item-row"
+      data-last-in-volume={isLastInVolume ? "true" : undefined}
       style={style}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
       onClick={isDragOverlay ? undefined : handleSelect}
     >
       <ChapterRowContent
@@ -611,6 +632,7 @@ function areBaseRowPropsEqual(prev: ChapterListItemBaseProps, next: ChapterListI
     prev.chapter.wordCount === next.chapter.wordCount &&
     prev.chapter.updatedAt === next.chapter.updatedAt &&
     prev.isActive === next.isActive &&
+    prev.isLastInVolume === next.isLastInVolume &&
     prev.isSelected === next.isSelected &&
     prev.isRenaming === next.isRenaming &&
     prev.isMenuOpen === next.isMenuOpen &&
@@ -636,6 +658,7 @@ function areDraggableRowPropsEqual(
     prev.chapter.wordCount === next.chapter.wordCount &&
     prev.chapter.updatedAt === next.chapter.updatedAt &&
     prev.isActive === next.isActive &&
+    prev.isLastInVolume === next.isLastInVolume &&
     prev.summaryStatus === next.summaryStatus &&
     prev.summaryIsStale === next.summaryIsStale &&
     prev.onOpenSummary === next.onOpenSummary &&

@@ -8,6 +8,16 @@
   background: var(--color-background);
 }
 
+.editor-toolbar button:not(:disabled, [data-disabled]),
+.editor-toolbar button:not(:disabled, [data-disabled]) * {
+  cursor: pointer !important;
+}
+
+.editor-toolbar button:is(:disabled, [data-disabled]),
+.editor-toolbar button:is(:disabled, [data-disabled]) * {
+  cursor: not-allowed !important;
+}
+
 .editor-toolbar[data-mobile-viewport="true"] {
   display: none;
 }
@@ -120,13 +130,43 @@
   }
 }
 
-.editor-toolbar-button[data-active="true"] {
-  background: var(--gray-a3);
+.editor-toolbar .select-trigger--icon {
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    border-radius 0.15s ease;
+}
+
+.editor-toolbar .select-trigger--icon:not(:disabled):is(:hover, [data-state="open"]) {
+  background: var(--theme-hover-background) !important;
+  border-radius: 8px !important;
   color: var(--gray-12);
 }
 
-.editor-toolbar-button[data-active="true"]:hover {
-  background: var(--gray-a4);
+.editor-toolbar__heading-icon {
+  color: var(--gray-11);
+  transition: color 0.15s ease;
+}
+
+.editor-toolbar
+  .select-trigger--icon:not(:disabled):is(:hover, [data-state="open"])
+  .editor-toolbar__heading-icon {
+  color: var(--gray-12);
+}
+
+.editor-toolbar
+  .select-trigger--icon:not(:disabled):is(:hover, [data-state="open"])
+  .rt-SelectIcon {
+  color: var(--gray-12);
+}
+
+.editor-toolbar .select-trigger--icon .rt-SelectIcon {
+  transition: color 0.15s ease;
+}
+
+.editor-toolbar .select-trigger--icon:disabled:hover {
+  background: transparent !important;
+  color: var(--gray-11);
 }
 
 .editor-toolbar__symbol {

@@ -1,4 +1,8 @@
 {
+  "editorSidebar": {
+    "collapseLeft": "Collapse left sidebar",
+    "expandLeft": "Expand left sidebar"
+  },
   "rightSidebar": {
     "tabs": "Right sidebar tabs",
     "scrollTabs": "Scroll right sidebar tabs",
@@ -306,7 +310,7 @@
     "deleteChapterFailed": "Failed to delete chapter. Please try again.",
     "search": "Search chapters",
     "searchPlaceholder": "Enter chapter name...",
-    "contentSearchPlaceholder": "Search chapter content...",
+    "contentSearchPlaceholder": "Search titles or content...",
     "searching": "Searching...",
     "searchResultSummary": "Found {{matches}} results across {{items}} items",
     "expandAll": "Expand all",
@@ -459,6 +463,9 @@
     },
     "backToProjects": "Back to projects",
     "selectChapter": "Select a chapter to start editing",
+    "chapterNotFound": "This chapter does not exist or has been deleted",
+    "chapterLoadFailed": "Failed to load the chapter. Please try again.",
+    "retryChapterLoad": "Reload",
     "aiSidebar": {
       "thinking": "AI is thinking...",
       "inputPlaceholder": "Type anything, use @ to mention content, or / to insert a prompt... (Shift + Enter for a new line)",

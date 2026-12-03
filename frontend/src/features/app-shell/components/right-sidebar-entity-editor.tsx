@@ -21,6 +21,7 @@ interface SidebarEntityEditorProps {
   entityId: string;
   projectId: string;
   isAgentLocked: boolean;
+  onCloseTab: () => void;
   onTitleChange: (title: string) => void;
   onAddToConversation: (markup: string) => void;
 }
@@ -30,6 +31,7 @@ export function SidebarEntityEditor(props: SidebarEntityEditorProps) {
     return (
       <ChapterEditor
         chapterId={props.entityId}
+        onCloseTab={props.onCloseTab}
         isAgentLocked={props.isAgentLocked}
         onChapterUpdate={(chapter) => props.onTitleChange(chapter.title)}
         onAddToConversation={props.onAddToConversation}

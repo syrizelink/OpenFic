@@ -7,6 +7,7 @@ import {
   type DragEndEvent,
   type DragMoveEvent,
   type DragStartEvent,
+  type Modifier,
 } from "@dnd-kit/core";
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { Box, Text } from "@radix-ui/themes";
@@ -87,6 +88,14 @@ const SCROLLBAR_REFRESH_EVENT = "grouped-volume-list-scrollbar-refresh";
 const EMPTY_DRAG_ORDER_MAP: Readonly<Record<string, number>> = Object.freeze({});
 const VIRTUOSO_FALLBACK_MEASURE_HEIGHT = 1;
 const CHAPTER_LIST_VIRTUAL_OVERSCAN = 320;
+
+function isLastChapterInVolume(items: GroupedVolumeListItem[], index: number): boolean {
+  const item = items[index];
+  if (!item || item.type !== "chapter") return false;
+
+  const nextItem = items[index + 1];
+  return !nextItem || nextItem.type !== "chapter" || nextItem.volumeId !== item.volumeId;
+}
 
 function assignForwardedRef<T>(ref: ForwardedRef<T>, value: T | null) {
   if (typeof ref === "function") {
@@ -482,6 +491,12 @@ export function GroupedVolumeList({
     () => (activeChapterId ? (listModel.chapterById.get(activeChapterId) ?? null) : null),
     [activeChapterId, listModel.chapterById],
   );
+  const activeChapterScrollIndex = activeChapter
+    ? listModel.getChapterScrollIndex(activeChapter.id)
+    : undefined;
+  const isActiveChapterLastInVolume =
+    activeChapterScrollIndex !== undefined &&
+    isLastChapterInVolume(listModel.items, activeChapterScrollIndex);
   const structureSignature = useMemo(
     () => getGroupedVolumeListStructureSignature(volumes, expandedVolumeIds),
     [expandedVolumeIds, volumes],
@@ -862,6 +877,25 @@ export function GroupedVolumeList({
     });
   }, []);
 
+  const restrictToChapterVolume = useCallback<Modifier>(({ transform, activeNodeRect }) => {
+    const session = dragSessionRef.current;
+    const scroller = scrollerElementRef.current;
+    if (!session || session.groupContentTop === null || !scroller || !activeNodeRect) {
+      return transform;
+    }
+
+    const groupTop =
+      scroller.getBoundingClientRect().top + session.groupContentTop - scroller.scrollTop;
+    const groupBottom = groupTop + session.chapterIds.length * CHAPTER_LIST_ITEM_HEIGHT;
+    return {
+      ...transform,
+      y: Math.max(
+        groupTop - activeNodeRect.top,
+        Math.min(transform.y, groupBottom - activeNodeRect.height - activeNodeRect.top),
+      ),
+    };
+  }, []);
+
   const startAutoScroll = useCallback(() => {
     if (autoScrollFrameRef.current !== null) return;
 
@@ -869,10 +903,26 @@ export function GroupedVolumeList({
       autoScrollFrameRef.current = null;
       const scroller = scrollerElementRef.current;
       const speed = autoScrollSpeedRef.current;
-      if (!scroller || speed === 0) return;
+      const session = dragSessionRef.current;
+      if (!scroller || !session || session.groupContentTop === null || speed === 0) return;
 
       const maxScrollTop = scroller.scrollHeight - scroller.clientHeight;
-      const nextScrollTop = Math.max(0, Math.min(scroller.scrollTop + speed, maxScrollTop));
+      const groupBottom =
+        session.groupContentTop + session.chapterIds.length * CHAPTER_LIST_ITEM_HEIGHT;
+      const nextScrollTop =
+        speed < 0
+          ? Math.min(
+              scroller.scrollTop,
+              Math.max(0, session.groupContentTop, scroller.scrollTop + speed),
+            )
+          : Math.max(
+              scroller.scrollTop,
+              Math.min(
+                maxScrollTop,
+                groupBottom - scroller.clientHeight,
+                scroller.scrollTop + speed,
+              ),
+            );
       if (nextScrollTop === scroller.scrollTop) {
         autoScrollSpeedRef.current = 0;
         return;
@@ -1274,6 +1324,8 @@ export function GroupedVolumeList({
         return <VirtuosoFallbackMeasuredItem />;
       }
 
+      const isLastInVolume = isLastChapterInVolume(listModel.items, index);
+
       if (row.type === "empty") {
         return (
           <Box
@@ -1310,6 +1362,7 @@ export function GroupedVolumeList({
           <DraggableChapterListItem
             chapter={row.chapter}
             isActive={currentChapterId === row.chapter.id}
+            isLastInVolume={isLastInVolume}
             isDragSource={activeChapterId === row.chapter.id}
             isDragActive={dragState !== null}
             dragOffset={dragOffset}
@@ -1324,6 +1377,7 @@ export function GroupedVolumeList({
       return (
         <ChapterListItem
           chapter={row.chapter}
+          isLastInVolume={isLastInVolume}
           isActive={
             isSelectMode
               ? selectedChapterIds.has(row.chapter.id)
@@ -1370,6 +1424,12 @@ export function GroupedVolumeList({
     (groupIndex: number) => {
       const volume = volumes[groupIndex];
       if (!volume) return <VirtuosoFallbackMeasuredItem />;
+      const previousVolume = volumes[groupIndex - 1];
+      const hasTopBorder = Boolean(
+        previousVolume &&
+        expandedVolumeIds.has(previousVolume.id) &&
+        previousVolume.chapters.length > 0,
+      );
 
       return (
         <VolumeHeader
@@ -1377,6 +1437,7 @@ export function GroupedVolumeList({
           isExpanded={expandedVolumeIds.has(volume.id)}
           isRenaming={renamingVolumeId === volume.id}
           isFirst={groupIndex === 0}
+          hasTopBorder={hasTopBorder}
           isLast={groupIndex === volumes.length - 1}
           canDelete={canDeleteVolume}
           isAgentLocked={isAgentLocked}
@@ -1443,12 +1504,16 @@ export function GroupedVolumeList({
         autoScroll={false}
       >
         {groupedVolumeList}
-        <DragOverlay dropAnimation={null}>
+        <DragOverlay
+          modifiers={[restrictToChapterVolume]}
+          zIndex={10}
+        >
           {isDragMode && activeChapter ? (
             <Box style={{ width: scrollerElementRef.current?.clientWidth }}>
               <DraggableChapterListItem
                 chapter={activeChapter}
                 isActive={currentChapterId === activeChapter.id}
+                isLastInVolume={isActiveChapterLastInVolume}
                 isDragOverlay
                 summaryStatus={summaryStatusMap[activeChapter.id]?.status}
                 summaryIsStale={summaryStatusMap[activeChapter.id]?.isStale}

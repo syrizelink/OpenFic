@@ -143,7 +143,10 @@ function ToolbarButton({
   onClick,
 }: ToolbarButtonProps) {
   return (
-    <Tooltip content={label}>
+    <Tooltip
+      content={label}
+      disableHoverableContent
+    >
       <IconButton
         variant="ghost"
         color="gray"
@@ -156,7 +159,6 @@ function ToolbarButton({
         aria-pressed={active}
         onMouseDown={(event) => event.preventDefault()}
         data-active={active}
-        className="editor-toolbar-button"
       >
         {icon}
       </IconButton>
@@ -513,6 +515,7 @@ export function EditorToolbar({
       label: t(labelKey),
       prefix: (
         <Icon
+          className="editor-toolbar__heading-icon"
           size={18}
           aria-hidden="true"
         />

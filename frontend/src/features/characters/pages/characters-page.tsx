@@ -8,6 +8,12 @@ import { Group, Panel, Separator } from "react-resizable-panels";
 import { useSearchParams } from "react-router";
 
 import { PanelLayoutLoading } from "@/components";
+import {
+  EditorSidebarControlsContext,
+  useEditorSidebarControls,
+} from "@/components/editor-sidebar-controls";
+import { EditorSidebarPanelContent } from "@/components/editor-sidebar-panel-content";
+import { EditorStatusBar } from "@/components/editor-status-bar";
 import { toast } from "@/components/toast";
 import { AssistantSidebarHost, MobileAppSidebarTrigger, useAppShell } from "@/features/app-shell";
 import { RightSidebarPanel } from "@/features/app-shell/components/right-sidebar-panel";
@@ -70,6 +76,7 @@ function sortCharacters(characters: CharacterListItem[]): CharacterListItem[] {
 
 export function CharactersPage() {
   const { t } = useTranslation();
+  const editorSidebarControls = useEditorSidebarControls();
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { isMobile, openAssistantSidebar } = useAppShell();
@@ -447,14 +454,17 @@ export function CharactersPage() {
     >
       {!isMobile && entityTabs.isLoaded && <EditorTabBar {...entityTabs} />}
       {view === "graph" && currentProjectId ? (
-        <CharacterGraphView
-          projectId={currentProjectId}
-          isLocked={assistantState.isAgentRunning}
-          onSelectCharacter={(id) => {
-            handleSelectCharacter(id);
-            setView("editor");
-          }}
-        />
+        <>
+          <CharacterGraphView
+            projectId={currentProjectId}
+            isLocked={assistantState.isAgentRunning}
+            onSelectCharacter={(id) => {
+              handleSelectCharacter(id);
+              setView("editor");
+            }}
+          />
+          {!isMobile && <EditorStatusBar />}
+        </>
       ) : (
         <Flex
           direction="column"
@@ -510,22 +520,34 @@ export function CharactersPage() {
         >
           <Panel
             id="characters-list"
+            className="editor-sidebar-panel"
             defaultSize={300}
             minSize={250}
             maxSize={400}
             groupResizeBehavior="preserve-pixel-size"
-            collapsible={false}
+            panelRef={editorSidebarControls.panelRef}
+            data-sidebar-transitioning={editorSidebarControls.isLeftTransitioning || undefined}
+            collapsible
+            collapsedSize={0}
+            onResize={editorSidebarControls.onLeftResize}
           >
-            <Box className="characters-panel characters-page-list-panel">{list}</Box>
+            <EditorSidebarPanelContent controls={editorSidebarControls}>
+              <Box className="characters-panel characters-page-list-panel">{list}</Box>
+            </EditorSidebarPanelContent>
           </Panel>
 
-          <Separator className="resize-handle characters-page-separator" />
+          <Separator
+            className="resize-handle characters-page-separator"
+            disabled={!editorSidebarControls.isLeftOpen}
+          />
 
           <Panel
             id="characters-editor"
             minSize={30}
           >
-            <Box className="characters-panel characters-editor-shell">{editorContent}</Box>
+            <EditorSidebarControlsContext.Provider value={editorSidebarControls}>
+              <Box className="characters-panel characters-editor-shell">{editorContent}</Box>
+            </EditorSidebarControlsContext.Provider>
           </Panel>
 
           <RightSidebarPanel id="characters-right">
