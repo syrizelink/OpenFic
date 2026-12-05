@@ -2,6 +2,7 @@
 
 import json
 import re
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -80,6 +81,7 @@ class TestProviderRegistry:
             "searxng",
             "serper",
             "tavily",
+            "webrouter",
             "youcom",
             "zhipu",
         }
@@ -125,6 +127,8 @@ class TestProviderRegistry:
         assert by_name["keenable"]["fields"] == []
         assert by_name["youcom"]["requires_api_key"] is False
         assert by_name["youcom"]["fields"] == []
+        assert by_name["webrouter"]["requires_api_key"] is False
+        assert by_name["webrouter"]["fields"] == []
         assert by_name["searxng"]["requires_api_key"] is False
         assert by_name["zhipu"]["requires_api_key"] is True
 
@@ -785,6 +789,71 @@ class TestSdkProviders:
             "url": "https://u",
             "snippet": "c",
         }
+
+    @pytest.mark.asyncio
+    async def test_webrouter_keyless_search_ignores_environment(self) -> None:
+        provider = get_provider("webrouter")()
+        router = MagicMock()
+        router.search = AsyncMock(
+            return_value=SimpleNamespace(
+                answer=None,
+                results=[
+                    SimpleNamespace(
+                        title="t",
+                        url="https://u",
+                        description="line one\n\nline   two " + "x" * 400,
+                        content="",
+                    ),
+                    SimpleNamespace(
+                        title=None,
+                        url="https://u2",
+                        description=None,
+                        content="正文",
+                    ),
+                ],
+            )
+        )
+        router_cls = MagicMock()
+        router_cls.return_value.__aenter__ = AsyncMock(return_value=router)
+        router_cls.return_value.__aexit__ = AsyncMock(return_value=None)
+        fake_module = SimpleNamespace(AsyncWebRouter=router_cls)
+        with patch.dict(sys.modules, {"web_router": fake_module}):
+            response = await provider.search(
+                "q", _provider_config(api_key="", max_results=5)
+            )
+
+        router_cls.assert_called_once_with(use_environment=False)
+        router.search.assert_awaited_once()
+        assert router.search.call_args.args == ("q",)
+        assert router.search.call_args.kwargs["max_results"] == 5
+        assert response.answer is None
+        assert response.results[0].snippet.startswith("line one line two x")
+        assert len(response.results[0].snippet) == 300
+        assert response.results[1].model_dump() == {
+            "title": "",
+            "url": "https://u2",
+            "snippet": "正文",
+        }
+
+    @pytest.mark.asyncio
+    async def test_webrouter_missing_dependency_explains_install(self) -> None:
+        provider = get_provider("webrouter")()
+        with patch.dict(sys.modules, {"web_router": None}):
+            with pytest.raises(ToolExecutionError, match="uv sync --extra webrouter"):
+                await provider.search("q", _provider_config(api_key=""))
+
+    @pytest.mark.asyncio
+    async def test_webrouter_wraps_search_failure(self) -> None:
+        provider = get_provider("webrouter")()
+        router = MagicMock()
+        router.search = AsyncMock(side_effect=RuntimeError("all backends failed"))
+        router_cls = MagicMock()
+        router_cls.return_value.__aenter__ = AsyncMock(return_value=router)
+        router_cls.return_value.__aexit__ = AsyncMock(return_value=None)
+        fake_module = SimpleNamespace(AsyncWebRouter=router_cls)
+        with patch.dict(sys.modules, {"web_router": fake_module}):
+            with pytest.raises(ToolExecutionError, match="WebRouter 搜索失败"):
+                await provider.search("q", _provider_config(api_key=""))
 
 
 class TestProviderKeyValidation:
