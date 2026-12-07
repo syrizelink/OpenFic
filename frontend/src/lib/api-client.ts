@@ -2440,6 +2440,7 @@ import type {
   AgentSessionStateResponse,
   AgentRunError,
   AgentContinueResponse,
+  AgentRollbackPreviewResponse,
   AgentRollbackResponse,
   AgentCancelResponse,
   AgentInterruptBatchResponse,
@@ -2845,14 +2846,38 @@ export async function submitAgentQuestionAnswer(
 }
 
 /**
+ * 预检回滚到指定 revision 是否存在用户交叉/后续修改
+ */
+export async function previewAgentRollback(
+  sessionId: string,
+  revisionId: string,
+): Promise<AgentRollbackPreviewResponse> {
+  const response = await apiClient.get(`/agent/sessions/${sessionId}/rollback/preview`, {
+    params: { revision_id: revisionId },
+  });
+  const data = response.data as Record<string, unknown>;
+  return {
+    has_interleaved_edits: data.has_interleaved_edits === true,
+    affected_chapters: Array.isArray(data.affected_chapters)
+      ? data.affected_chapters.filter((item): item is string => typeof item === "string")
+      : [],
+    interleaved_chapters: Array.isArray(data.interleaved_chapters)
+      ? data.interleaved_chapters.filter((item): item is string => typeof item === "string")
+      : [],
+  };
+}
+
+/**
  * 回滚Agent会话到指定revision
  */
 export async function rollbackAgentRevision(
   sessionId: string,
   revisionId: string,
+  mode: "separate" | "full" = "separate",
 ): Promise<AgentRollbackResponse> {
   const response = await apiClient.post(`/agent/sessions/${sessionId}/rollback`, {
     revision_id: revisionId,
+    mode,
   });
   const data = response.data as Record<string, unknown>;
   return {

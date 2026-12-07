@@ -4,6 +4,7 @@ Agent API Schemas。
 """
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -363,10 +364,25 @@ class SubagentSessionResponse(BaseModel):
     )
 
 
+class AgentRollbackPreviewResponse(BaseModel):
+    """Agent回滚预检响应。"""
+
+    has_interleaved_edits: bool = Field(
+        ..., description="受影响章节是否存在用户交叉/后续修改"
+    )
+    affected_chapters: list[str] = Field(
+        default_factory=list, description="受影响的章节ID列表"
+    )
+    interleaved_chapters: list[str] = Field(
+        default_factory=list, description="存在交叉修改的章节ID列表"
+    )
+
+
 class AgentRollbackRequest(BaseModel):
     """Agent回滚请求。"""
 
     revision_id: str = Field(..., description="目标revision ID")
+    mode: Literal["separate", "full"] = "separate"
 
     model_config = {"extra": "forbid"}
 

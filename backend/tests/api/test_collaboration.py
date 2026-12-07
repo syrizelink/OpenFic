@@ -134,3 +134,92 @@ def test_websocket_requires_existing_application_authentication():
             with browser.websocket_connect("/api/v1/collaboration/chapters/any/epoch"):
                 pass
     assert getattr(failure.value, "status_code", None) == 401
+
+
+async def test_rollback_preview_endpoint_returns_interleaving_status(
+    client, session: AsyncSession
+):
+    from app.storage.models.commit import Commit
+    from app.storage.models.revision import Revision
+    from app.storage.models.revision_chapter_snapshot import RevisionChapterSnapshot
+    from app.storage.models.task import Task
+
+    chapter = await make_chapter(session)
+    task = Task(
+        project_id=chapter.project_id,
+        title="Preview Task",
+        mode="agent",
+        agent_session_id="sess-preview",
+    )
+    session.add(task)
+    await session.flush()
+
+    revision = Revision(
+        project_id=chapter.project_id,
+        task_id=task.id,
+        message="用户消息: 修改正文",
+        agent_session_id="sess-preview",
+        revision_type="agent",
+        status="completed",
+        user_message_seq=1,
+        project_snapshot_title="Collaboration",
+    )
+    session.add(revision)
+    await session.flush()
+
+    session.add(
+        RevisionChapterSnapshot(
+            revision_id=revision.id,
+            chapter_id=chapter.id,
+            project_id=chapter.project_id,
+            exists=True,
+            title=chapter.title,
+            content="original",
+            word_count=8,
+            chapter_order=chapter.order,
+        )
+    )
+    session.add(
+        Commit(
+            revision_id=revision.id,
+            chapter_id=chapter.id,
+            operation="update",
+            snapshot_title=chapter.title,
+            snapshot_content="original",
+            snapshot_order=chapter.order,
+            new_title=chapter.title,
+            new_content="agent edited",
+            new_order=chapter.order,
+        )
+    )
+    chapter.content = "agent edited"
+    session.add(chapter)
+    await setting_repo.upsert(session, service.SETTING_KEY, "true")
+    await session.commit()
+
+    clean = await client.get(
+        "/api/v1/agent/sessions/sess-preview/rollback/preview",
+        params={"revision_id": revision.id},
+    )
+    assert clean.status_code == 200
+    assert clean.json() == {
+        "has_interleaved_edits": False,
+        "affected_chapters": [chapter.id],
+        "interleaved_chapters": [],
+    }
+
+    # Simulate user modifying chapter after Agent edit
+    chapter.content = "agent edited + user"
+    session.add(chapter)
+    await session.commit()
+
+    interleaved = await client.get(
+        "/api/v1/agent/sessions/sess-preview/rollback/preview",
+        params={"revision_id": revision.id},
+    )
+    assert interleaved.status_code == 200
+    assert interleaved.json() == {
+        "has_interleaved_edits": True,
+        "affected_chapters": [chapter.id],
+        "interleaved_chapters": [chapter.id],
+    }

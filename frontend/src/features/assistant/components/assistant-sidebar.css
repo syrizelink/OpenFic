@@ -1450,14 +1450,22 @@
 .ai-sidebar-rollback-overlay {
   position: absolute;
   inset: 0;
-  z-index: 100;
-  gap: 8px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--gray-12) 54%, transparent);
+  z-index: 200;
+  padding: var(--space-4);
+  background-color: color-mix(in srgb, var(--color-overlay) 65%, transparent);
+}
+
+.ai-sidebar-rollback-panel {
+  max-width: min(280px, 100%);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-5);
+  background-color: var(--color-panel-solid);
+  box-shadow: var(--shadow-6);
+  color: var(--gray-12);
 }
 
 .ai-sidebar-rollback-text {
-  color: white;
+  color: var(--gray-12);
 }
 
 .ai-sidebar-loading-state {

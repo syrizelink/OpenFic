@@ -25,6 +25,7 @@ from app.collaboration.document import (
     clone_document,
     text_of,
     replace_exact,
+    replace_range,
     restore_ranges,
 )
 
@@ -228,13 +229,16 @@ class CollaborationHub:
         new_content: str | None = None,
         replace_all: bool = False,
         edits: list[dict] | None = None,
+        content: str | None = None,
     ) -> dict:
         if self.paused:
             raise ConflictError("协同编辑已暂停")
         room = self.get_room(name, saved)
         candidate = clone_document(room.document)
         before = text_of(candidate)
-        if edits is not None:
+        if content is not None:
+            replace_range(candidate, 0, len(before), content)
+        elif edits is not None:
             restore_ranges(candidate, edits)
         elif old_content is not None and new_content is not None:
             replace_exact(candidate, old_content, new_content, replace_all)
@@ -365,6 +369,8 @@ async def edit_chapter(session: AsyncSession, chapter_id: str, **edit: Any) -> d
 
 
 async def publish_committed_updates(session: AsyncSession) -> None:
+    for room in session.info.pop("collaboration_evictions", []):
+        await hub.evict(room)
     for data in session.info.pop("collaboration_updates", []):
         try:
             await hub.publish(data)
@@ -390,56 +396,202 @@ async def rollback_guard(session: AsyncSession, revision_id: str):
         yield
 
 
-async def prepare_rollback(
+def _snapshot_order(snapshot: Any) -> int | None:
+    if hasattr(snapshot, "chapter_order"):
+        return snapshot.chapter_order
+    return getattr(snapshot, "order", None)
+
+
+def _snapshot_volume_id(snapshot: Any) -> str | None:
+    return getattr(snapshot, "volume_id", None)
+
+
+def _chapter_matches_snapshot(snapshot: Any, current: Any | None) -> bool:
+    if not snapshot.exists:
+        return current is None
+    if current is None:
+        return False
+    snapshot_order = _snapshot_order(snapshot)
+    snapshot_volume_id = _snapshot_volume_id(snapshot)
+    if current.content != (snapshot.content or ""):
+        return False
+    if current.title != snapshot.title:
+        return False
+    if snapshot_order is not None and current.order != snapshot_order:
+        return False
+    if snapshot_volume_id is not None and current.volume_id != snapshot_volume_id:
+        return False
+    return True
+
+
+def _chapter_has_interleaved_edits(
+    snapshot: Any,
+    commits: list[Any],
+    current: Any | None,
+) -> bool:
+    """Return True when non-Agent edits happened on this chapter during/after the
+    Agent revisions, or when commit history cannot prove the chapter is untouched."""
+    if not commits:
+        return not _chapter_matches_snapshot(snapshot, current)
+
+    first = commits[0]
+    snapshot_order = _snapshot_order(snapshot)
+    snapshot_volume_id = _snapshot_volume_id(snapshot)
+    if snapshot.exists:
+        if (
+            first.snapshot_content != (snapshot.content or "")
+            or first.snapshot_title != snapshot.title
+            or (snapshot_order is not None and first.snapshot_order != snapshot_order)
+        ):
+            return True
+    else:
+        if (
+            first.operation != "create"
+            or first.snapshot_content is not None
+            or first.snapshot_title is not None
+            or first.snapshot_order is not None
+        ):
+            return True
+
+    for previous, following in zip(commits, commits[1:]):
+        if (
+            following.snapshot_content != previous.new_content
+            or following.snapshot_title != previous.new_title
+            or following.snapshot_order != previous.new_order
+        ):
+            return True
+
+    last = commits[-1]
+    if last.operation == "delete" or last.new_content is None:
+        return current is not None
+
+    if current is None:
+        return True
+
+    if (
+        current.content != last.new_content
+        or current.title != last.new_title
+        or current.order != last.new_order
+    ):
+        return True
+
+    if (
+        snapshot.exists
+        and snapshot_volume_id is not None
+        and current.volume_id != snapshot_volume_id
+    ):
+        return True
+
+    return False
+
+
+async def _commits_by_chapter(
+    session: AsyncSession, revisions: list
+) -> dict[str, list[Any]]:
+    from app.storage.repos import commit_repo
+
+    changes: dict[str, list[Any]] = {}
+    for revision in revisions:
+        for commit in await commit_repo.list_by_revision(session, revision.id):
+            changes.setdefault(commit.chapter_id, []).append(commit)
+    return changes
+
+
+async def inspect_rollback_interleaving(
     session: AsyncSession, snapshots: dict, revisions: list
+) -> list[str]:
+    """Return chapter IDs that have interleaved/subsequent non-Agent edits."""
+    if not snapshots or not await is_enabled(session):
+        return []
+    changes = await _commits_by_chapter(session, revisions)
+    interleaved: list[str] = []
+    for chapter_id, snapshot in snapshots.items():
+        current = await chapter_repo.get_by_id(session, chapter_id)
+        commits = changes.get(chapter_id, [])
+        if _chapter_has_interleaved_edits(snapshot, commits, current):
+            interleaved.append(chapter_id)
+    return interleaved
+
+
+async def prepare_rollback(
+    session: AsyncSession, snapshots: dict, revisions: list, *, mode: str = "separate"
 ) -> dict:
     if not snapshots or not await is_enabled(session):
         return {}
-    from app.storage.repos import commit_repo
-
-    expected = {}
-    for revision in revisions:
-        for commit in await commit_repo.list_by_revision(session, revision.id):
-            expected[commit.chapter_id] = commit.new_content
+    changes = await _commits_by_chapter(session, revisions)
     results = {}
     for chapter_id, snapshot in snapshots.items():
         current = await chapter_repo.get_by_id(session, chapter_id)
+        commits = changes.get(chapter_id, [])
+        interleaved = (
+            _chapter_has_interleaved_edits(snapshot, commits, current)
+            if mode == "separate"
+            else False
+        )
         if current is None or not snapshot.exists:
+            if mode == "full" or not interleaved:
+                if current is not None:
+                    record = await session.get(ChapterCollaboration, chapter_id)
+                    if record is not None:
+                        session.info.setdefault("collaboration_evictions", []).append(
+                            room_for(record)
+                        )
+                continue
             raise ConflictError(
-                "协同模式下无法自动回滚章节创建或删除，请关闭实验功能后重试"
+                "章节创建或删除无法分离回滚，请选择完整回滚"
             )
         desired = snapshot.content or ""
-        baseline = expected.get(chapter_id)
-        if baseline is None:
-            if current.content != desired:
-                raise ConflictError("缺少安全回滚所需的 Agent 修改记录")
+        if mode == "separate" and not interleaved and current.content == desired:
             continue
-        # Merge nearby character changes into meaningful text ranges. Tiny
-        # one-character inverse patches are often ambiguous in fiction prose.
-        ranges = []
-        for tag, i, j, a, b in SequenceMatcher(None, baseline, desired).get_opcodes():
-            if tag == "equal":
-                continue
-            if ranges and i - ranges[-1][1] < 48:
-                previous = ranges[-1]
-                ranges[-1] = (previous[0], j, previous[2], b)
-            else:
-                ranges.append((i, j, a, b))
-        edits = []
-        for i, j, a, b in ranges:
-            old = baseline[i:j]
-            edits.append(
-                {
-                    "old": old,
-                    "text": desired[a:b],
-                    "left": baseline[max(0, i - 48) : i],
-                    "right": baseline[j : j + 48],
-                    "unique": bool(old) and baseline.count(old) == 1,
-                }
-            )
         record = await document_record(session, chapter_id)
         saved = await load_document(session, room_for(record))
-        result = hub.prepare(room_for(record), saved, edits=list(reversed(edits)))
+        if mode == "full":
+            results[chapter_id] = hub.prepare(room_for(record), saved, content=desired)
+            continue
+        if not commits:
+            raise ConflictError("缺少安全回滚所需的 Agent 修改记录，请选择完整回滚")
+        snapshot_order = _snapshot_order(snapshot)
+        snapshot_volume_id = _snapshot_volume_id(snapshot)
+        metadata_changed = (
+            current.title != snapshot.title
+            or (snapshot_order is not None and current.order != snapshot_order)
+            or (snapshot_volume_id is not None and current.volume_id != snapshot_volume_id)
+        )
+        if interleaved and metadata_changed:
+            raise ConflictError("章节属性已改变，无法安全分离回滚，请选择完整回滚")
+        # Merge nearby character changes into meaningful text ranges. Tiny
+        # one-character inverse patches are often ambiguous in fiction prose.
+        edits = []
+        for commit in reversed(commits):
+            baseline, previous_content = commit.new_content, commit.snapshot_content
+            if baseline is None or previous_content is None:
+                raise ConflictError("缺少安全回滚所需的 Agent 修改记录，请选择完整回滚")
+            ranges = []
+            for tag, i, j, a, b in SequenceMatcher(None, baseline, previous_content).get_opcodes():
+                if tag == "equal":
+                    continue
+                if ranges and i - ranges[-1][1] < 48:
+                    previous = ranges[-1]
+                    ranges[-1] = (previous[0], j, previous[2], b)
+                else:
+                    ranges.append((i, j, a, b))
+            for i, j, a, b in reversed(ranges):
+                old = baseline[i:j]
+                edits.append(
+                    {
+                        "old": old,
+                        "text": previous_content[a:b],
+                        "left": baseline[max(0, i - 48) : i],
+                        "right": baseline[j : j + 48],
+                        "unique": bool(old) and baseline.count(old) == 1,
+                    }
+                )
+        try:
+            result = hub.prepare(room_for(record), saved, edits=edits)
+        except ConflictError:
+            if interleaved:
+                raise
+            result = hub.prepare(room_for(record), saved, content=desired)
         results[chapter_id] = result
     # All chapter patches have been validated before changing the transaction.
     for result in results.values():

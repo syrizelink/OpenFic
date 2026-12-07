@@ -483,6 +483,12 @@ export interface AgentQuestionAnswerResponse {
   message?: string;
 }
 
+export interface AgentRollbackPreviewResponse {
+  has_interleaved_edits: boolean;
+  affected_chapters: string[];
+  interleaved_chapters: string[];
+}
+
 export interface AgentRollbackResponse {
   success: boolean;
   session_id: string;

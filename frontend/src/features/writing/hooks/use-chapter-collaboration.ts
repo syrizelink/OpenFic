@@ -1,11 +1,17 @@
+import { isAxiosError } from "axios";
 import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { IndexeddbPersistence } from "y-indexeddb";
 import { WebsocketProvider } from "y-websocket";
 import * as Y from "yjs";
 
+import i18n from "@/i18n";
 import { apiClient, getApiBaseUrl } from "@/lib/api-client";
+
+const ROOM_CACHE_PREFIX = "openfic-collaboration:room:";
+const SESSION_PROBE_TIMEOUT_MS = 3000;
+const SESSION_RETRY_INTERVAL_MS = 2500;
 
 export interface ChapterCollaboration {
   document: Y.Doc;
@@ -13,124 +19,413 @@ export interface ChapterCollaboration {
   hasPendingChanges: boolean;
   error?: string;
   flush: () => void;
+  reconnect: () => void;
+  dismissError: () => void;
 }
 
 type ChapterCollaborationState = Omit<ChapterCollaboration, "document"> & { document?: Y.Doc };
 
+function readCachedRoom(chapterId: string): string | null {
+  try {
+    return window.localStorage.getItem(`${ROOM_CACHE_PREFIX}${chapterId}`);
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedRoom(chapterId: string, room: string): void {
+  try {
+    window.localStorage.setItem(`${ROOM_CACHE_PREFIX}${chapterId}`, room);
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
+
+function hasDocumentContent(document: Y.Doc): boolean {
+  return document.getXmlFragment("default").length > 0;
+}
+
+function isServerRejectionError(failure: unknown): boolean {
+  return (
+    isAxiosError(failure) &&
+    failure.response !== undefined &&
+    failure.response.status >= 400 &&
+    failure.response.status < 500
+  );
+}
+
+function getCollaborationErrorMessage(failure: unknown): string {
+  if (isAxiosError<{ detail?: unknown; message?: unknown }>(failure)) {
+    const detail = failure.response?.data?.detail;
+    if (typeof detail === "string" && detail.trim()) return detail.trim();
+    const message = failure.response?.data?.message;
+    if (typeof message === "string" && message.trim()) return message.trim();
+    if (!failure.response || failure.response.status >= 500) {
+      return i18n.t("writing.collaborationConnectionError");
+    }
+  }
+  if (failure instanceof Error && failure.message.trim()) return failure.message.trim();
+  return i18n.t("writing.collaborationConnectionError");
+}
+
 export function useChapterCollaboration(chapterId: string) {
-  const [collaboration, setCollaboration] = useState<ChapterCollaborationState>({
+  const [reconnectNonce, setReconnectNonce] = useState(0);
+  const softReconnectRef = useRef<(() => boolean) | null>(null);
+  const reconnect = useCallback(() => {
+    if (softReconnectRef.current?.()) {
+      return;
+    }
+    setCollaboration((current) => ({
+      status: "connecting",
+      hasPendingChanges: false,
+      flush: () => {},
+      reconnect: current.reconnect,
+      dismissError: current.dismissError,
+    }));
+    setReconnectNonce((count) => count + 1);
+  }, []);
+  const dismissError = useCallback(() => {
+    setCollaboration((current) =>
+      current.error === undefined ? current : { ...current, error: undefined },
+    );
+  }, []);
+  const [collaboration, setCollaboration] = useState<ChapterCollaborationState>(() => ({
     status: "connecting",
     hasPendingChanges: false,
     flush: () => {},
-  });
+    reconnect,
+    dismissError,
+  }));
   useEffect(() => {
     let disposed = false;
     let provider: WebsocketProvider | undefined;
     let persistence: IndexeddbPersistence | undefined;
+    let sessionRetryTimer: ReturnType<typeof setTimeout> | undefined;
+    let disconnectNoticeShown = false;
+    let probeInFlight = false;
+    let isTerminalError = false;
+    let hasExposedDocument = false;
+    let activeRoom: string | null = null;
     const document = new Y.Doc();
+    const wsBaseUrl = new URL(
+      `${getApiBaseUrl()}/collaboration/chapters/${chapterId}`,
+      window.location.origin,
+    );
+    wsBaseUrl.protocol = wsBaseUrl.protocol === "https:" ? "wss:" : "ws:";
+
     const update = (patch: Partial<ChapterCollaborationState>) => {
       if (!disposed) setCollaboration((current) => ({ ...current, ...patch }));
     };
+
+    const exposeLocalDocumentIfReady = (patch: Partial<ChapterCollaborationState>) => {
+      if (!hasExposedDocument && hasDocumentContent(document)) {
+        hasExposedDocument = true;
+        update({ document, ...patch });
+        return;
+      }
+      update(patch);
+    };
+
+    const ensurePersistence = async (room: string) => {
+      if (persistence) return;
+      persistence = new IndexeddbPersistence(
+        `openfic-collaboration:${wsBaseUrl.host}:${room}`,
+        document,
+      );
+      await persistence.whenSynced;
+    };
+
+    document.on("update", (_bytes, origin) => {
+      if (origin === provider || origin === persistence) return;
+      update({
+        hasPendingChanges: true,
+        status: provider?.wsconnected ? "pending" : "offline",
+      });
+    });
+
+    const attachProvider = (room: string) => {
+      activeRoom = room;
+      const nextProvider = new WebsocketProvider(
+        wsBaseUrl.toString(),
+        room.split(":")[1],
+        document,
+        {
+          connect: false,
+          disableBc: true,
+          shouldReconnect: (event) => event.code !== 1008 && event.code !== 1011,
+        },
+      );
+      provider = nextProvider;
+      const flush = () => {
+        if (!nextProvider.synced || !nextProvider.wsconnected || !nextProvider.ws) return;
+        const message = encoding.createEncoder();
+        encoding.writeVarUint(message, 4);
+        encoding.writeVarString(message, JSON.stringify({ type: "flush" }));
+        nextProvider.ws.send(encoding.toUint8Array(message));
+      };
+
+      // Extend the standard Yjs wire protocol with a durable-save acknowledgement.
+      nextProvider.messageHandlers[4] = (_encoder, decoder) => {
+        const message = JSON.parse(decoding.readVarString(decoder)) as {
+          type: string;
+          vector?: number[];
+          content?: string;
+          message?: string;
+        };
+        if (message.type === "saved" && message.vector) {
+          // Yjs and pycrdt may serialize the same client clocks in different orders.
+          const localVector = Y.decodeStateVector(Y.encodeStateVector(document));
+          const savedVector = Y.decodeStateVector(Uint8Array.from(message.vector));
+          if (localVector.size !== savedVector.size) return;
+          for (const [client, clock] of localVector) {
+            if (savedVector.get(client) !== clock) return;
+          }
+          const content = document
+            .getXmlFragment("default")
+            .toArray()
+            .map((paragraph) =>
+              paragraph instanceof Y.XmlElement
+                ? paragraph
+                    .toArray()
+                    .map((text) => (text instanceof Y.XmlText ? text.toString() : ""))
+                    .join("")
+                : "",
+            )
+            .join("\n");
+          // The vector alone does not detect updates that only delete text.
+          if (message.content === content) {
+            disconnectNoticeShown = false;
+            isTerminalError = false;
+            update({
+              status: "synced",
+              hasPendingChanges: false,
+              error: undefined,
+            });
+          }
+        } else if (message.type === "error") {
+          isTerminalError = true;
+          disconnectNoticeShown = true;
+          nextProvider.disconnect();
+          exposeLocalDocumentIfReady({
+            status: "offline",
+            error: message.message || i18n.t("writing.collaborationConnectionError"),
+          });
+        }
+      };
+
+      nextProvider.on("sync", (synced) => {
+        if (synced) {
+          disconnectNoticeShown = false;
+          isTerminalError = false;
+          hasExposedDocument = true;
+          update({ document, status: "pending", error: undefined });
+          flush();
+        }
+      });
+
+      nextProvider.on("status", ({ status }) => {
+        if (status === "disconnected") update({ status: "offline" });
+      });
+
+      nextProvider.on("closed", ({ code }) => {
+        if (disposed) return;
+        isTerminalError = true;
+        disconnectNoticeShown = true;
+        exposeLocalDocumentIfReady({
+          status: "offline",
+          error:
+            code === 1008
+              ? i18n.t("writing.collaborationDocumentUnavailable")
+              : i18n.t("writing.collaborationConnectionError"),
+        });
+      });
+
+      nextProvider.on("connection-close", (event) => {
+        if (disposed || !event || event.code === 1008 || event.code === 1011) return;
+        // Let the first 200ms retry absorb transient blips; surface the modal once if still offline.
+        if (nextProvider.wsUnsuccessfulReconnects < 1 || disconnectNoticeShown || probeInFlight) {
+          return;
+        }
+        probeInFlight = true;
+        void (async () => {
+          try {
+            const response = await apiClient.post<{ room: string }>(
+              `/collaboration/chapters/${chapterId}/session`,
+              undefined,
+              { timeout: SESSION_PROBE_TIMEOUT_MS },
+            );
+            if (disposed || nextProvider.wsconnected) return;
+            disconnectNoticeShown = true;
+            if (response.data.room !== room) {
+              isTerminalError = true;
+              nextProvider.disconnect();
+              exposeLocalDocumentIfReady({
+                status: "offline",
+                error: i18n.t("writing.collaborationDocumentUnavailable"),
+              });
+              return;
+            }
+            exposeLocalDocumentIfReady({
+              status: "offline",
+              error: i18n.t("writing.collaborationConnectionError"),
+            });
+          } catch (failure) {
+            if (disposed || nextProvider.wsconnected) return;
+            disconnectNoticeShown = true;
+            if (isServerRejectionError(failure)) {
+              isTerminalError = true;
+              nextProvider.disconnect();
+            }
+            exposeLocalDocumentIfReady({
+              status: "offline",
+              error: getCollaborationErrorMessage(failure),
+            });
+          } finally {
+            probeInFlight = false;
+          }
+        })();
+      });
+
+      update({ flush });
+      nextProvider.connect();
+    };
+
+    const scheduleSessionRetry = (cachedRoom: string) => {
+      if (disposed || isTerminalError || sessionRetryTimer !== undefined) return;
+      sessionRetryTimer = setTimeout(() => {
+        sessionRetryTimer = undefined;
+        void retrySessionForCachedRoom(cachedRoom);
+      }, SESSION_RETRY_INTERVAL_MS);
+    };
+
+    const retrySessionForCachedRoom = async (cachedRoom: string) => {
+      if (disposed || isTerminalError || provider) return;
+      try {
+        const { data } = await apiClient.post<{ room: string }>(
+          `/collaboration/chapters/${chapterId}/session`,
+          undefined,
+          { timeout: SESSION_PROBE_TIMEOUT_MS },
+        );
+        if (disposed) return;
+        writeCachedRoom(chapterId, data.room);
+        if (data.room !== cachedRoom) {
+          isTerminalError = true;
+          disconnectNoticeShown = true;
+          update({
+            status: "offline",
+            error: i18n.t("writing.collaborationDocumentUnavailable"),
+          });
+          return;
+        }
+        attachProvider(data.room);
+      } catch (failure) {
+        if (disposed) return;
+        if (isServerRejectionError(failure)) {
+          isTerminalError = true;
+          disconnectNoticeShown = true;
+          update({
+            status: "offline",
+            error: getCollaborationErrorMessage(failure),
+          });
+          return;
+        }
+        if (!disconnectNoticeShown) {
+          disconnectNoticeShown = true;
+          update({
+            status: "offline",
+            error: getCollaborationErrorMessage(failure),
+          });
+        }
+        scheduleSessionRetry(cachedRoom);
+      }
+    };
+
+    const handleOnline = () => {
+      if (disposed || isTerminalError) return;
+      if (provider && !provider.wsconnected && !provider.wsconnecting) {
+        provider.disconnect();
+        provider.connect();
+      } else if (!provider && activeRoom) {
+        if (sessionRetryTimer !== undefined) {
+          clearTimeout(sessionRetryTimer);
+          sessionRetryTimer = undefined;
+        }
+        void retrySessionForCachedRoom(activeRoom);
+      }
+    };
+
+    softReconnectRef.current = () => {
+      if (disposed || isTerminalError || !hasExposedDocument) return false;
+      if (provider) {
+        disconnectNoticeShown = false;
+        update({ error: undefined, status: provider.wsconnected ? "pending" : "offline" });
+        if (!provider.wsconnected && !provider.wsconnecting) {
+          provider.disconnect();
+          provider.connect();
+        }
+        return true;
+      }
+      if (activeRoom) {
+        disconnectNoticeShown = false;
+        update({ error: undefined, status: "offline" });
+        if (sessionRetryTimer !== undefined) {
+          clearTimeout(sessionRetryTimer);
+          sessionRetryTimer = undefined;
+        }
+        void retrySessionForCachedRoom(activeRoom);
+        return true;
+      }
+      return false;
+    };
+
+    window.addEventListener("online", handleOnline);
+
     void (async () => {
       try {
         const { data } = await apiClient.post<{ room: string }>(
           `/collaboration/chapters/${chapterId}/session`,
         );
         if (disposed) return;
-        const url = new URL(
-          `${getApiBaseUrl()}/collaboration/chapters/${chapterId}`,
-          window.location.origin,
-        );
-        url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-        persistence = new IndexeddbPersistence(
-          `openfic-collaboration:${url.host}:${data.room}`,
-          document,
-        );
-        await persistence.whenSynced;
+        writeCachedRoom(chapterId, data.room);
+        await ensurePersistence(data.room);
         if (disposed) return;
-        provider = new WebsocketProvider(url.toString(), data.room.split(":")[1], document, {
-          connect: false,
-          disableBc: true,
-        });
-        const activeProvider = provider;
-        const flush = () => {
-          if (!activeProvider.synced || !activeProvider.wsconnected || !activeProvider.ws) return;
-          const message = encoding.createEncoder();
-          encoding.writeVarUint(message, 4);
-          encoding.writeVarString(message, JSON.stringify({ type: "flush" }));
-          activeProvider.ws.send(encoding.toUint8Array(message));
-        };
-        document.on("update", (_bytes, origin) => {
-          if (origin === activeProvider || origin === persistence) return;
-          update({
-            hasPendingChanges: true,
-            status: activeProvider.wsconnected ? "pending" : "offline",
-          });
-        });
-        // Extend the standard Yjs wire protocol with a durable-save acknowledgement.
-        activeProvider.messageHandlers[4] = (_encoder, decoder) => {
-          const message = JSON.parse(decoding.readVarString(decoder)) as {
-            type: string;
-            vector?: number[];
-            content?: string;
-            message?: string;
-          };
-          if (message.type === "saved" && message.vector) {
-            // Yjs and pycrdt may serialize the same client clocks in different orders.
-            const localVector = Y.decodeStateVector(Y.encodeStateVector(document));
-            const savedVector = Y.decodeStateVector(Uint8Array.from(message.vector));
-            if (localVector.size !== savedVector.size) return;
-            for (const [client, clock] of localVector) {
-              if (savedVector.get(client) !== clock) return;
-            }
-            const content = document
-              .getXmlFragment("default")
-              .toArray()
-              .map((paragraph) =>
-                paragraph instanceof Y.XmlElement
-                  ? paragraph
-                      .toArray()
-                      .map((text) => (text instanceof Y.XmlText ? text.toString() : ""))
-                      .join("")
-                  : "",
-              )
-              .join("\n");
-            // The vector alone does not detect updates that only delete text.
-            if (message.content === content) {
-              update({ status: "synced", hasPendingChanges: false, error: undefined });
-            }
-          } else if (message.type === "error") {
-            update({ status: "offline", error: message.message });
-          }
-        };
-        activeProvider.on("sync", (synced) => {
-          if (synced) {
-            update({ document, status: "pending" });
-            flush();
-          }
-        });
-        activeProvider.on("status", ({ status }) => {
-          if (status === "disconnected") update({ status: "offline" });
-        });
-        activeProvider.on("connection-close", (event) => {
-          if (event?.code === 1008)
-            update({ status: "offline", error: "协同文档不可用，请重新打开章节" });
-        });
-        update({ flush });
-        activeProvider.connect();
+        attachProvider(data.room);
       } catch (failure) {
+        if (disposed) return;
+        const cachedRoom = !isServerRejectionError(failure) ? readCachedRoom(chapterId) : null;
+        if (cachedRoom) {
+          activeRoom = cachedRoom;
+          await ensurePersistence(cachedRoom);
+          if (disposed) return;
+          if (hasDocumentContent(document)) {
+            disconnectNoticeShown = true;
+            hasExposedDocument = true;
+            update({
+              document,
+              status: "offline",
+              error: getCollaborationErrorMessage(failure),
+            });
+            scheduleSessionRetry(cachedRoom);
+            return;
+          }
+        }
+        isTerminalError = true;
         update({
           status: "offline",
-          error: failure instanceof Error ? failure.message : String(failure),
+          error: getCollaborationErrorMessage(failure),
         });
       }
     })();
+
     return () => {
       disposed = true;
+      softReconnectRef.current = null;
+      if (sessionRetryTimer !== undefined) clearTimeout(sessionRetryTimer);
+      window.removeEventListener("online", handleOnline);
       provider?.destroy();
       void persistence?.destroy();
       document.destroy();
     };
-  }, [chapterId]);
+  }, [chapterId, reconnectNonce]);
   return collaboration;
 }

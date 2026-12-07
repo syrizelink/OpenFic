@@ -46,7 +46,11 @@ from app.agent_runtime.persistence.task_projection import (
     load_task_message_page_for_agent_session,
 )
 from app.agent_runtime.persistence.model import AgentChildRun
-from app.agent_runtime.revisions import finalize_revision_status, rollback_revision_for_session
+from app.agent_runtime.revisions import (
+    finalize_revision_status,
+    preview_rollback_for_session,
+    rollback_revision_for_session,
+)
 from app.agent_runtime.fork import fork_agent_session_at_revision
 from app.agent_runtime.model_config import without_api_key
 from app.agent_runtime.runner.checkpointer import (
@@ -75,6 +79,7 @@ from app.api.schemas.agent import (
     AgentPendingMessageResponse,
     AgentQuestionAnswerRequest,
     AgentInterruptResumeRequest,
+    AgentRollbackPreviewResponse,
     AgentRollbackRequest,
     AgentRollbackResponse,
     ActiveSubagentStateResponse,
@@ -1770,6 +1775,30 @@ async def cancel_subagent_session(
     )
 
 
+@router.get(
+    "/sessions/{session_id}/rollback/preview",
+    response_model=AgentRollbackPreviewResponse,
+)
+async def preview_rollback_agent_session(
+    session_id: str,
+    revision_id: str = Query(..., description="目标revision ID"),
+    session: AsyncSession = Depends(get_session),
+) -> AgentRollbackPreviewResponse:
+    from app.collaboration.service import rollback_guard
+
+    async with rollback_guard(session, revision_id):
+        preview = await preview_rollback_for_session(
+            session,
+            agent_session_id=session_id,
+            revision_id=revision_id,
+        )
+    return AgentRollbackPreviewResponse(
+        has_interleaved_edits=preview.has_interleaved_edits,
+        affected_chapters=preview.affected_chapters,
+        interleaved_chapters=preview.interleaved_chapters,
+    )
+
+
 @router.post("/sessions/{session_id}/rollback", response_model=AgentRollbackResponse)
 async def rollback_agent_session(
     session_id: str,
@@ -1797,6 +1826,7 @@ async def rollback_agent_session(
             session,
             agent_session_id=session_id,
             revision_id=request.revision_id,
+            mode=request.mode,
         )
         await session.commit()
         await publish_committed_updates(session)

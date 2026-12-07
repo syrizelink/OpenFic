@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Collaboration from "@tiptap/extension-collaboration";
 import { useEditor, EditorContent } from "@tiptap/react";
 import { isAxiosError } from "axios";
-import { AtSign } from "lucide-react";
+import { AlertCircle, AtSign } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
@@ -116,7 +116,9 @@ function ChapterEditorContent({
 }: ChapterEditorContentProps) {
   const isCollaborative = collaboration !== undefined;
   const sharedDocument = collaboration?.document;
+  const hasCollaborationError = Boolean(collaboration?.error);
   const isAgentLocked = !isCollaborative && agentLocked;
+  const isEditorLocked = isAgentLocked || hasCollaborationError;
   const flushCollaboration = collaboration?.flush;
   const { t } = useTranslation();
   const { mutateAsync: updateChapter } = useUpdateChapter();
@@ -304,11 +306,11 @@ function ChapterEditorContent({
           Collaboration.configure({ document: sharedDocument }),
         ]
       : editorExtensions,
-    editable: !isAgentLocked,
+    editable: !isEditorLocked,
     content: sharedDocument ? undefined : initialContentRef.current,
     parseOptions: { preserveWhitespace: "full" },
     onUpdate: ({ editor }) => {
-      if (isAgentLocked) return;
+      if (isEditorLocked) return;
       syncDirtyStateFromEditor(editor);
       setLineNumberDigits(getLineNumberDigits(editor.state.doc.childCount));
       setWordCount(wordsCount(editor.getText()));
@@ -510,8 +512,11 @@ function ChapterEditorContent({
 
   useEffect(() => {
     if (!editor) return;
-    editor.setEditable(!isAgentLocked, false);
-  }, [editor, isAgentLocked]);
+    editor.setEditable(!isEditorLocked, false);
+    if (hasCollaborationError && editor.isFocused) {
+      editor.commands.blur();
+    }
+  }, [editor, hasCollaborationError, isEditorLocked]);
 
   useEffect(() => {
     return () => {
@@ -746,8 +751,7 @@ function ChapterEditorContent({
     ? ({ "--editor-line-number-width": lineNumberWidth } as React.CSSProperties)
     : undefined;
   let saveMessage = "";
-  if (collaboration?.error) saveMessage = collaboration.error;
-  else if (collaboration?.status === "offline") saveMessage = t("writing.collaborationOffline");
+  if (collaboration?.status === "offline") saveMessage = t("writing.collaborationOffline");
   else if (isSaving) saveMessage = t("writing.saving");
   else if (hasChanges) saveMessage = t("writing.unsavedChanges");
   else if (collaboration?.status === "pending") saveMessage = t("writing.collaborationPending");
@@ -755,103 +759,193 @@ function ChapterEditorContent({
   else if (!collaboration) saveMessage = t("writing.saved");
 
   return (
-    <Box
-      style={{
-        height: "100%",
-        minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
-      }}
-    >
-      <EditorToolbar
-        editor={editor}
-        onSave={handleSave}
-        isSaving={isSaving}
-        hasChanges={hasUnsavedChanges}
-        isAgentLocked={isAgentLocked}
-        onLockedAction={showLockedToast}
-        onOpenFind={openFind}
-        onOpenReplace={openReplace}
-        showChapterTools
-        toolbarActions={(placement) => (
-          <EditorPluginActions
-            placement={placement}
-            context={{ projectId: chapter.projectId, chapterId: chapter.id, kind: "chapter" }}
-          />
-        )}
-      />
-
-      <AnimatePresence>
-        {findReplaceMode !== "closed" && editor && !isAgentLocked && (
-          <FindReplacePanel
-            key="find-replace-panel"
-            editor={editor}
-            showReplace={findReplaceMode === "replace"}
-            onClose={() => setFindReplaceMode("closed")}
-          />
-        )}
-      </AnimatePresence>
-
-      <Box
-        ref={containerRef}
-        style={{ flex: 1, minHeight: 0, overflow: "auto" }}
-        className={`tiptap-editor-wrapper${showLineNumbers ? " tiptap-editor-wrapper--line-numbers" : ""} ${scrollbarProps.className}`}
-        onWheel={scrollbarProps.onWheel}
-        onMouseMove={scrollbarProps.onMouseMove}
-        onMouseLeave={scrollbarProps.onMouseLeave}
-        onScroll={handleEditorScroll}
-        onClick={isAgentLocked ? showLockedToast : undefined}
+    <Box className="chapter-editor-shell">
+      <div
+        style={{ display: "contents" }}
+        inert={hasCollaborationError || undefined}
       >
-        <Box
-          className="chapter-editor-content"
-          style={{
-            maxWidth: editorMaxWidth,
-            ...lineNumberWidthStyle,
-          }}
-        >
-          <TitleInput
-            value={title}
-            onChange={handleTitleChange}
-            onBlur={() => {
-              if (hasChanges && !isAgentLocked) {
-                handleSave();
-              }
-            }}
-            disabled={isAgentLocked}
-            onDisabledClick={showLockedToast}
-          />
-          <Box style={{ borderBottom: "1px solid var(--gray-a4)" }} />
-          <Box
-            py="5"
-            ref={editorContentRef}
-            data-plugin-selection-source="chapter"
-            data-plugin-selection-id={chapter.id}
-            data-plugin-selection-project={chapter.projectId}
-            data-plugin-editor-context-menu={!isAgentLocked ? "true" : undefined}
-          >
-            <EditorContent
-              editor={editor}
-              className={`tiptap-editor${showLineNumbers ? " tiptap-editor--line-numbers" : ""}`}
+        <EditorToolbar
+          editor={editor}
+          onSave={handleSave}
+          isSaving={isSaving}
+          hasChanges={hasUnsavedChanges}
+          isAgentLocked={isAgentLocked}
+          onLockedAction={showLockedToast}
+          onOpenFind={openFind}
+          onOpenReplace={openReplace}
+          showChapterTools
+          toolbarActions={(placement) => (
+            <EditorPluginActions
+              placement={placement}
+              context={{ projectId: chapter.projectId, chapterId: chapter.id, kind: "chapter" }}
             />
+          )}
+        />
+
+        <AnimatePresence>
+          {findReplaceMode !== "closed" && editor && !isAgentLocked && (
+            <FindReplacePanel
+              key="find-replace-panel"
+              editor={editor}
+              showReplace={findReplaceMode === "replace"}
+              onClose={() => setFindReplaceMode("closed")}
+            />
+          )}
+        </AnimatePresence>
+
+        <Box
+          ref={containerRef}
+          style={{ flex: 1, minHeight: 0, overflow: "auto" }}
+          className={`tiptap-editor-wrapper${showLineNumbers ? " tiptap-editor-wrapper--line-numbers" : ""} ${scrollbarProps.className}`}
+          onWheel={scrollbarProps.onWheel}
+          onMouseMove={scrollbarProps.onMouseMove}
+          onMouseLeave={scrollbarProps.onMouseLeave}
+          onScroll={handleEditorScroll}
+          onClick={isAgentLocked ? showLockedToast : undefined}
+        >
+          <Box
+            className="chapter-editor-content"
+            style={{
+              maxWidth: editorMaxWidth,
+              ...lineNumberWidthStyle,
+            }}
+          >
+            <TitleInput
+              value={title}
+              onChange={handleTitleChange}
+              onBlur={() => {
+                if (hasChanges && !isAgentLocked) {
+                  handleSave();
+                }
+              }}
+              disabled={isAgentLocked}
+              onDisabledClick={showLockedToast}
+            />
+            <Box style={{ borderBottom: "1px solid var(--gray-a4)" }} />
+            <Box
+              py="5"
+              ref={editorContentRef}
+              data-plugin-selection-source="chapter"
+              data-plugin-selection-id={chapter.id}
+              data-plugin-selection-project={chapter.projectId}
+              data-plugin-editor-context-menu={!isAgentLocked ? "true" : undefined}
+            >
+              <EditorContent
+                editor={editor}
+                className={`tiptap-editor${showLineNumbers ? " tiptap-editor--line-numbers" : ""}`}
+              />
+            </Box>
           </Box>
         </Box>
-      </Box>
 
-      {!isAgentLocked && (
-        <ContextMenu
-          editor={editor}
-          containerRef={editorContentRef}
-          editorExtraItems={editorExtraItems}
+        {!isAgentLocked && (
+          <ContextMenu
+            editor={editor}
+            containerRef={editorContentRef}
+            editorExtraItems={editorExtraItems}
+          />
+        )}
+
+        <EditorStatusBar
+          scope="chapter"
+          count={wordCount}
+          saveStatus={isSaving ? "saving" : hasUnsavedChanges ? "unsaved" : "saved"}
+          saveStatusText={{ saving: saveMessage, saved: saveMessage, unsaved: saveMessage }}
         />
-      )}
+      </div>
 
-      <EditorStatusBar
-        scope="chapter"
-        count={wordCount}
-        saveStatus={isSaving ? "saving" : hasUnsavedChanges ? "unsaved" : "saved"}
-        saveStatusText={{ saving: saveMessage, saved: saveMessage, unsaved: saveMessage }}
-      />
+      {collaboration?.error ? (
+        <ChapterEditorCollaborationErrorOverlay
+          message={collaboration.error}
+          onReconnect={collaboration.reconnect}
+          onDismiss={collaboration.dismissError}
+        />
+      ) : null}
     </Box>
+  );
+}
+
+function ChapterEditorCollaborationErrorOverlay({
+  message,
+  onReconnect,
+  onDismiss,
+  onCloseTab,
+}: {
+  message: string;
+  onReconnect: () => void;
+  onDismiss?: () => void;
+  onCloseTab?: () => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <Flex
+      className="chapter-editor-overlay"
+      align="center"
+      justify="center"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="chapter-collaboration-error-title"
+      aria-describedby="chapter-collaboration-error-description"
+    >
+      <Box className="chapter-editor-overlay-panel">
+        <Flex
+          align="center"
+          gap="2"
+        >
+          <AlertCircle
+            size={18}
+            color="var(--red-10)"
+            aria-hidden="true"
+          />
+          <Text
+            id="chapter-collaboration-error-title"
+            size="4"
+            weight="bold"
+          >
+            {t("writing.collaborationErrorTitle")}
+          </Text>
+        </Flex>
+        <Box mt="2">
+          <Text
+            id="chapter-collaboration-error-description"
+            size="2"
+            color="gray"
+          >
+            {message}
+          </Text>
+        </Box>
+        <Flex
+          gap="3"
+          mt="4"
+          justify="end"
+        >
+          {onDismiss ? (
+            <Button
+              variant="soft"
+              color="gray"
+              onClick={onDismiss}
+            >
+              {t("writing.collaborationIgnore")}
+            </Button>
+          ) : onCloseTab ? (
+            <Button
+              variant="soft"
+              color="gray"
+              onClick={onCloseTab}
+            >
+              {t("common.close")}
+            </Button>
+          ) : null}
+          <Button
+            variant="solid"
+            onClick={onReconnect}
+          >
+            {t("writing.collaborationReconnect")}
+          </Button>
+        </Flex>
+      </Box>
+    </Flex>
   );
 }
 
@@ -970,6 +1064,7 @@ export function ChapterEditor({
         scrollTop={scrollTop}
         initialDraft={data.draft}
         initialDraftUpdatedAt={data.draftUpdatedAt}
+        onCloseTab={onCloseTab}
         onChapterUpdate={onChapterUpdate}
         onScrollPositionChange={onScrollPositionChange}
         onAddToConversation={onAddToConversation}
@@ -1034,7 +1129,9 @@ function ChapterEditorWorkingCopy({
 }
 
 function CollaborativeChapterEditor(
-  props: Omit<ChapterEditorContentProps, "workingCopy" | "collaboration">,
+  props: Omit<ChapterEditorContentProps, "workingCopy" | "collaboration"> & {
+    onCloseTab?: () => void;
+  },
 ) {
   const { t } = useTranslation();
   const [hasLocalDraft] = useState(() =>
@@ -1052,18 +1149,25 @@ function CollaborativeChapterEditor(
   return <ConnectedChapterEditor {...props} />;
 }
 
-function ConnectedChapterEditor(
-  props: Omit<ChapterEditorContentProps, "workingCopy" | "collaboration">,
-) {
+function ConnectedChapterEditor({
+  onCloseTab,
+  ...props
+}: Omit<ChapterEditorContentProps, "workingCopy" | "collaboration"> & {
+  onCloseTab?: () => void;
+}) {
   const { t } = useTranslation();
   const collaboration = useChapterCollaboration(props.chapter.id);
   const { document } = collaboration;
   if (!document) {
     if (collaboration.status !== "offline") return <ChapterEditorLoading />;
     return (
-      <Flex p="5">
-        <Text role="status">{collaboration.error ?? t("writing.collaborationUnavailable")}</Text>
-      </Flex>
+      <Box className="chapter-editor-shell">
+        <ChapterEditorCollaborationErrorOverlay
+          message={collaboration.error ?? t("writing.collaborationUnavailable")}
+          onReconnect={collaboration.reconnect}
+          onCloseTab={onCloseTab}
+        />
+      </Box>
     );
   }
   return (

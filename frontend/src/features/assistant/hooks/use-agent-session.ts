@@ -38,6 +38,7 @@ import {
   sendAgentMessage,
   submitAgentQuestionAnswer,
   submitAgentInterruptBatch,
+  previewAgentRollback,
   rollbackAgentRevision,
   cancelAgentSession,
   fetchAgentSessionChangeSummary,
@@ -2253,8 +2254,28 @@ export function useAgentSession({
     }
   }, [sessionId, syncPendingMessageState]);
 
+  const previewRollbackToRevision = useCallback(
+    async (messageId: string): Promise<boolean> => {
+      if (!sessionId || isRollbacking || isRunning || isCompactingRef.current) {
+        return false;
+      }
+
+      const targetMessage = messages.find((m) => m.id === messageId);
+      if (!isUserTextMessage(targetMessage) || !targetMessage.revisionId) {
+        return false;
+      }
+
+      const result = await previewAgentRollback(sessionId, targetMessage.revisionId);
+      return result.has_interleaved_edits;
+    },
+    [sessionId, isRollbacking, isRunning, messages],
+  );
+
   const rollbackToRevision = useCallback(
-    async (messageId: string): Promise<RollbackInputRestore | null> => {
+    async (
+      messageId: string,
+      mode: "separate" | "full" = "separate",
+    ): Promise<RollbackInputRestore | null> => {
       if (!sessionId || isRollbacking || isRunning || isCompactingRef.current) {
         toast.error(i18n.t("assistant.rollbackImpossible"));
         return null;
@@ -2278,7 +2299,7 @@ export function useAgentSession({
       const taskId = historyTaskIdRef.current;
 
       try {
-        const result = await rollbackAgentRevision(sessionId, targetMessage.revisionId);
+        const result = await rollbackAgentRevision(sessionId, targetMessage.revisionId, mode);
         if (generation !== sessionGenerationRef.current) return null;
 
         if (result.success) {
@@ -2336,7 +2357,11 @@ export function useAgentSession({
       } catch (error) {
         if (generation !== sessionGenerationRef.current) return null;
         console.error("Rollback failed:", error);
-        toast.error(i18n.t("assistant.rollbackFailed"));
+        toast.error(
+          i18n.t(
+            mode === "separate" ? "assistant.rollbackSeparateFailed" : "assistant.rollbackFailed",
+          ),
+        );
         return null;
       } finally {
         if (generation === sessionGenerationRef.current) setIsRollbacking(false);
@@ -2437,6 +2462,7 @@ export function useAgentSession({
     reconnectTransport,
     compactSession,
     cancelPendingMessage,
+    previewRollbackToRevision,
     rollbackToRevision,
     forkFromRevision,
     handleToolApproval,

@@ -1794,24 +1794,6 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
                   onLoadingChange={setIsMessagesLoading}
                 />
               ) : null}
-              {agentSidebar.isRollbacking ? (
-                <Flex
-                  className="ai-sidebar-rollback-overlay"
-                  direction="column"
-                  align="center"
-                  justify="center"
-                  role="status"
-                  aria-live="polite"
-                >
-                  <Spinner size={18} />
-                  <Text
-                    size="2"
-                    className="ai-sidebar-rollback-text"
-                  >
-                    {t("assistant.rollbacking")}
-                  </Text>
-                </Flex>
-              ) : null}
               {isLoadingTask ||
               (shouldShowSubagentConversation &&
                 subagentSession.isLoading) ? null : shouldShowSubagentConversation ? (
@@ -1953,6 +1935,31 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
             />
           </>
         )}
+        {agentSidebar.isRollbacking ? (
+          <Flex
+            className="ai-sidebar-rollback-overlay"
+            align="center"
+            justify="center"
+            role="status"
+            aria-live="polite"
+          >
+            <Flex
+              className="ai-sidebar-rollback-panel"
+              align="center"
+              justify="center"
+              gap="3"
+            >
+              <Spinner size={18} />
+              <Text
+                size="2"
+                weight="medium"
+                className="ai-sidebar-rollback-text"
+              >
+                {t("assistant.rollbacking")}
+              </Text>
+            </Flex>
+          </Flex>
+        ) : null}
         <AgentSessionChangesDialog
           key={agentSidebar.sessionId ?? "no-session"}
           changes={agentSidebar.changes}
