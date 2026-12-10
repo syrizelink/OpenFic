@@ -34,7 +34,6 @@ import {
   MAX_EDITOR_CONTENT_LINES,
 } from "@/lib/editor-content-limits";
 import { htmlToNewlines, newlinesToHtml } from "@/lib/html-utils";
-import { connectSocket, getSocket } from "@/lib/socket-client";
 import { createToastThrottler } from "@/lib/ui-utils";
 
 import { useAutoSave } from "../hooks/use-auto-save";
@@ -1128,21 +1127,6 @@ export function ChapterEditor({
   addSelectionToConversationRef,
 }: ChapterEditorProps) {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  useEffect(() => {
-    const socket = getSocket();
-    const refresh = () => {
-      void queryClient.invalidateQueries({ queryKey: ["settings"] });
-      void queryClient.invalidateQueries({ queryKey: ["writing-editor"] });
-    };
-    socket.on("collaboration:settings_changed", refresh);
-    socket.on("connect", refresh);
-    void connectSocket().catch(() => {});
-    return () => {
-      socket.off("collaboration:settings_changed", refresh);
-      socket.off("connect", refresh);
-    };
-  }, [queryClient]);
   const { data, error, isError, refetch } = useWritingEditorEntity({
     type: "chapter",
     entityId: chapterId,

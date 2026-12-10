@@ -30,7 +30,7 @@ import {
 import { getOrCreateRoot } from "./lib/get-or-create-root";
 import { captureException, initErrorTelemetry } from "./lib/posthog";
 import { loadRuntimeConfig } from "./lib/runtime-config";
-import { connectSocket } from "./lib/socket-client";
+import { connectSocket, getSocket } from "./lib/socket-client";
 import {
   applyThemePalette,
   DEFAULT_THEME_CONFIG,
@@ -493,6 +493,22 @@ function Root() {
       persist: true,
     });
   }, [appearance, darkThemePreset, lightThemePreset, themeConfig]);
+
+  useEffect(() => {
+    if (!isReady || requiresAuthentication) return;
+    const socket = getSocket();
+    const refresh = () => {
+      void queryClient.invalidateQueries({ queryKey: ["settings"] });
+      void queryClient.invalidateQueries({ queryKey: ["writing-editor"] });
+    };
+    socket.on("collaboration:settings_changed", refresh);
+    socket.on("connect", refresh);
+    void connectSocket().catch(() => {});
+    return () => {
+      socket.off("collaboration:settings_changed", refresh);
+      socket.off("connect", refresh);
+    };
+  }, [isReady, requiresAuthentication]);
 
   useEffect(() => {
     const publishLanguage = (language: string) => {
