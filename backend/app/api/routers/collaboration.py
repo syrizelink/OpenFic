@@ -97,11 +97,32 @@ async def chapter_socket(websocket: WebSocket, chapter_id: str, epoch: str) -> N
             await hub.handle_message(name, client, await websocket.receive_bytes())
     except WebSocketDisconnect:
         pass
-    except Exception as exc:
-        logger.warning("Collaboration connection failed: {}", exc)
+    except ValueError as exc:
+        logger.warning("Collaboration document rejected: {}", exc)
         with suppress(RuntimeError, OSError, WebSocketDisconnect):
-            await client.send(control_message({"type": "error", "message": str(exc)}))
+            await client.send(
+                control_message(
+                    {"type": "error", "code": "invalid_document", "message": str(exc)}
+                )
+            )
             await websocket.close(code=1011)
+    except ConflictError as exc:
+        logger.warning("Collaboration document unavailable: {}", exc)
+        with suppress(RuntimeError, OSError, WebSocketDisconnect):
+            await client.send(
+                control_message(
+                    {
+                        "type": "error",
+                        "code": "document_unavailable",
+                        "message": str(exc),
+                    }
+                )
+            )
+            await websocket.close(code=1008)
+    except Exception as exc:
+        logger.warning("Collaboration connection failed transiently: {}", exc)
+        with suppress(RuntimeError, OSError, WebSocketDisconnect):
+            await websocket.close(code=1012)
     finally:
         removal_message: bytes | None = None
         async with chapter_lock(chapter_id):

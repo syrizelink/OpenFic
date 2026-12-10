@@ -157,8 +157,9 @@ function ChapterEditorContent({
   const isCollaborative = collaboration !== undefined;
   const sharedDocument = collaboration?.document;
   const hasCollaborationError = Boolean(collaboration?.error);
+  const isCollaborationReadOnly = Boolean(collaboration?.isReadOnly);
   const isAgentLocked = !isCollaborative && agentLocked;
-  const isEditorLocked = isAgentLocked || hasCollaborationError;
+  const isEditorLocked = isAgentLocked || hasCollaborationError || isCollaborationReadOnly;
   const flushCollaboration = collaboration?.flush;
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -259,13 +260,13 @@ function ChapterEditorContent({
   }, [hasCollaborationError, isAgentLocked, showLockedToast]);
 
   const openReplace = useCallback(() => {
-    if (hasCollaborationError) return;
+    if (hasCollaborationError || isCollaborationReadOnly) return;
     if (isAgentLocked) {
       showLockedToast();
       return;
     }
     setFindReplaceMode("replace");
-  }, [hasCollaborationError, isAgentLocked, showLockedToast]);
+  }, [hasCollaborationError, isAgentLocked, isCollaborationReadOnly, showLockedToast]);
 
   const flushScrollPosition = useCallback(() => {
     if (scrollPositionTimerRef.current) {
@@ -422,7 +423,7 @@ function ChapterEditorContent({
 
   const handleSave = useCallback(
     async (isManualSave = false) => {
-      if (!editor || hasCollaborationError) return;
+      if (!editor || hasCollaborationError || isCollaborationReadOnly) return;
       if (isAgentLocked) {
         showLockedToast();
         return;
@@ -507,6 +508,7 @@ function ChapterEditorContent({
       flushCollaboration,
       editor,
       hasCollaborationError,
+      isCollaborationReadOnly,
       isAgentLocked,
       onChapterUpdate,
       showLockedToast,
@@ -743,7 +745,7 @@ function ChapterEditorContent({
     "mod+s",
     (event) => {
       event.preventDefault();
-      if (hasCollaborationError) return;
+      if (hasCollaborationError || isCollaborationReadOnly) return;
       if (isAgentLocked) {
         showLockedToast();
         return;
@@ -771,7 +773,7 @@ function ChapterEditorContent({
     "mod+h",
     (event) => {
       event.preventDefault();
-      if (hasCollaborationError) return;
+      if (hasCollaborationError || isCollaborationReadOnly) return;
       if (isAgentLocked) {
         showLockedToast();
         return;
@@ -782,7 +784,7 @@ function ChapterEditorContent({
   );
 
   const handleTitleChange = (newTitle: string) => {
-    if (hasCollaborationError) return;
+    if (hasCollaborationError || isCollaborationReadOnly) return;
     if (isAgentLocked) {
       showLockedToast();
       return;
@@ -904,7 +906,8 @@ function ChapterEditorContent({
     ? ({ "--editor-line-number-width": lineNumberWidth } as React.CSSProperties)
     : undefined;
   let saveMessage = "";
-  if (collaboration?.status === "offline") saveMessage = t("writing.collaborationOffline");
+  if (collaboration?.isReadOnly) saveMessage = t("writing.collaborationReadOnly");
+  else if (collaboration?.status === "offline") saveMessage = t("writing.collaborationOffline");
   else if (isSaving) saveMessage = t("writing.saving");
   else if (hasChanges) saveMessage = t("writing.unsavedChanges");
   else if (collaboration?.status === "pending") saveMessage = t("writing.collaborationPending");
@@ -922,10 +925,10 @@ function ChapterEditorContent({
           onSave={handleSave}
           isSaving={isSaving}
           hasChanges={hasUnsavedChanges}
-          isAgentLocked={isAgentLocked}
-          onLockedAction={showLockedToast}
+          isAgentLocked={isAgentLocked || isCollaborationReadOnly}
+          onLockedAction={isAgentLocked ? showLockedToast : undefined}
           onOpenFind={openFind}
-          onOpenReplace={openReplace}
+          onOpenReplace={isCollaborationReadOnly ? undefined : openReplace}
           showChapterTools
           toolbarActions={(placement) => (
             <EditorPluginActions
@@ -967,12 +970,12 @@ function ChapterEditorContent({
               value={title}
               onChange={handleTitleChange}
               onBlur={() => {
-                if (hasChanges && !isAgentLocked) {
+                if (hasChanges && !isAgentLocked && !isCollaborationReadOnly) {
                   handleSave();
                 }
               }}
-              disabled={isAgentLocked}
-              onDisabledClick={showLockedToast}
+              disabled={isAgentLocked || isCollaborationReadOnly}
+              onDisabledClick={isAgentLocked ? showLockedToast : undefined}
             />
             <Box style={{ borderBottom: "1px solid var(--gray-a4)" }} />
             <Box
@@ -1011,7 +1014,12 @@ function ChapterEditorContent({
         <ChapterEditorCollaborationErrorOverlay
           message={collaboration.error}
           onReconnect={collaboration.reconnect}
-          onDismiss={collaboration.canDismissError ? collaboration.dismissError : undefined}
+          onDismiss={collaboration.dismissError}
+          dismissLabel={
+            collaboration.isReadOnly
+              ? t("writing.collaborationViewContent")
+              : t("writing.collaborationIgnore")
+          }
           onCloseTab={onCloseTab}
         />
       ) : null}
@@ -1023,11 +1031,13 @@ function ChapterEditorCollaborationErrorOverlay({
   message,
   onReconnect,
   onDismiss,
+  dismissLabel,
   onCloseTab,
 }: {
   message: string;
   onReconnect: () => void;
   onDismiss?: () => void;
+  dismissLabel?: string;
   onCloseTab?: () => void;
 }) {
   const { t } = useTranslation();
@@ -1080,7 +1090,7 @@ function ChapterEditorCollaborationErrorOverlay({
               color="gray"
               onClick={onDismiss}
             >
-              {t("writing.collaborationIgnore")}
+              {dismissLabel ?? t("writing.collaborationIgnore")}
             </Button>
           ) : onCloseTab ? (
             <Button
