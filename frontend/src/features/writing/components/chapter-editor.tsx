@@ -202,20 +202,22 @@ function ChapterEditorContent({
   );
 
   const openFind = useCallback(() => {
+    if (hasCollaborationError) return;
     if (isAgentLocked) {
       showLockedToast();
       return;
     }
     setFindReplaceMode("find");
-  }, [isAgentLocked, showLockedToast]);
+  }, [hasCollaborationError, isAgentLocked, showLockedToast]);
 
   const openReplace = useCallback(() => {
+    if (hasCollaborationError) return;
     if (isAgentLocked) {
       showLockedToast();
       return;
     }
     setFindReplaceMode("replace");
-  }, [isAgentLocked, showLockedToast]);
+  }, [hasCollaborationError, isAgentLocked, showLockedToast]);
 
   const flushScrollPosition = useCallback(() => {
     if (scrollPositionTimerRef.current) {
@@ -363,7 +365,7 @@ function ChapterEditorContent({
 
   const handleSave = useCallback(
     async (isManualSave = false) => {
-      if (!editor) return;
+      if (!editor || hasCollaborationError) return;
       if (isAgentLocked) {
         showLockedToast();
         return;
@@ -439,6 +441,7 @@ function ChapterEditorContent({
       chapter.id,
       flushCollaboration,
       editor,
+      hasCollaborationError,
       isAgentLocked,
       onChapterUpdate,
       showLockedToast,
@@ -463,7 +466,7 @@ function ChapterEditorContent({
       projectId: chapter.projectId,
       title: titleRef.current,
       content: editor.getText({ blockSeparator: "\n" }),
-      locked: isAgentLocked,
+      locked: isEditorLocked,
       selection: {
         from: editor.state.selection.from,
         to: editor.state.selection.to,
@@ -477,7 +480,7 @@ function ChapterEditorContent({
     const dispose = registerPluginEditor({
       read,
       run: async (action, params) => {
-        if (isAgentLocked) throw new Error("Editor is locked");
+        if (isEditorLocked) throw new Error("Editor is locked");
         const text = String(params.text ?? "");
         if (text.length > MAX_EDITOR_CONTENT_CHARACTERS)
           throw new Error("Editor content exceeds limit");
@@ -514,7 +517,7 @@ function ChapterEditorContent({
       editor.off("update", changed);
       editor.off("selectionUpdate", selectionChanged);
     };
-  }, [editor, chapter.id, chapter.projectId, isAgentLocked, handleSave]);
+  }, [editor, chapter.id, chapter.projectId, isEditorLocked, handleSave]);
 
   useEffect(() => {
     const handleManualSave = () => {
@@ -528,8 +531,11 @@ function ChapterEditorContent({
   useEffect(() => {
     if (!editor) return;
     editor.setEditable(!isEditorLocked, false);
-    if (hasCollaborationError && editor.isFocused) {
-      editor.commands.blur();
+    if (hasCollaborationError) {
+      setFindReplaceMode("closed");
+      if (editor.isFocused) {
+        editor.commands.blur();
+      }
     }
   }, [editor, hasCollaborationError, isEditorLocked]);
 
@@ -642,7 +648,7 @@ function ChapterEditorContent({
   useAutoSave({
     onSave: handleSave,
     hasChanges: hasUnsavedChanges,
-    enabled: !isAgentLocked,
+    enabled: !isEditorLocked,
     interval: 3000,
   });
 
@@ -650,6 +656,7 @@ function ChapterEditorContent({
     "mod+s",
     (event) => {
       event.preventDefault();
+      if (hasCollaborationError) return;
       if (isAgentLocked) {
         showLockedToast();
         return;
@@ -663,6 +670,7 @@ function ChapterEditorContent({
     "mod+f",
     (event) => {
       event.preventDefault();
+      if (hasCollaborationError) return;
       if (isAgentLocked) {
         showLockedToast();
         return;
@@ -676,6 +684,7 @@ function ChapterEditorContent({
     "mod+h",
     (event) => {
       event.preventDefault();
+      if (hasCollaborationError) return;
       if (isAgentLocked) {
         showLockedToast();
         return;
@@ -686,6 +695,7 @@ function ChapterEditorContent({
   );
 
   const handleTitleChange = (newTitle: string) => {
+    if (hasCollaborationError) return;
     if (isAgentLocked) {
       showLockedToast();
       return;
