@@ -51,6 +51,10 @@ class DeleteVolumeTool(AgentTool):
                 await volume_service.delete_volume(session, volume_id, cascade=cascade)
                 await refresh_project_stats(session, self.project_id)
                 await session.commit()
+                if session.info.get("collaboration_evictions"):
+                    from app.collaboration.service import publish_committed_updates
+
+                    await publish_committed_updates(session)
                 return json.dumps(
                     {
                         "success": True,

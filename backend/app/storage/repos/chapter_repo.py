@@ -445,6 +445,30 @@ async def update_chapter(session: AsyncSession, chapter: Chapter) -> Chapter:
     return chapter
 
 
+async def _cleanup_collaboration_for_chapter_ids(
+    session: AsyncSession, chapter_ids: list[str]
+) -> None:
+    if not chapter_ids:
+        return
+    from app.collaboration.service import room_for
+    from app.storage.models.chapter_collaboration import ChapterCollaboration
+
+    result = await session.execute(
+        select(ChapterCollaboration).where(
+            col(ChapterCollaboration.chapter_id).in_(chapter_ids)
+        )
+    )
+    records = list(result.scalars().all())
+    if not records:
+        return
+    evictions = session.info.setdefault("collaboration_evictions", [])
+    for record in records:
+        room = room_for(record)
+        if room not in evictions:
+            evictions.append(room)
+        await session.delete(record)
+
+
 async def delete(session: AsyncSession, chapter: Chapter) -> None:
     """
     删除章节。
@@ -453,12 +477,23 @@ async def delete(session: AsyncSession, chapter: Chapter) -> None:
         session: 数据库 session。
         chapter: 章节实例。
     """
+    await _cleanup_collaboration_for_chapter_ids(session, [chapter.id])
     await session.delete(chapter)
     await session.flush()
 
 
 async def delete_by_volume(session: AsyncSession, volume_id: str) -> None:
     """删除卷内全部章节。"""
+    chapter_ids = list(
+        (
+            await session.execute(
+                select(col(Chapter.id)).where(col(Chapter.volume_id) == volume_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    await _cleanup_collaboration_for_chapter_ids(session, chapter_ids)
     await session.execute(
         sql_delete(Chapter).where(col(Chapter.volume_id) == volume_id)
     )
@@ -466,6 +501,7 @@ async def delete_by_volume(session: AsyncSession, volume_id: str) -> None:
 
 
 async def delete_by_ids(session: AsyncSession, chapter_ids: list[str]) -> None:
+    await _cleanup_collaboration_for_chapter_ids(session, chapter_ids)
     await session.execute(sql_delete(Chapter).where(col(Chapter.id).in_(chapter_ids)))
     await session.flush()
 
@@ -574,6 +610,16 @@ async def delete_by_project(session: AsyncSession, project_id: str) -> None:
         session: 数据库 session。
         project_id: 项目 ID。
     """
+    chapter_ids = list(
+        (
+            await session.execute(
+                select(col(Chapter.id)).where(col(Chapter.project_id) == project_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    await _cleanup_collaboration_for_chapter_ids(session, chapter_ids)
     await session.execute(
         sql_delete(Chapter).where(col(Chapter.project_id) == project_id)
     )
