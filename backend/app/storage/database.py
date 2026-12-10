@@ -177,8 +177,9 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
     try:
         yield session
         await session.commit()
-        if session.info.get("collaboration_updates") or session.info.get(
-            "collaboration_evictions"
+        if isinstance(session.info, dict) and (
+            session.info.get("collaboration_updates")
+            or session.info.get("collaboration_evictions")
         ):
             from app.collaboration.service import publish_committed_updates
 

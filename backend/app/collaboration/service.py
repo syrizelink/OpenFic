@@ -184,14 +184,19 @@ class CollaborationHub:
     async def pause(self) -> None:
         self.paused = True
         # Accepted updates are committed before broadcasting, so no flush is needed.
-        for room in list(self.rooms.values()):
+        async with AsyncExitStack() as stack:
+            chapter_ids = sorted({name.split(":", 1)[0] for name in list(self.rooms)})
+            for chapter_id in chapter_ids:
+                await stack.enter_async_context(chapter_lock(chapter_id))
+            rooms = list(self.rooms.values())
+            self.rooms.clear()
+        for room in rooms:
             for client in list(room.clients):
                 try:
                     await client.socket.close(code=1012)
                 except (RuntimeError, OSError):
                     pass
             room.clients.clear()
-        self.rooms.clear()
 
     async def stop(self) -> None:
         await self.pause()
@@ -211,13 +216,20 @@ class CollaborationHub:
     def snapshot(
         self, name: str, document: Doc | None = None, version: int | None = None
     ) -> dict:
-        room = self.rooms[name]
-        document = document if document is not None else room.document
+        room = self.rooms.get(name)
+        if document is None:
+            if room is None:
+                raise KeyError(name)
+            document = room.document
+        if version is None:
+            if room is None:
+                raise KeyError(name)
+            version = room.version
         return {
             "room": name,
             "state": base64.b64encode(document.get_update()).decode(),
             "content": text_of(document),
-            "version": room.version if version is None else version,
+            "version": version,
         }
 
     def prepare(
@@ -233,8 +245,14 @@ class CollaborationHub:
     ) -> dict:
         if self.paused:
             raise ConflictError("协同编辑已暂停")
-        room = self.get_room(name, saved)
-        candidate = clone_document(room.document)
+        room = self.rooms.get(name)
+        if room is not None:
+            candidate = clone_document(room.document)
+            next_version = max(room.version, saved["version"]) + 1
+        else:
+            state = base64.b64decode(saved["state"]) if saved["state"] else None
+            candidate = new_document(saved["content"], state)
+            next_version = saved["version"] + 1
         before = text_of(candidate)
         if content is not None:
             replace_range(candidate, 0, len(before), content)
@@ -244,8 +262,7 @@ class CollaborationHub:
             replace_exact(candidate, old_content, new_content, replace_all)
         else:
             raise ValueError("缺少章节编辑内容")
-        room.version += 1
-        return {**self.snapshot(name, candidate), "before": before}
+        return {**self.snapshot(name, candidate, next_version), "before": before}
 
     async def broadcast(self, room: Room, message: bytes) -> None:
         async def deliver(client: Client) -> None:
@@ -358,6 +375,7 @@ hub = CollaborationHub()
 
 
 async def edit_chapter(session: AsyncSession, chapter_id: str, **edit: Any) -> dict:
+    await hub.start()
     record = await document_record(session, chapter_id)
     # The caller holds the per-chapter lock until the binary state and revision
     # are committed. No external process or second database connection is used.
@@ -369,9 +387,12 @@ async def edit_chapter(session: AsyncSession, chapter_id: str, **edit: Any) -> d
 
 
 async def publish_committed_updates(session: AsyncSession) -> None:
-    for room in session.info.pop("collaboration_evictions", []):
+    info = getattr(session, "info", None)
+    if not isinstance(info, dict):
+        return
+    for room in info.pop("collaboration_evictions", []):
         await hub.evict(room)
-    for data in session.info.pop("collaboration_updates", []):
+    for data in info.pop("collaboration_updates", []):
         try:
             await hub.publish(data)
         except Exception:
@@ -518,6 +539,7 @@ async def prepare_rollback(
 ) -> dict:
     if not snapshots or not await is_enabled(session):
         return {}
+    await hub.start()
     changes = await _commits_by_chapter(session, revisions)
     results = {}
     for chapter_id, snapshot in snapshots.items():

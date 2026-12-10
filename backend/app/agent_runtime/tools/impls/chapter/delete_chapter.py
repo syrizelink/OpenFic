@@ -110,7 +110,7 @@ class DeleteChapterTool(AgentTool):
                         after=after.get(chapter_id),
                     )
                 await session.commit()
-                if session.info.get("collaboration_evictions"):
+                if isinstance(session.info, dict) and session.info.get("collaboration_evictions"):
                     from app.collaboration.service import publish_committed_updates
 
                     await publish_committed_updates(session)

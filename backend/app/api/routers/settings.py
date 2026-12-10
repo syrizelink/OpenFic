@@ -869,29 +869,47 @@ async def update_settings(
     if summary_range_changed:
         await invalidate_all_long_term_summaries(session)
 
-    if request.human_ai_collaboration is not None:
+    was_collaboration_paused: bool | None = None
+    if request.human_ai_collaboration is True:
         from app.collaboration.service import hub
-        if request.human_ai_collaboration:
-            await hub.resume()
-        else:
-            await hub.pause()
+
+        was_collaboration_paused = hub.paused
+        await hub.resume()
 
     # 批量更新
-    if settings_to_update:
-        await setting_repo.bulk_upsert(session, settings_to_update)
-    if next_audit_details_persistence is not None:
-        set_audit_details_persistence(next_audit_details_persistence)
-    if request.telemetry_enabled is not None:
-        set_telemetry_enabled(request.telemetry_enabled)
+    try:
+        if settings_to_update:
+            await setting_repo.bulk_upsert(session, settings_to_update)
+        if next_audit_details_persistence is not None:
+            set_audit_details_persistence(next_audit_details_persistence)
+        if request.telemetry_enabled is not None:
+            set_telemetry_enabled(request.telemetry_enabled)
 
-    # 索引配置变更后通知前端刷新索引状态。
-    if index_config_changed:
-        schedule_emit_index_config(session)
+        # 索引配置变更后通知前端刷新索引状态。
+        if index_config_changed:
+            schedule_emit_index_config(session)
+
+        if request.human_ai_collaboration is not None:
+            await session.commit()
+    except BaseException:
+        if was_collaboration_paused:
+            from app.collaboration.service import hub
+
+            await hub.pause()
+        raise
+
+    if request.human_ai_collaboration is False:
+        from app.collaboration.service import hub
+
+        await hub.pause()
 
     if request.human_ai_collaboration is not None:
-        await session.commit()
         from app.socket import emit
-        await emit("collaboration:settings_changed", {"enabled": request.human_ai_collaboration})
+
+        await emit(
+            "collaboration:settings_changed",
+            {"enabled": request.human_ai_collaboration},
+        )
 
     # 返回更新后的完整设置
     return await get_settings(session)

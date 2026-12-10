@@ -680,6 +680,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     start_audit_queue()
     try:
         await _run_startup_maintenance()
+        from app.collaboration.service import (
+            hub as collaboration_hub,
+            is_enabled as is_collaboration_enabled,
+        )
+        from app.storage.database import create_session
+
+        startup_session = await create_session()
+        try:
+            if await is_collaboration_enabled(startup_session):
+                await collaboration_hub.start()
+        finally:
+            await startup_session.close()
     except BaseException:
         try:
             await stop_audit_queue()

@@ -240,7 +240,7 @@ async def delete_project(
             await delete_attachments_for_task(session, task_id=task.id)
         await project_service.delete_project(session, project_id)
         await session.commit()
-        if session.info.get("collaboration_evictions"):
+        if isinstance(session.info, dict) and session.info.get("collaboration_evictions"):
             from app.collaboration.service import publish_committed_updates
 
             await publish_committed_updates(session)
