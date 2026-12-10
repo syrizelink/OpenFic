@@ -18,6 +18,7 @@ export interface ChapterCollaboration {
   status: "connecting" | "synced" | "pending" | "offline";
   hasPendingChanges: boolean;
   error?: string;
+  canDismissError: boolean;
   flush: () => void;
   reconnect: () => void;
   dismissError: () => void;
@@ -54,6 +55,19 @@ function isServerRejectionError(failure: unknown): boolean {
   );
 }
 
+function deleteIndexedDb(name: string): Promise<void> {
+  return new Promise((resolve) => {
+    try {
+      const request = window.indexedDB.deleteDatabase(name);
+      request.onsuccess = () => resolve();
+      request.onerror = () => resolve();
+      request.onblocked = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 function getCollaborationErrorMessage(failure: unknown): string {
   if (isAxiosError<{ detail?: unknown; message?: unknown }>(failure)) {
     const detail = failure.response?.data?.detail;
@@ -71,6 +85,7 @@ function getCollaborationErrorMessage(failure: unknown): string {
 export function useChapterCollaboration(chapterId: string) {
   const [reconnectNonce, setReconnectNonce] = useState(0);
   const softReconnectRef = useRef<(() => boolean) | null>(null);
+  const pendingLocalCacheResetRef = useRef(false);
   const reconnect = useCallback(() => {
     if (softReconnectRef.current?.()) {
       return;
@@ -78,6 +93,7 @@ export function useChapterCollaboration(chapterId: string) {
     setCollaboration((current) => ({
       status: "connecting",
       hasPendingChanges: false,
+      canDismissError: false,
       flush: () => {},
       reconnect: current.reconnect,
       dismissError: current.dismissError,
@@ -86,12 +102,15 @@ export function useChapterCollaboration(chapterId: string) {
   }, []);
   const dismissError = useCallback(() => {
     setCollaboration((current) =>
-      current.error === undefined ? current : { ...current, error: undefined },
+      current.error === undefined || !current.canDismissError
+        ? current
+        : { ...current, error: undefined, canDismissError: false },
     );
   }, []);
   const [collaboration, setCollaboration] = useState<ChapterCollaborationState>(() => ({
     status: "connecting",
     hasPendingChanges: false,
+    canDismissError: false,
     flush: () => {},
     reconnect,
     dismissError,
@@ -126,12 +145,14 @@ export function useChapterCollaboration(chapterId: string) {
       update(patch);
     };
 
-    const ensurePersistence = async (room: string) => {
+    const ensurePersistence = async (room: string, resetCache = false) => {
       if (persistence) return;
-      persistence = new IndexeddbPersistence(
-        `openfic-collaboration:${wsBaseUrl.host}:${room}`,
-        document,
-      );
+      const dbName = `openfic-collaboration:${wsBaseUrl.host}:${room}`;
+      if (resetCache) {
+        await deleteIndexedDb(dbName);
+        if (disposed) return;
+      }
+      persistence = new IndexeddbPersistence(dbName, document);
       await persistence.whenSynced;
     };
 
@@ -200,15 +221,18 @@ export function useChapterCollaboration(chapterId: string) {
               status: "synced",
               hasPendingChanges: false,
               error: undefined,
+              canDismissError: false,
             });
           }
         } else if (message.type === "error") {
           isTerminalError = true;
           disconnectNoticeShown = true;
+          pendingLocalCacheResetRef.current = true;
           nextProvider.disconnect();
           exposeLocalDocumentIfReady({
             status: "offline",
             error: message.message || i18n.t("writing.collaborationConnectionError"),
+            canDismissError: false,
           });
         }
       };
@@ -218,7 +242,7 @@ export function useChapterCollaboration(chapterId: string) {
           disconnectNoticeShown = false;
           isTerminalError = false;
           hasExposedDocument = true;
-          update({ document, status: "pending", error: undefined });
+          update({ document, status: "pending", error: undefined, canDismissError: false });
           flush();
         }
       });
@@ -231,12 +255,16 @@ export function useChapterCollaboration(chapterId: string) {
         if (disposed) return;
         isTerminalError = true;
         disconnectNoticeShown = true;
+        if (code === 1011) {
+          pendingLocalCacheResetRef.current = true;
+        }
         exposeLocalDocumentIfReady({
           status: "offline",
           error:
             code === 1008
               ? i18n.t("writing.collaborationDocumentUnavailable")
               : i18n.t("writing.collaborationConnectionError"),
+          canDismissError: false,
         });
       });
 
@@ -262,23 +290,27 @@ export function useChapterCollaboration(chapterId: string) {
               exposeLocalDocumentIfReady({
                 status: "offline",
                 error: i18n.t("writing.collaborationDocumentUnavailable"),
+                canDismissError: false,
               });
               return;
             }
             exposeLocalDocumentIfReady({
               status: "offline",
               error: i18n.t("writing.collaborationConnectionError"),
+              canDismissError: true,
             });
           } catch (failure) {
             if (disposed || nextProvider.wsconnected) return;
             disconnectNoticeShown = true;
-            if (isServerRejectionError(failure)) {
+            const rejected = isServerRejectionError(failure);
+            if (rejected) {
               isTerminalError = true;
               nextProvider.disconnect();
             }
             exposeLocalDocumentIfReady({
               status: "offline",
               error: getCollaborationErrorMessage(failure),
+              canDismissError: !rejected,
             });
           } finally {
             probeInFlight = false;
@@ -314,6 +346,7 @@ export function useChapterCollaboration(chapterId: string) {
           update({
             status: "offline",
             error: i18n.t("writing.collaborationDocumentUnavailable"),
+            canDismissError: false,
           });
           return;
         }
@@ -326,6 +359,7 @@ export function useChapterCollaboration(chapterId: string) {
           update({
             status: "offline",
             error: getCollaborationErrorMessage(failure),
+            canDismissError: false,
           });
           return;
         }
@@ -334,6 +368,7 @@ export function useChapterCollaboration(chapterId: string) {
           update({
             status: "offline",
             error: getCollaborationErrorMessage(failure),
+            canDismissError: true,
           });
         }
         scheduleSessionRetry(cachedRoom);
@@ -358,7 +393,11 @@ export function useChapterCollaboration(chapterId: string) {
       if (disposed || isTerminalError || !hasExposedDocument) return false;
       if (provider) {
         disconnectNoticeShown = false;
-        update({ error: undefined, status: provider.wsconnected ? "pending" : "offline" });
+        update({
+          error: undefined,
+          canDismissError: false,
+          status: provider.wsconnected ? "pending" : "offline",
+        });
         if (!provider.wsconnected && !provider.wsconnecting) {
           provider.disconnect();
           provider.connect();
@@ -367,7 +406,7 @@ export function useChapterCollaboration(chapterId: string) {
       }
       if (activeRoom) {
         disconnectNoticeShown = false;
-        update({ error: undefined, status: "offline" });
+        update({ error: undefined, canDismissError: false, status: "offline" });
         if (sessionRetryTimer !== undefined) {
           clearTimeout(sessionRetryTimer);
           sessionRetryTimer = undefined;
@@ -387,13 +426,15 @@ export function useChapterCollaboration(chapterId: string) {
         );
         if (disposed) return;
         writeCachedRoom(chapterId, data.room);
-        await ensurePersistence(data.room);
+        const shouldResetCache = pendingLocalCacheResetRef.current;
+        pendingLocalCacheResetRef.current = false;
+        await ensurePersistence(data.room, shouldResetCache);
         if (disposed) return;
         attachProvider(data.room);
       } catch (failure) {
         if (disposed) return;
         const cachedRoom = !isServerRejectionError(failure) ? readCachedRoom(chapterId) : null;
-        if (cachedRoom) {
+        if (cachedRoom && !pendingLocalCacheResetRef.current) {
           activeRoom = cachedRoom;
           await ensurePersistence(cachedRoom);
           if (disposed) return;
@@ -404,6 +445,7 @@ export function useChapterCollaboration(chapterId: string) {
               document,
               status: "offline",
               error: getCollaborationErrorMessage(failure),
+              canDismissError: true,
             });
             scheduleSessionRetry(cachedRoom);
             return;
@@ -413,6 +455,7 @@ export function useChapterCollaboration(chapterId: string) {
         update({
           status: "offline",
           error: getCollaborationErrorMessage(failure),
+          canDismissError: false,
         });
       }
     })();

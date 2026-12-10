@@ -53,7 +53,10 @@ import {
   type WritingWorkingCopyController,
 } from "../hooks/use-writing-working-copy";
 import { createChapterEditorDraft, isChapterEditorDraftDirty } from "../lib/chapter-editor-draft";
-import { createEditorExtensions } from "../lib/editor-config";
+import {
+  createCollaborationContentLimitExtension,
+  createEditorExtensions,
+} from "../lib/editor-config";
 import {
   getNextWritingWorkingCopyTimestamp,
   isRemoteWritingEntityNewer,
@@ -92,6 +95,7 @@ interface ChapterEditorContentProps {
   initialDraft: WritingDraft;
   initialDraftUpdatedAt: Date;
   workingCopy: WritingWorkingCopyController;
+  onCloseTab?: () => void;
   onChapterUpdate?: (chapter: Chapter) => void;
   onScrollPositionChange?: (chapterId: string, scrollTop: number) => void;
   onAddToConversation?: (markup: string) => void;
@@ -106,6 +110,7 @@ function ChapterEditorContent({
   initialDraft,
   initialDraftUpdatedAt,
   workingCopy,
+  onCloseTab,
   onChapterUpdate,
   onScrollPositionChange,
   onAddToConversation,
@@ -293,6 +298,13 @@ function ChapterEditorContent({
       }),
     [openFind, openReplace, t],
   );
+  const collaborationContentLimitExtension = useMemo(
+    () =>
+      createCollaborationContentLimitExtension((content) => {
+        showContentLimitToast(content);
+      }),
+    [showContentLimitToast],
+  );
   const initialContentRef = useRef(
     initialDraft.content ? newlinesToHtml(initialDraft.content, true) : "",
   );
@@ -303,6 +315,7 @@ function ChapterEditorContent({
           ...editorExtensions.filter(
             (extension) => extension.name !== "undoRedo" && extension.name !== "history",
           ),
+          collaborationContentLimitExtension,
           Collaboration.configure({ document: sharedDocument }),
         ]
       : editorExtensions,
@@ -311,6 +324,7 @@ function ChapterEditorContent({
     parseOptions: { preserveWhitespace: "full" },
     onUpdate: ({ editor }) => {
       if (isEditorLocked) return;
+      rejectedContentRef.current = null;
       syncDirtyStateFromEditor(editor);
       setLineNumberDigits(getLineNumberDigits(editor.state.doc.childCount));
       setWordCount(wordsCount(editor.getText()));
@@ -858,7 +872,8 @@ function ChapterEditorContent({
         <ChapterEditorCollaborationErrorOverlay
           message={collaboration.error}
           onReconnect={collaboration.reconnect}
-          onDismiss={collaboration.dismissError}
+          onDismiss={collaboration.canDismissError ? collaboration.dismissError : undefined}
+          onCloseTab={onCloseTab}
         />
       ) : null}
     </Box>
@@ -1098,6 +1113,7 @@ function ChapterEditorWorkingCopy({
   scrollTop,
   initialDraft,
   initialDraftUpdatedAt,
+  onCloseTab,
   onChapterUpdate,
   onScrollPositionChange,
   onAddToConversation,
@@ -1118,6 +1134,7 @@ function ChapterEditorWorkingCopy({
       initialDraft={initialDraft}
       initialDraftUpdatedAt={initialDraftUpdatedAt}
       workingCopy={workingCopy}
+      onCloseTab={onCloseTab}
       onChapterUpdate={onChapterUpdate}
       onScrollPositionChange={onScrollPositionChange}
       onAddToConversation={onAddToConversation}
@@ -1173,6 +1190,7 @@ function ConnectedChapterEditor({
   return (
     <ChapterEditorWorkingCopy
       {...props}
+      onCloseTab={onCloseTab}
       collaboration={{ ...collaboration, document }}
     />
   );

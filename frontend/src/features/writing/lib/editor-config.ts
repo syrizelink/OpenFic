@@ -18,6 +18,11 @@ import { Extension } from "@tiptap/react";
 import { serializeClipboardText } from "@/components/editor-clipboard";
 import { createEditorShortcuts, type EditorShortcutCallbacks } from "@/components/editor-shortcuts";
 import { PARAGRAPH_INDENT } from "@/components/editor-toolbar-actions";
+import {
+  getEditorContentLimit,
+  MAX_EDITOR_CONTENT_CHARACTERS,
+  MAX_EDITOR_CONTENT_LINES,
+} from "@/lib/editor-content-limits";
 
 import { SearchAndReplace } from "./search-and-replace";
 
@@ -313,6 +318,60 @@ const PlainTextClipboard = Extension.create({
     ];
   },
 });
+
+export function createCollaborationContentLimitExtension(
+  onLimitExceeded: (content: string) => void,
+) {
+  return Extension.create({
+    name: "collaborationContentLimit",
+
+    addProseMirrorPlugins() {
+      return [
+        new Plugin({
+          filterTransaction(tr, state) {
+            if (!tr.docChanged) return true;
+            if (tr.getMeta("y-sync$") !== undefined) return true;
+            if (
+              tr.doc.childCount <= MAX_EDITOR_CONTENT_LINES &&
+              tr.doc.content.size <= MAX_EDITOR_CONTENT_CHARACTERS &&
+              tr.doc.content.size <= state.doc.content.size + 16
+            ) {
+              return true;
+            }
+
+            const nextText = tr.doc.textBetween(0, tr.doc.content.size, "\n", "\n");
+            const nextLimit = getEditorContentLimit(nextText);
+            const isParagraphCountOver = tr.doc.childCount > MAX_EDITOR_CONTENT_LINES;
+            if (nextLimit.isWithinLimit && !isParagraphCountOver) {
+              return true;
+            }
+
+            const prevText = state.doc.textBetween(0, state.doc.content.size, "\n", "\n");
+            const prevLimit = getEditorContentLimit(prevText);
+            const reducesLines =
+              tr.doc.childCount < state.doc.childCount || nextLimit.lineCount < prevLimit.lineCount;
+            const reducesChars = nextLimit.characterCount < prevLimit.characterCount;
+            if (
+              (prevLimit.characterCount > MAX_EDITOR_CONTENT_CHARACTERS &&
+                reducesChars &&
+                nextLimit.lineCount <= Math.max(prevLimit.lineCount, MAX_EDITOR_CONTENT_LINES)) ||
+              ((prevLimit.lineCount > MAX_EDITOR_CONTENT_LINES ||
+                state.doc.childCount > MAX_EDITOR_CONTENT_LINES) &&
+                reducesLines &&
+                nextLimit.characterCount <=
+                  Math.max(prevLimit.characterCount, MAX_EDITOR_CONTENT_CHARACTERS))
+            ) {
+              return true;
+            }
+
+            onLimitExceeded(nextText);
+            return false;
+          },
+        }),
+      ];
+    },
+  });
+}
 
 export function createPlainTextPasteContent(text: string): JSONContent[] {
   const normalized = text.replace(/\r\n?/g, "\n");
