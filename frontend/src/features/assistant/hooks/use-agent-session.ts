@@ -5,6 +5,7 @@
  */
 
 import { useQueryClient } from "@tanstack/react-query";
+import { isAxiosError } from "axios";
 import { useState, useCallback, useEffect, useRef } from "react";
 
 import { toast } from "@/components";
@@ -2357,11 +2358,18 @@ export function useAgentSession({
       } catch (error) {
         if (generation !== sessionGenerationRef.current) return null;
         console.error("Rollback failed:", error);
-        toast.error(
-          i18n.t(
-            mode === "separate" ? "assistant.rollbackSeparateFailed" : "assistant.rollbackFailed",
-          ),
-        );
+        const serverDetail = isAxiosError<{ detail?: unknown }>(error)
+          ? error.response?.data?.detail
+          : undefined;
+        const message =
+          typeof serverDetail === "string" && serverDetail.trim()
+            ? serverDetail.trim()
+            : i18n.t(
+                mode === "separate"
+                  ? "assistant.rollbackSeparateFailed"
+                  : "assistant.rollbackFailed",
+              );
+        toast.error(message);
         return null;
       } finally {
         if (generation === sessionGenerationRef.current) setIsRollbacking(false);

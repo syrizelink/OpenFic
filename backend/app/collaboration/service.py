@@ -547,6 +547,38 @@ def _chapter_has_interleaved_edits(
     return False
 
 
+def _chapter_has_interleaved_metadata_edits(
+    snapshot: Any,
+    commits: list[Any],
+    current: Any,
+) -> bool:
+    """Return True when chapter metadata (title/order/volume) changed outside Agent commits."""
+    snapshot_order = _snapshot_order(snapshot)
+    snapshot_volume_id = _snapshot_volume_id(snapshot)
+    if (
+        snapshot_volume_id is not None
+        and current.volume_id != snapshot_volume_id
+    ):
+        return True
+    if not commits:
+        return current.title != snapshot.title or (
+            snapshot_order is not None and current.order != snapshot_order
+        )
+    first = commits[0]
+    if first.snapshot_title != snapshot.title or (
+        snapshot_order is not None and first.snapshot_order != snapshot_order
+    ):
+        return True
+    for previous, following in zip(commits, commits[1:]):
+        if (
+            following.snapshot_title != previous.new_title
+            or following.snapshot_order != previous.new_order
+        ):
+            return True
+    last = commits[-1]
+    return current.title != last.new_title or current.order != last.new_order
+
+
 async def _commits_by_chapter(
     session: AsyncSession, revisions: list
 ) -> dict[str, list[Any]]:
@@ -613,14 +645,9 @@ async def prepare_rollback(
             continue
         if not commits:
             raise ConflictError("缺少安全回滚所需的 Agent 修改记录，请选择完整回滚")
-        snapshot_order = _snapshot_order(snapshot)
-        snapshot_volume_id = _snapshot_volume_id(snapshot)
-        metadata_changed = (
-            current.title != snapshot.title
-            or (snapshot_order is not None and current.order != snapshot_order)
-            or (snapshot_volume_id is not None and current.volume_id != snapshot_volume_id)
-        )
-        if interleaved and metadata_changed:
+        if interleaved and _chapter_has_interleaved_metadata_edits(
+            snapshot, commits, current
+        ):
             raise ConflictError("章节属性已改变，无法安全分离回滚，请选择完整回滚")
         # Merge nearby character changes into meaningful text ranges. Tiny
         # one-character inverse patches are often ambiguous in fiction prose.
