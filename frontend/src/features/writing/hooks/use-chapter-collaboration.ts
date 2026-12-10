@@ -30,6 +30,7 @@ export interface ChapterCollaboration {
   document: Y.Doc;
   status: "connecting" | "synced" | "pending" | "offline";
   hasPendingChanges: boolean;
+  syncVersion: number;
   error?: string;
   canDismissError: boolean;
   flush: () => void;
@@ -106,6 +107,7 @@ export function useChapterCollaboration(chapterId: string) {
     setCollaboration((current) => ({
       status: "connecting",
       hasPendingChanges: false,
+      syncVersion: current.syncVersion,
       canDismissError: false,
       flush: () => {},
       reconnect: current.reconnect,
@@ -123,6 +125,7 @@ export function useChapterCollaboration(chapterId: string) {
   const [collaboration, setCollaboration] = useState<ChapterCollaborationState>(() => ({
     status: "connecting",
     hasPendingChanges: false,
+    syncVersion: 0,
     canDismissError: false,
     flush: () => {},
     reconnect,
@@ -138,6 +141,7 @@ export function useChapterCollaboration(chapterId: string) {
     let isTerminalError = false;
     let hasExposedDocument = false;
     let activeRoom: string | null = null;
+    let lastAckFingerprint: string | null = null;
     const document = new Y.Doc();
     const wsBaseUrl = new URL(
       `${getApiBaseUrl()}/collaboration/chapters/${chapterId}`,
@@ -228,19 +232,29 @@ export function useChapterCollaboration(chapterId: string) {
             )
             .join("\n");
           // The vector alone does not detect updates that only delete text.
+          const currentFingerprint = contentFingerprint(content);
           const contentMatches =
             typeof message.content_hash === "string"
-              ? message.content_hash === contentFingerprint(content)
+              ? message.content_hash === currentFingerprint
               : message.content === content;
           if (contentMatches) {
+            const contentChangedSinceLastAck =
+              lastAckFingerprint !== null && lastAckFingerprint !== currentFingerprint;
+            lastAckFingerprint = currentFingerprint;
             disconnectNoticeShown = false;
             isTerminalError = false;
-            update({
-              status: "synced",
-              hasPendingChanges: false,
-              error: undefined,
-              canDismissError: false,
-            });
+            if (!disposed) {
+              setCollaboration((current) => ({
+                ...current,
+                status: "synced",
+                hasPendingChanges: false,
+                syncVersion: contentChangedSinceLastAck
+                  ? current.syncVersion + 1
+                  : current.syncVersion,
+                error: undefined,
+                canDismissError: false,
+              }));
+            }
           }
         } else if (message.type === "error") {
           isTerminalError = true;

@@ -126,6 +126,7 @@ function ChapterEditorContent({
   const isEditorLocked = isAgentLocked || hasCollaborationError;
   const flushCollaboration = collaboration?.flush;
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const { mutateAsync: updateChapter } = useUpdateChapter();
   const { containerRef, scrollbarProps } = useScrollbarAutoHide();
   const editorContentRef = useRef<HTMLDivElement>(null);
@@ -594,6 +595,38 @@ function ChapterEditorContent({
     title,
     updateTabTitle,
   ]);
+
+  const collaborationSyncVersion = collaboration?.syncVersion ?? 0;
+  const lastInvalidatedSyncVersionRef = useRef(collaborationSyncVersion);
+  const pendingStatsInvalidationRef = useRef(false);
+
+  const invalidateSyncedChapterStats = useCallback(() => {
+    if (!pendingStatsInvalidationRef.current) return;
+    pendingStatsInvalidationRef.current = false;
+    void queryClient.invalidateQueries({ queryKey: ["volume-tree", chapter.projectId] });
+    void queryClient.invalidateQueries({ queryKey: ["projects"] });
+    void queryClient.invalidateQueries({ queryKey: ["chapter", chapter.id] });
+    void queryClient.invalidateQueries({
+      queryKey: ["chapter-summary-list", chapter.projectId],
+    });
+    void queryClient.invalidateQueries({
+      queryKey: ["long-term-summaries-page", chapter.projectId],
+    });
+  }, [chapter.id, chapter.projectId, queryClient]);
+
+  useEffect(() => {
+    if (!isCollaborative || collaborationSyncVersion === lastInvalidatedSyncVersionRef.current) {
+      return;
+    }
+    lastInvalidatedSyncVersionRef.current = collaborationSyncVersion;
+    pendingStatsInvalidationRef.current = true;
+    const timer = setTimeout(invalidateSyncedChapterStats, 1500);
+    return () => clearTimeout(timer);
+  }, [collaborationSyncVersion, invalidateSyncedChapterStats, isCollaborative]);
+
+  useEffect(() => {
+    return invalidateSyncedChapterStats;
+  }, [invalidateSyncedChapterStats]);
 
   useEffect(() => {
     if (!isCollaborative || titleRef.current !== lastSavedDraftRef.current.title) return;
