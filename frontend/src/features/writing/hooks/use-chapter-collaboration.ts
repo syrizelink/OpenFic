@@ -10,9 +10,55 @@ import i18n from "@/i18n";
 import { apiClient, getApiBaseUrl } from "@/lib/api-client";
 
 const ROOM_CACHE_PREFIX = "openfic-collaboration:room:";
+const PENDING_CHAPTERS_STORAGE_KEY = "openfic-collaboration:pending-chapters";
 const SESSION_PROBE_TIMEOUT_MS = 3000;
 const SESSION_RETRY_INTERVAL_MS = 2500;
 const textEncoder = new TextEncoder();
+
+function readPendingCollaborationChapters(): string[] {
+  try {
+    const raw = window.localStorage.getItem(PENDING_CHAPTERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string" && item.length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function markCollaborationChapterPending(chapterId: string, pending: boolean): void {
+  try {
+    const current = new Set(readPendingCollaborationChapters());
+    if (pending) {
+      if (current.has(chapterId)) return;
+      current.add(chapterId);
+    } else {
+      if (!current.has(chapterId)) return;
+      current.delete(chapterId);
+    }
+    if (current.size === 0) {
+      window.localStorage.removeItem(PENDING_CHAPTERS_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(PENDING_CHAPTERS_STORAGE_KEY, JSON.stringify([...current]));
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
+
+export function hasPendingCollaborationEdits(): boolean {
+  return readPendingCollaborationChapters().length > 0;
+}
+
+export function clearAllPendingCollaborationEdits(): void {
+  try {
+    window.localStorage.removeItem(PENDING_CHAPTERS_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 function contentFingerprint(content: string): string {
   const raw = textEncoder.encode(content);
@@ -166,6 +212,7 @@ export function useChapterCollaboration(chapterId: string) {
       if (persistence) return;
       const dbName = `openfic-collaboration:${wsBaseUrl.host}:${room}`;
       if (resetCache) {
+        markCollaborationChapterPending(chapterId, false);
         await deleteIndexedDb(dbName);
         if (disposed) return;
       }
@@ -175,6 +222,7 @@ export function useChapterCollaboration(chapterId: string) {
 
     document.on("update", (_bytes, origin) => {
       if (origin === provider || origin === persistence) return;
+      markCollaborationChapterPending(chapterId, true);
       update({
         hasPendingChanges: true,
         status: provider?.wsconnected ? "pending" : "offline",
@@ -241,6 +289,7 @@ export function useChapterCollaboration(chapterId: string) {
             const contentChangedSinceLastAck =
               lastAckFingerprint !== null && lastAckFingerprint !== currentFingerprint;
             lastAckFingerprint = currentFingerprint;
+            markCollaborationChapterPending(chapterId, false);
             disconnectNoticeShown = false;
             isTerminalError = false;
             if (!disposed) {

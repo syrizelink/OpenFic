@@ -5,6 +5,10 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ConfirmDialog, InfoTooltip, Spinner, toast } from "@/components";
+import {
+  clearAllPendingCollaborationEdits,
+  hasPendingCollaborationEdits,
+} from "@/features/writing/hooks/use-chapter-collaboration";
 import { setTelemetryEnabled } from "@/lib/posthog";
 
 import { useAgentSettingsLock } from "../lib/agent-settings-lock";
@@ -32,6 +36,7 @@ export function AdvancedSettings() {
   const queryClient = useQueryClient();
   const { data: isAgentSettingsLocked } = useAgentSettingsLock();
   const [isClearDialogOpen, setIsClearDialogOpen] = useState(false);
+  const [isDisableCollaborationDialogOpen, setIsDisableCollaborationDialogOpen] = useState(false);
   const { data: settings, isLoading: isSettingsLoading } = useQuery({
     queryKey: ["settings"],
     queryFn: fetchSettings,
@@ -127,9 +132,13 @@ export function AdvancedSettings() {
             checked={settings.humanAiCollaboration}
             disabled={updateMutation.isPending || isAgentSettingsLocked !== false}
             aria-label={t("settings.humanAiCollaboration")}
-            onCheckedChange={(checked) =>
-              updateMutation.mutate({ human_ai_collaboration: checked })
-            }
+            onCheckedChange={(checked) => {
+              if (!checked && hasPendingCollaborationEdits()) {
+                setIsDisableCollaborationDialogOpen(true);
+                return;
+              }
+              updateMutation.mutate({ human_ai_collaboration: checked });
+            }}
           />
         </Flex>
         <Flex
@@ -257,6 +266,27 @@ export function AdvancedSettings() {
           </Button>
         </Flex>
       </Flex>
+
+      <ConfirmDialog
+        open={isDisableCollaborationDialogOpen}
+        onOpenChange={setIsDisableCollaborationDialogOpen}
+        onConfirm={() => {
+          updateMutation.mutate(
+            { human_ai_collaboration: false },
+            {
+              onSuccess: () => {
+                clearAllPendingCollaborationEdits();
+                setIsDisableCollaborationDialogOpen(false);
+              },
+            },
+          );
+        }}
+        title={t("settings.humanAiCollaborationDisableTitle")}
+        description={t("settings.humanAiCollaborationDisableDescription")}
+        confirmText={t("settings.humanAiCollaborationDisableConfirm")}
+        confirmColor="red"
+        loading={updateMutation.isPending}
+      />
 
       <ConfirmDialog
         open={isClearDialogOpen}
