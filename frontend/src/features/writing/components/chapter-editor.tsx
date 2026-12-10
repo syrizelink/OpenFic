@@ -65,6 +65,42 @@ import { useTabsStore } from "../store/use-tabs-store";
 import { FindReplacePanel } from "./find-replace-panel";
 
 const MANUAL_SAVE_EVENT = "openfic:chapter-editor-manual-save";
+const COLLAB_TITLE_DRAFT_PREFIX = "openfic-collaboration:title-draft:";
+
+interface CollaborativeTitleDraft {
+  title: string;
+  baseTitle: string;
+}
+
+function readCollaborativeTitleDraft(chapterId: string): CollaborativeTitleDraft | null {
+  try {
+    const raw = window.localStorage.getItem(`${COLLAB_TITLE_DRAFT_PREFIX}${chapterId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CollaborativeTitleDraft>;
+    if (typeof parsed.title === "string" && typeof parsed.baseTitle === "string") {
+      return { title: parsed.title, baseTitle: parsed.baseTitle };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCollaborativeTitleDraft(chapterId: string, draft: CollaborativeTitleDraft): void {
+  try {
+    window.localStorage.setItem(`${COLLAB_TITLE_DRAFT_PREFIX}${chapterId}`, JSON.stringify(draft));
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
+
+function clearCollaborativeTitleDraft(chapterId: string): void {
+  try {
+    window.localStorage.removeItem(`${COLLAB_TITLE_DRAFT_PREFIX}${chapterId}`);
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 interface WordsCountModule {
   wordsCount: (text: string) => number;
@@ -155,26 +191,39 @@ function ChapterEditorContent({
     settings?.editorAutoPairSymbols,
   ]);
 
-  const [title, setTitle] = useState(initialDraft.title);
-  const titleRef = useRef(initialDraft.title);
+  const initialTitle = useMemo(() => {
+    if (!isCollaborative) return initialDraft.title;
+    const recovered = readCollaborativeTitleDraft(chapter.id);
+    if (!recovered) return initialDraft.title;
+    if (recovered.baseTitle === chapter.title && recovered.title !== chapter.title) {
+      return recovered.title;
+    }
+    clearCollaborativeTitleDraft(chapter.id);
+    return initialDraft.title;
+  }, [chapter.id, chapter.title, initialDraft.title, isCollaborative]);
+  const [title, setTitle] = useState(initialTitle);
+  const titleRef = useRef(initialTitle);
   const lastSavedDraftRef = useRef(
     createChapterEditorDraft({
       title: chapter.title,
       content: chapter.content,
     }),
   );
-  const [hasChanges, setHasChanges] = useState(
-    isChapterEditorDraftDirty(lastSavedDraftRef.current, initialDraft),
-  );
+  const initialHasChanges = isCollaborative
+    ? lastSavedDraftRef.current.title !== initialTitle
+    : isChapterEditorDraftDirty(lastSavedDraftRef.current, initialDraft);
+  const [hasChanges, setHasChanges] = useState(initialHasChanges);
   const [isSaving, setIsSaving] = useState(false);
   const savingTitleRef = useRef(false);
   const hasUnsavedChanges = hasChanges || (collaboration?.hasPendingChanges ?? false);
   const [findReplaceMode, setFindReplaceMode] = useState<"closed" | "find" | "replace">("closed");
   const [wordCount, setWordCount] = useState(() => wordsCount(initialDraft.content));
   const [lineNumberDigits, setLineNumberDigits] = useState(1);
-  const latestDraftRef = useRef(initialDraft);
+  const latestDraftRef = useRef(
+    createChapterEditorDraft({ title: initialTitle, content: initialDraft.content }),
+  );
   const latestDraftUpdatedAtRef = useRef(initialDraftUpdatedAt);
-  const hasChangesRef = useRef(isChapterEditorDraftDirty(lastSavedDraftRef.current, initialDraft));
+  const hasChangesRef = useRef(initialHasChanges);
   const baseUpdatedAtRef = useRef(chapter.updatedAt);
 
   const showLockedToast = useMemo(
@@ -269,12 +318,21 @@ function ChapterEditorContent({
       latestDraftRef.current = nextDraft;
       hasChangesRef.current = isDirty;
       setHasChanges(isDirty);
-      if (isDirty) {
+      if (isCollaborative) {
+        if (isDirty) {
+          writeCollaborativeTitleDraft(chapter.id, {
+            title: nextDraft.title,
+            baseTitle: lastSavedDraftRef.current.title,
+          });
+        } else {
+          clearCollaborativeTitleDraft(chapter.id);
+        }
+      } else if (isDirty) {
         persistDraft(nextDraft);
       }
       return { draft: nextDraft, isDirty };
     },
-    [persistDraft, isCollaborative],
+    [chapter.id, persistDraft, isCollaborative],
   );
 
   const syncDirtyStateFromEditor = useCallback(
@@ -384,6 +442,14 @@ function ChapterEditorContent({
           });
           lastSavedDraftRef.current = { ...lastSavedDraftRef.current, title: updatedChapter.title };
           baseUpdatedAtRef.current = updatedChapter.updatedAt;
+          if (titleRef.current === updatedChapter.title) {
+            clearCollaborativeTitleDraft(chapter.id);
+          } else {
+            writeCollaborativeTitleDraft(chapter.id, {
+              title: titleRef.current,
+              baseTitle: updatedChapter.title,
+            });
+          }
           syncDirtyStateFromEditor(editor);
           onChapterUpdate?.(updatedChapter);
         } catch {
@@ -541,15 +607,37 @@ function ChapterEditorContent({
 
   useEffect(() => {
     return () => {
-      if (hasChangesRef.current && !isCollaborative) {
+      if (!hasChangesRef.current) return;
+      if (!isCollaborative) {
         persistWorkingCopy(
           latestDraftRef.current,
           baseUpdatedAtRef.current,
           latestDraftUpdatedAtRef.current,
         );
+        return;
+      }
+      const titleToSave = titleRef.current;
+      const baseTitle = lastSavedDraftRef.current.title;
+      if (titleToSave !== baseTitle) {
+        writeCollaborativeTitleDraft(chapter.id, { title: titleToSave, baseTitle });
+        if (!savingTitleRef.current && titleToSave.trim()) {
+          void updateChapter({
+            chapterId: chapter.id,
+            data: { title: titleToSave },
+          })
+            .then((updatedChapter) => {
+              const latest = readCollaborativeTitleDraft(chapter.id);
+              if (latest && latest.title === updatedChapter.title) {
+                clearCollaborativeTitleDraft(chapter.id);
+              }
+            })
+            .catch(() => {
+              // Keep the local title draft for recovery when reopened.
+            });
+        }
       }
     };
-  }, [persistWorkingCopy, isCollaborative]);
+  }, [chapter.id, persistWorkingCopy, isCollaborative, updateChapter]);
 
   useEffect(() => {
     if (
@@ -713,7 +801,16 @@ function ChapterEditorContent({
       const isDirty = draft.title !== lastSavedDraftRef.current.title;
       hasChangesRef.current = isDirty;
       setHasChanges(isDirty);
-      if (isDirty) {
+      if (isCollaborative) {
+        if (isDirty) {
+          writeCollaborativeTitleDraft(chapter.id, {
+            title: draft.title,
+            baseTitle: lastSavedDraftRef.current.title,
+          });
+        } else {
+          clearCollaborativeTitleDraft(chapter.id);
+        }
+      } else if (isDirty) {
         persistDraft(draft);
       }
     }
