@@ -341,7 +341,7 @@ export function createCollaborationContentLimitExtension(
 
             const nextText = tr.doc.textBetween(0, tr.doc.content.size, "\n", "\n");
             const nextLimit = getEditorContentLimit(nextText);
-            const isParagraphCountOver = tr.doc.childCount > MAX_EDITOR_CONTENT_LINES;
+            const isParagraphCountOver = tr.doc.childCount > MAX_EDITOR_CONTENT_LINES + 1;
             if (nextLimit.isWithinLimit && !isParagraphCountOver) {
               return true;
             }
@@ -356,7 +356,7 @@ export function createCollaborationContentLimitExtension(
                 reducesChars &&
                 nextLimit.lineCount <= Math.max(prevLimit.lineCount, MAX_EDITOR_CONTENT_LINES)) ||
               ((prevLimit.lineCount > MAX_EDITOR_CONTENT_LINES ||
-                state.doc.childCount > MAX_EDITOR_CONTENT_LINES) &&
+                state.doc.childCount > MAX_EDITOR_CONTENT_LINES + 1) &&
                 reducesLines &&
                 nextLimit.characterCount <=
                   Math.max(prevLimit.characterCount, MAX_EDITOR_CONTENT_CHARACTERS))

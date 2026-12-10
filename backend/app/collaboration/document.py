@@ -2,8 +2,15 @@
 
 from pycrdt import Doc, XmlElement, XmlFragment, XmlText
 
-from app.core.editor_content_limits import validate_editor_content
+from app.core.editor_content_limits import (
+    MAX_EDITOR_CONTENT_LINES,
+    validate_editor_content,
+)
 from app.core.errors import ConflictError
+
+
+def _normalize_newlines(content: str) -> str:
+    return content.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def new_document(content: str = "", state: bytes | None = None) -> Doc:
@@ -13,7 +20,7 @@ def new_document(content: str = "", state: bytes | None = None) -> Doc:
     else:
         fragment = document.get("default", type=XmlFragment)
         with document.transaction():
-            for line in content.split("\n"):
+            for line in _normalize_newlines(content).split("\n"):
                 fragment.children.append(
                     XmlElement("paragraph", contents=[XmlText(line)])
                 )
@@ -41,8 +48,8 @@ def paragraph_text(paragraph: XmlElement) -> str:
 
 def text_of(document: Doc) -> str:
     paragraphs = list(document.get("default", type=XmlFragment).children)
-    if not paragraphs or len(paragraphs) > 2000:
-        raise ValueError("章节必须包含 1 至 2000 个段落")
+    if not paragraphs or len(paragraphs) > MAX_EDITOR_CONTENT_LINES + 1:
+        raise ValueError(f"章节必须包含 1 至 {MAX_EDITOR_CONTENT_LINES} 行")
     lines = []
     for paragraph in paragraphs:
         if not isinstance(paragraph, XmlElement):
@@ -105,10 +112,10 @@ def replace_range(document: Doc, start: int, end: int, replacement: str) -> None
     first, last = paragraphs[first_index], paragraphs[last_index]
     if not isinstance(first, XmlElement) or not isinstance(last, XmlElement):
         raise ValueError("章节中含有不支持的节点")
-    lines = replacement.split("\n")
+    lines = _normalize_newlines(replacement).split("\n")
     with document.transaction():
         if first_index == last_index and len(lines) == 1:
-            _edit_paragraph(first, left, right, replacement)
+            _edit_paragraph(first, left, right, lines[0])
             return
         suffix = paragraph_text(last)[right:]
         _edit_paragraph(first, left, len(paragraph_text(first)), lines[0])
