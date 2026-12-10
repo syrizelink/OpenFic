@@ -494,6 +494,12 @@ async def update_chapter(
     # 如果有任何变化，更新项目统计（包括 updated_at）
     if title_changed or content_changed:
         if content_changed and record_activity:
+            coalesce_seconds = (
+                30
+                if isinstance(session.info, dict)
+                and session.info.get("collaboration_write")
+                else 0
+            )
             await writing_activity_service.record_activity(
                 session,
                 project_id=chapter.project_id,
@@ -503,6 +509,7 @@ async def update_chapter(
                 operation="update",
                 old_word_count=old_word_count,
                 new_word_count=chapter.word_count,
+                coalesce_window_seconds=coalesce_seconds,
             )
         await _update_project_stats(session, chapter.project_id)
     if content is not None and content != old_content:

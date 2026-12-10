@@ -13,6 +13,7 @@ from fastapi import WebSocket
 from pycrdt import (
     Doc,
     Awareness,
+    XmlFragment,
     create_update_message,
     handle_sync_message,
     read_message,
@@ -96,7 +97,11 @@ async def persist_document(
         raise ConflictError("协同文档已失效")
     if data["version"] <= record.version and record.state is not None:
         return
-    state = base64.b64decode(data["state"], validate=True)
+    state = (
+        data["state_bytes"]
+        if isinstance(data.get("state_bytes"), (bytes, bytearray))
+        else base64.b64decode(data["state"], validate=True)
+    )
     if len(state) > 8 * 1024 * 1024:
         raise ValueError("协同文档状态过大")
     record.state = state
@@ -140,6 +145,16 @@ class Room:
 
 def control_message(message: dict) -> bytes:
     return b"\x04" + write_message(json.dumps(message, ensure_ascii=False).encode())
+
+
+def _content_fingerprint(content: str) -> str:
+    raw = content.encode("utf-8")
+    h1 = 0x811C9DC5
+    h2 = 0x9E3779B9
+    for byte in raw:
+        h1 = ((h1 ^ byte) * 0x01000193) & 0xFFFFFFFF
+        h2 = ((h2 ^ byte) * 0x85EBCA6B) & 0xFFFFFFFF
+    return f"{len(raw)}:{h1:08x}{h2:08x}"
 
 
 class CollaborationHub:
@@ -277,11 +292,18 @@ class CollaborationHub:
 
         await asyncio.gather(*(deliver(client) for client in list(room.clients)))
 
-    async def acknowledge(self, room: Room, client: Client | None = None) -> None:
+    async def acknowledge(
+        self,
+        room: Room,
+        client: Client | None = None,
+        *,
+        content: str | None = None,
+    ) -> None:
+        content_value = content if content is not None else text_of(room.document)
         message = control_message(
             {
                 "type": "saved",
-                "content": text_of(room.document),
+                "content_hash": _content_fingerprint(content_value),
                 "vector": list(room.document.get_state()),
             }
         )
@@ -295,12 +317,21 @@ class CollaborationHub:
         if room is None:
             # New connections load the committed state from the business database.
             return
-        candidate = new_document(state=base64.b64decode(data["state"]))
-        update = candidate.get_update(room.document.get_state())
+        update = data.get("delta")
+        if not isinstance(update, (bytes, bytearray)):
+            raw_state = (
+                data["state_bytes"]
+                if isinstance(data.get("state_bytes"), (bytes, bytearray))
+                else base64.b64decode(data["state"])
+            )
+            candidate = new_document(state=bytes(raw_state))
+            update = candidate.get_update(room.document.get_state())
+        else:
+            update = bytes(update)
         room.document.apply_update(update)
         room.version = max(room.version, data["version"])
         await self.broadcast(room, create_update_message(update))
-        await self.acknowledge(room)
+        await self.acknowledge(room, content=data.get("content"))
 
     async def evict(self, name: str) -> None:
         room = self.rooms.pop(name, None)
@@ -348,13 +379,23 @@ class CollaborationHub:
                 if reply is not None:
                     await client.send(reply)
                 return
-            candidate = clone_document(room.document)
+            previous_state = room.document.get_update()
+            candidate = Doc({"default": XmlFragment()})
+            candidate.apply_update(previous_state)
             handle_sync_message(message[1:], candidate)
-            text_of(candidate)
-            if candidate.get_update() == room.document.get_update():
+            candidate_state = candidate.get_update()
+            if candidate_state == previous_state:
                 await self.acknowledge(room, client)
                 return
-            data = self.snapshot(name, candidate, room.version + 1)
+            content = text_of(candidate)
+            delta = candidate.get_update(room.document.get_state())
+            data = {
+                "room": name,
+                "state_bytes": candidate_state,
+                "delta": delta,
+                "content": content,
+                "version": room.version + 1,
+            }
             session = await create_session()
             try:
                 if not await is_enabled(session):

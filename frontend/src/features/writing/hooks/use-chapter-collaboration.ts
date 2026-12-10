@@ -12,6 +12,19 @@ import { apiClient, getApiBaseUrl } from "@/lib/api-client";
 const ROOM_CACHE_PREFIX = "openfic-collaboration:room:";
 const SESSION_PROBE_TIMEOUT_MS = 3000;
 const SESSION_RETRY_INTERVAL_MS = 2500;
+const textEncoder = new TextEncoder();
+
+function contentFingerprint(content: string): string {
+  const raw = textEncoder.encode(content);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let index = 0; index < raw.length; index += 1) {
+    const byte = raw[index] ?? 0;
+    h1 = Math.imul(h1 ^ byte, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ byte, 0x85ebca6b) >>> 0;
+  }
+  return `${raw.length}:${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
 
 export interface ChapterCollaboration {
   document: Y.Doc;
@@ -191,6 +204,7 @@ export function useChapterCollaboration(chapterId: string) {
           type: string;
           vector?: number[];
           content?: string;
+          content_hash?: string;
           message?: string;
         };
         if (message.type === "saved" && message.vector) {
@@ -214,7 +228,11 @@ export function useChapterCollaboration(chapterId: string) {
             )
             .join("\n");
           // The vector alone does not detect updates that only delete text.
-          if (message.content === content) {
+          const contentMatches =
+            typeof message.content_hash === "string"
+              ? message.content_hash === contentFingerprint(content)
+              : message.content === content;
+          if (contentMatches) {
             disconnectNoticeShown = false;
             isTerminalError = false;
             update({
