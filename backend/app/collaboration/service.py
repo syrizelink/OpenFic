@@ -52,7 +52,7 @@ async def is_enabled(session: AsyncSession) -> bool:
     value = await session.scalar(
         select(col(Setting.value)).where(col(Setting.key) == SETTING_KEY)
     )
-    return value == "true"
+    return value is None or value == "true"
 
 
 async def document_record(

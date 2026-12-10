@@ -762,7 +762,8 @@ async def test_rollback_rejects_oversized_chapter_snapshot_before_mutating(revis
         chapter = await chapter_repo.get_by_id(session, "chap-1")
         assert chapter is not None
         chapter.content = "回滚前内容"
-        await chapter_repo.update_chapter(session, chapter)
+        session.add(chapter)
+        await session.flush()
         await session.commit()
 
     async with revision_db() as session:

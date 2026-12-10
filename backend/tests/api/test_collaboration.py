@@ -31,7 +31,9 @@ async def make_chapter(session):
     return await chapter_repo.create(session, chapter)
 
 
-async def test_collaboration_is_disabled_by_default(session: AsyncSession):
+async def test_collaboration_is_enabled_by_default(session: AsyncSession):
+    assert await service.is_enabled(session)
+    await setting_repo.upsert(session, service.SETTING_KEY, "false")
     assert not await service.is_enabled(session)
     chapter = await make_chapter(session)
     updated = await chapter_service.update_chapter(
@@ -76,6 +78,7 @@ async def test_disabled_legacy_edit_invalidates_old_yjs_identity(session: AsyncS
     chapter = await make_chapter(session)
     record = await service.document_record(session, chapter.id)
     old_epoch = record.epoch
+    await setting_repo.upsert(session, service.SETTING_KEY, "false")
     chapter.content = "legacy text changed"
     await chapter_repo.update_chapter(session, chapter)
     replacement = await service.document_record(session, chapter.id)
@@ -87,6 +90,7 @@ async def test_disabled_legacy_edit_invalidates_old_yjs_identity(session: AsyncS
 async def test_legacy_stale_version_cannot_overwrite_latest_snapshot(
     session: AsyncSession,
 ):
+    await setting_repo.upsert(session, service.SETTING_KEY, "false")
     chapter = await make_chapter(session)
     previous = chapter.updated_at
     await chapter_service.update_chapter(session, chapter.id, content="newer text")
@@ -101,7 +105,12 @@ async def test_settings_opt_in_is_persisted_only_after_hub_starts(client, monkey
     from unittest.mock import AsyncMock
 
     initial = await client.get("/api/v1/settings")
-    assert initial.json()["human_ai_collaboration"] is False
+    assert initial.json()["human_ai_collaboration"] is True
+    disabled = await client.patch(
+        "/api/v1/settings", json={"human_ai_collaboration": False}
+    )
+    assert disabled.status_code == 200
+    assert disabled.json()["human_ai_collaboration"] is False
     call = AsyncMock(side_effect=ConflictError("Collaboration unavailable"))
     monkeypatch.setattr(service.hub, "resume", call)
     rejected = await client.patch(

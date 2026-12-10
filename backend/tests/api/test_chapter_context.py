@@ -206,6 +206,7 @@ class TestChapterSummaries:
         )
         await session.commit()
 
+        await client.patch("/api/v1/settings", json={"human_ai_collaboration": False})
         response = await client.patch(
             f"/api/v1/chapters/{chapter['id']}",
             json={
@@ -249,6 +250,7 @@ class TestChapterSummaries:
         )
         await session.commit()
 
+        await client.patch("/api/v1/settings", json={"human_ai_collaboration": False})
         changed_content = "\n，。".join(chapter["content"])
         response = await client.patch(
             f"/api/v1/chapters/{chapter['id']}",

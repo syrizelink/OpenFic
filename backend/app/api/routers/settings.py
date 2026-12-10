@@ -135,7 +135,7 @@ NOTIFICATION_EVENT_KEYS = (
 )
 # 默认值
 DEFAULT_SETTINGS = {
-    "human_ai_collaboration": "false",
+    "human_ai_collaboration": "true",
     SETTING_KEY_LANGUAGE: "zh-CN",
     SETTING_KEY_THEME: "light",
     SETTING_KEY_THEME_PRESET: "classic",
@@ -363,7 +363,9 @@ async def get_settings(
     )
 
     return SettingsResponse(
-        human_ai_collaboration=_parse_bool_setting(settings_dict.get("human_ai_collaboration", "false"), default=False),
+        human_ai_collaboration=_parse_bool_setting(
+            settings_dict.get("human_ai_collaboration", "true"), default=True
+        ),
         language=settings_dict.get(SETTING_KEY_LANGUAGE, DEFAULT_SETTINGS[SETTING_KEY_LANGUAGE]),
         theme=settings_dict.get(SETTING_KEY_THEME, DEFAULT_SETTINGS[SETTING_KEY_THEME]),
         theme_preset=settings_dict.get(
