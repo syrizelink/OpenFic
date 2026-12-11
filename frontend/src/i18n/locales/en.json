@@ -441,7 +441,7 @@
     "collaborationOffline": "Disconnected; changes saved locally",
     "collaborationReadOnly": "Shared document unavailable (read-only). Reopen or reload to reconnect",
     "collaborationInvalidDocumentReconnectHint": "Reconnecting will discard the rejected local change and reload the server document.",
-    "collaborationDraft": "An unsaved local draft exists. Enable \"Lock editor operations while Agent is running\" in Settings → Advanced to save or resolve it first, then turn it back off.",
+    "collaborationDraft": "An unsaved local draft exists. Enable \"Lock editor operations while Agent is running\" in Settings → Session to save or resolve it first, then turn it back off.",
     "contentPlaceholder": "Start writing...",
     "chapters": "Chapters",
     "chapterExport": {
@@ -1268,7 +1268,7 @@
     "advancedPersistDetailsTooltipRecommendation": "Enable it only while debugging.",
     "advancedPersistDetailsHint": "Only affects new calls. Existing details are not removed automatically.",
     "lockEditorDuringAgentRun": "Lock editor operations while Agent is running",
-    "lockEditorDuringAgentRunHint": "Off by default so chapter, note, world info, and character editors support live collaboration with the Agent. When enabled, collaboration is disabled and editors lock while the Agent runs. Save drafts before switching; unavailable while the Agent is running.",
+    "lockEditorDuringAgentRunHint": "Enable to disable collaborative editing and lock editor operations while a session is running. Cannot be toggled during a run.",
     "lockEditorDuringAgentRunConfirmTitle": "Enable editor lock during Agent runs?",
     "lockEditorDuringAgentRunConfirmDescription": "There are unsynced local collaborative edits. Enabling editor lock will disable collaboration, leaving those offline changes unsynced, and editing documents in standard mode will discard them. Enable anyway?",
     "lockEditorDuringAgentRunConfirmAction": "Enable anyway",

@@ -5,13 +5,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ConfirmDialog, InfoTooltip, Spinner, toast } from "@/components";
-import {
-  clearAllPendingCollaborationEdits,
-  hasPendingCollaborationEdits,
-} from "@/features/writing/hooks/use-chapter-collaboration";
 import { setTelemetryEnabled } from "@/lib/posthog";
 
-import { useAgentSettingsLock } from "../lib/agent-settings-lock";
 import {
   clearAuditDetails,
   fetchAuditDetailsStorage,
@@ -34,9 +29,7 @@ function formatBytes(bytes: number, locale: string): string {
 export function AdvancedSettings() {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
-  const { data: isAgentSettingsLocked } = useAgentSettingsLock();
   const [isClearDialogOpen, setIsClearDialogOpen] = useState(false);
-  const [isLockEditorDialogOpen, setIsLockEditorDialogOpen] = useState(false);
   const { data: settings, isLoading: isSettingsLoading } = useQuery({
     queryKey: ["settings"],
     queryFn: fetchSettings,
@@ -106,41 +99,6 @@ export function AdvancedSettings() {
         direction="column"
         gap="5"
       >
-        <Flex
-          align="center"
-          justify="between"
-          gap="4"
-        >
-          <Flex
-            direction="column"
-            gap="1"
-          >
-            <Text
-              size="2"
-              weight="medium"
-            >
-              {t("settings.lockEditorDuringAgentRun")}
-            </Text>
-            <Text
-              size="1"
-              color="gray"
-            >
-              {t("settings.lockEditorDuringAgentRunHint")}
-            </Text>
-          </Flex>
-          <Switch
-            checked={!settings.humanAiCollaboration}
-            disabled={updateMutation.isPending || isAgentSettingsLocked !== false}
-            aria-label={t("settings.lockEditorDuringAgentRun")}
-            onCheckedChange={(checked) => {
-              if (checked && hasPendingCollaborationEdits()) {
-                setIsLockEditorDialogOpen(true);
-                return;
-              }
-              updateMutation.mutate({ human_ai_collaboration: !checked });
-            }}
-          />
-        </Flex>
         <Flex
           align="center"
           justify="between"
@@ -266,27 +224,6 @@ export function AdvancedSettings() {
           </Button>
         </Flex>
       </Flex>
-
-      <ConfirmDialog
-        open={isLockEditorDialogOpen}
-        onOpenChange={setIsLockEditorDialogOpen}
-        onConfirm={() => {
-          updateMutation.mutate(
-            { human_ai_collaboration: false },
-            {
-              onSuccess: () => {
-                clearAllPendingCollaborationEdits();
-                setIsLockEditorDialogOpen(false);
-              },
-            },
-          );
-        }}
-        title={t("settings.lockEditorDuringAgentRunConfirmTitle")}
-        description={t("settings.lockEditorDuringAgentRunConfirmDescription")}
-        confirmText={t("settings.lockEditorDuringAgentRunConfirmAction")}
-        confirmColor="red"
-        loading={updateMutation.isPending}
-      />
 
       <ConfirmDialog
         open={isClearDialogOpen}

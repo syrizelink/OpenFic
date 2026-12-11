@@ -1,10 +1,15 @@
-import { Box, Button, Flex, Text } from "@radix-ui/themes";
+import { Box, Button, Flex, Switch, Text } from "@radix-ui/themes";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { LabeledSelect, Spinner, StepperNumberInput, toast } from "@/components";
+import { ConfirmDialog, LabeledSelect, Spinner, StepperNumberInput, toast } from "@/components";
+import {
+  clearAllPendingCollaborationEdits,
+  hasPendingCollaborationEdits,
+} from "@/features/writing/hooks/use-chapter-collaboration";
 
+import { useAgentSettingsLock } from "../lib/agent-settings-lock";
 import { fetchSettings, updateSettings } from "../lib/settings-api";
 import type { AgentProcessDisplayMode } from "../lib/settings.types";
 
@@ -18,7 +23,9 @@ type Key = (typeof fields)[number][0];
 export function SessionSettings() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const { data: isAgentSettingsLocked } = useAgentSettingsLock();
   const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: fetchSettings });
+  const [isLockEditorDialogOpen, setIsLockEditorDialogOpen] = useState(false);
   const [processDisplayMode, setProcessDisplayMode] = useState<AgentProcessDisplayMode>("standard");
   const [values, setValues] = useState<Record<Key, string>>({
     llm_connect_timeout: "",
@@ -43,6 +50,14 @@ export function SessionSettings() {
     },
     onError: () => toast.error(t("settings.saveFailed")),
   });
+  const lockEditorMutation = useMutation({
+    mutationFn: updateSettings,
+    onSuccess: (data) => {
+      queryClient.setQueryData(["settings"], data);
+      toast.success(t("settings.saved"));
+    },
+    onError: () => toast.error(t("settings.saveFailed")),
+  });
   if (!settings) return <Spinner size={18} />;
   const valid = fields.every(
     ([key]) =>
@@ -60,6 +75,41 @@ export function SessionSettings() {
         direction="column"
         gap="5"
       >
+        <Flex
+          align="center"
+          justify="between"
+          gap="4"
+        >
+          <Flex
+            direction="column"
+            gap="1"
+          >
+            <Text
+              size="2"
+              weight="medium"
+            >
+              {t("settings.lockEditorDuringAgentRun")}
+            </Text>
+            <Text
+              size="1"
+              color="gray"
+            >
+              {t("settings.lockEditorDuringAgentRunHint")}
+            </Text>
+          </Flex>
+          <Switch
+            checked={!settings.humanAiCollaboration}
+            disabled={lockEditorMutation.isPending || isAgentSettingsLocked !== false}
+            aria-label={t("settings.lockEditorDuringAgentRun")}
+            onCheckedChange={(checked) => {
+              if (checked && hasPendingCollaborationEdits()) {
+                setIsLockEditorDialogOpen(true);
+                return;
+              }
+              lockEditorMutation.mutate({ human_ai_collaboration: !checked });
+            }}
+          />
+        </Flex>
         <Flex
           align="center"
           justify="between"
@@ -147,6 +197,27 @@ export function SessionSettings() {
           </Button>
         </Flex>
       </Flex>
+
+      <ConfirmDialog
+        open={isLockEditorDialogOpen}
+        onOpenChange={setIsLockEditorDialogOpen}
+        onConfirm={() => {
+          lockEditorMutation.mutate(
+            { human_ai_collaboration: false },
+            {
+              onSuccess: () => {
+                clearAllPendingCollaborationEdits();
+                setIsLockEditorDialogOpen(false);
+              },
+            },
+          );
+        }}
+        title={t("settings.lockEditorDuringAgentRunConfirmTitle")}
+        description={t("settings.lockEditorDuringAgentRunConfirmDescription")}
+        confirmText={t("settings.lockEditorDuringAgentRunConfirmAction")}
+        confirmColor="red"
+        loading={lockEditorMutation.isPending}
+      />
     </Box>
   );
 }
