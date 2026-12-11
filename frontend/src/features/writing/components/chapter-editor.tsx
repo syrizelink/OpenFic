@@ -1,5 +1,6 @@
 import { Box, Button, Flex, Text } from "@radix-ui/themes";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import Collaboration from "@tiptap/extension-collaboration";
 import { useEditor, EditorContent } from "@tiptap/react";
 import { isAxiosError } from "axios";
 import { AtSign } from "lucide-react";
@@ -9,9 +10,14 @@ import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
 import wordsCountModule from "words-count";
 
-import { toast } from "@/components";
-import { TitleInput, EditorToolbar, Spinner } from "@/components";
-import { ContextMenu } from "@/components";
+import {
+  CollaborationErrorOverlay,
+  ContextMenu,
+  EditorToolbar,
+  Spinner,
+  TitleInput,
+  toast,
+} from "@/components";
 import { EditorStatusBar } from "@/components/editor-status-bar";
 import {
   buildChapterMentionTag,
@@ -24,6 +30,7 @@ import {
   hasEditorEventConsumers,
 } from "@/features/plugins/frontend-host";
 import { fetchSettings } from "@/features/settings/lib/settings-api";
+import { useCollaborationScrollAnchor } from "@/hooks/use-collaboration-scroll-anchor";
 import { useScrollbarAutoHide } from "@/hooks/use-scrollbar-auto-hide";
 import { fetchChapter } from "@/lib/api-client";
 import type { Chapter } from "@/lib/chapter.types";
@@ -36,6 +43,10 @@ import { htmlToNewlines, newlinesToHtml } from "@/lib/html-utils";
 import { createToastThrottler } from "@/lib/ui-utils";
 
 import { useAutoSave } from "../hooks/use-auto-save";
+import {
+  useChapterCollaboration,
+  type ChapterCollaboration,
+} from "../hooks/use-chapter-collaboration";
 import { useUpdateChapter } from "../hooks/use-chapters";
 import {
   shouldShowWritingEditorLoading,
@@ -47,7 +58,10 @@ import {
   type WritingWorkingCopyController,
 } from "../hooks/use-writing-working-copy";
 import { createChapterEditorDraft, isChapterEditorDraftDirty } from "../lib/chapter-editor-draft";
-import { createEditorExtensions } from "../lib/editor-config";
+import {
+  createCollaborationContentLimitExtension,
+  createEditorExtensions,
+} from "../lib/editor-config";
 import {
   getNextWritingWorkingCopyTimestamp,
   isRemoteWritingEntityNewer,
@@ -56,6 +70,42 @@ import { useTabsStore } from "../store/use-tabs-store";
 import { FindReplacePanel } from "./find-replace-panel";
 
 const MANUAL_SAVE_EVENT = "openfic:chapter-editor-manual-save";
+const COLLAB_TITLE_DRAFT_PREFIX = "openfic-collaboration:title-draft:";
+
+interface CollaborativeTitleDraft {
+  title: string;
+  baseTitle: string;
+}
+
+function readCollaborativeTitleDraft(chapterId: string): CollaborativeTitleDraft | null {
+  try {
+    const raw = window.localStorage.getItem(`${COLLAB_TITLE_DRAFT_PREFIX}${chapterId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CollaborativeTitleDraft>;
+    if (typeof parsed.title === "string" && typeof parsed.baseTitle === "string") {
+      return { title: parsed.title, baseTitle: parsed.baseTitle };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCollaborativeTitleDraft(chapterId: string, draft: CollaborativeTitleDraft): void {
+  try {
+    window.localStorage.setItem(`${COLLAB_TITLE_DRAFT_PREFIX}${chapterId}`, JSON.stringify(draft));
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
+
+function clearCollaborativeTitleDraft(chapterId: string): void {
+  try {
+    window.localStorage.removeItem(`${COLLAB_TITLE_DRAFT_PREFIX}${chapterId}`);
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 interface WordsCountModule {
   wordsCount: (text: string) => number;
@@ -80,11 +130,13 @@ interface ChapterEditorProps {
 }
 
 interface ChapterEditorContentProps {
+  collaboration?: ChapterCollaboration;
   chapter: Chapter;
   scrollTop: number;
   initialDraft: WritingDraft;
   initialDraftUpdatedAt: Date;
   workingCopy: WritingWorkingCopyController;
+  onCloseTab?: () => void;
   onChapterUpdate?: (chapter: Chapter) => void;
   onScrollPositionChange?: (chapterId: string, scrollTop: number) => void;
   onAddToConversation?: (markup: string) => void;
@@ -99,15 +151,25 @@ function ChapterEditorContent({
   initialDraft,
   initialDraftUpdatedAt,
   workingCopy,
+  onCloseTab,
   onChapterUpdate,
   onScrollPositionChange,
   onAddToConversation,
-  isAgentLocked = false,
+  isAgentLocked: agentLocked = false,
+  collaboration,
   onSelectionChange,
   addSelectionToConversationRef,
 }: ChapterEditorContentProps) {
+  const isCollaborative = collaboration !== undefined;
+  const sharedDocument = collaboration?.document;
+  const hasCollaborationError = Boolean(collaboration?.error);
+  const isCollaborationReadOnly = Boolean(collaboration?.isReadOnly);
+  const isAgentLocked = !isCollaborative && agentLocked;
+  const isEditorLocked = isAgentLocked || hasCollaborationError || isCollaborationReadOnly;
+  const flushCollaboration = collaboration?.flush;
   const { t } = useTranslation();
-  const updateMutation = useUpdateChapter();
+  const queryClient = useQueryClient();
+  const { mutateAsync: updateChapter } = useUpdateChapter();
   const { containerRef, scrollbarProps } = useScrollbarAutoHide();
   const editorContentRef = useRef<HTMLDivElement>(null);
   const initialScrollTopRef = useRef(scrollTop);
@@ -135,25 +197,39 @@ function ChapterEditorContent({
     settings?.editorAutoPairSymbols,
   ]);
 
-  const [title, setTitle] = useState(initialDraft.title);
-  const titleRef = useRef(initialDraft.title);
+  const initialTitle = useMemo(() => {
+    if (!isCollaborative) return initialDraft.title;
+    const recovered = readCollaborativeTitleDraft(chapter.id);
+    if (!recovered) return initialDraft.title;
+    if (recovered.baseTitle === chapter.title && recovered.title !== chapter.title) {
+      return recovered.title;
+    }
+    clearCollaborativeTitleDraft(chapter.id);
+    return initialDraft.title;
+  }, [chapter.id, chapter.title, initialDraft.title, isCollaborative]);
+  const [title, setTitle] = useState(initialTitle);
+  const titleRef = useRef(initialTitle);
   const lastSavedDraftRef = useRef(
     createChapterEditorDraft({
       title: chapter.title,
       content: chapter.content,
     }),
   );
-  const [hasChanges, setHasChanges] = useState(
-    isChapterEditorDraftDirty(lastSavedDraftRef.current, initialDraft),
-  );
+  const initialHasChanges = isCollaborative
+    ? lastSavedDraftRef.current.title !== initialTitle
+    : isChapterEditorDraftDirty(lastSavedDraftRef.current, initialDraft);
+  const [hasChanges, setHasChanges] = useState(initialHasChanges);
   const [isSaving, setIsSaving] = useState(false);
+  const savingTitleRef = useRef(false);
+  const hasUnsavedChanges = hasChanges || (collaboration?.hasPendingChanges ?? false);
   const [findReplaceMode, setFindReplaceMode] = useState<"closed" | "find" | "replace">("closed");
   const [wordCount, setWordCount] = useState(() => wordsCount(initialDraft.content));
   const [lineNumberDigits, setLineNumberDigits] = useState(1);
-  const saveStatus = isSaving ? "saving" : hasChanges ? "unsaved" : "saved";
-  const latestDraftRef = useRef(initialDraft);
+  const latestDraftRef = useRef(
+    createChapterEditorDraft({ title: initialTitle, content: initialDraft.content }),
+  );
   const latestDraftUpdatedAtRef = useRef(initialDraftUpdatedAt);
-  const hasChangesRef = useRef(isChapterEditorDraftDirty(lastSavedDraftRef.current, initialDraft));
+  const hasChangesRef = useRef(initialHasChanges);
   const baseUpdatedAtRef = useRef(chapter.updatedAt);
 
   const showLockedToast = useMemo(
@@ -181,20 +257,22 @@ function ChapterEditorContent({
   );
 
   const openFind = useCallback(() => {
+    if (hasCollaborationError) return;
     if (isAgentLocked) {
       showLockedToast();
       return;
     }
     setFindReplaceMode("find");
-  }, [isAgentLocked, showLockedToast]);
+  }, [hasCollaborationError, isAgentLocked, showLockedToast]);
 
   const openReplace = useCallback(() => {
+    if (hasCollaborationError || isCollaborationReadOnly) return;
     if (isAgentLocked) {
       showLockedToast();
       return;
     }
     setFindReplaceMode("replace");
-  }, [isAgentLocked, showLockedToast]);
+  }, [hasCollaborationError, isAgentLocked, isCollaborationReadOnly, showLockedToast]);
 
   const flushScrollPosition = useCallback(() => {
     if (scrollPositionTimerRef.current) {
@@ -228,9 +306,10 @@ function ChapterEditorContent({
       latestDraftUpdatedAtRef.current = getNextWritingWorkingCopyTimestamp(
         latestDraftUpdatedAtRef.current,
       );
-      persistWorkingCopy(draft, baseUpdatedAtRef.current, latestDraftUpdatedAtRef.current);
+      if (!isCollaborative)
+        persistWorkingCopy(draft, baseUpdatedAtRef.current, latestDraftUpdatedAtRef.current);
     },
-    [persistWorkingCopy],
+    [persistWorkingCopy, isCollaborative],
   );
 
   const updateDirtyState = useCallback(
@@ -239,16 +318,27 @@ function ChapterEditorContent({
         title: nextTitle,
         content: htmlToNewlines(nextHtmlContent),
       });
-      const isDirty = isChapterEditorDraftDirty(lastSavedDraftRef.current, nextDraft);
+      const isDirty = isCollaborative
+        ? lastSavedDraftRef.current.title !== nextDraft.title
+        : isChapterEditorDraftDirty(lastSavedDraftRef.current, nextDraft);
       latestDraftRef.current = nextDraft;
       hasChangesRef.current = isDirty;
       setHasChanges(isDirty);
-      if (isDirty) {
+      if (isCollaborative) {
+        if (isDirty) {
+          writeCollaborativeTitleDraft(chapter.id, {
+            title: nextDraft.title,
+            baseTitle: lastSavedDraftRef.current.title,
+          });
+        } else {
+          clearCollaborativeTitleDraft(chapter.id);
+        }
+      } else if (isDirty) {
         persistDraft(nextDraft);
       }
       return { draft: nextDraft, isDirty };
     },
-    [persistDraft],
+    [chapter.id, persistDraft, isCollaborative],
   );
 
   const syncDirtyStateFromEditor = useCallback(
@@ -269,27 +359,39 @@ function ChapterEditorContent({
           onFind: openFind,
           onReplace: openReplace,
           onSave: () => {
-            if (isAgentLocked) {
-              showLockedToast();
-              return;
-            }
             window.dispatchEvent(new Event(MANUAL_SAVE_EVENT));
           },
         },
       }),
-    [isAgentLocked, openFind, openReplace, showLockedToast, t],
+    [openFind, openReplace, t],
+  );
+  const collaborationContentLimitExtension = useMemo(
+    () =>
+      createCollaborationContentLimitExtension((content) => {
+        showContentLimitToast(content);
+      }),
+    [showContentLimitToast],
   );
   const initialContentRef = useRef(
     initialDraft.content ? newlinesToHtml(initialDraft.content, true) : "",
   );
 
   const editor = useEditor({
-    extensions: editorExtensions,
-    editable: !isAgentLocked,
-    content: initialContentRef.current,
+    extensions: sharedDocument
+      ? [
+          ...editorExtensions.filter(
+            (extension) => extension.name !== "undoRedo" && extension.name !== "history",
+          ),
+          collaborationContentLimitExtension,
+          Collaboration.configure({ document: sharedDocument }),
+        ]
+      : editorExtensions,
+    editable: !isEditorLocked,
+    content: sharedDocument ? undefined : initialContentRef.current,
     parseOptions: { preserveWhitespace: "full" },
     onUpdate: ({ editor }) => {
-      if (isAgentLocked) return;
+      if (isEditorLocked) return;
+      rejectedContentRef.current = null;
       syncDirtyStateFromEditor(editor);
       setLineNumberDigits(getLineNumberDigits(editor.state.doc.childCount));
       setWordCount(wordsCount(editor.getText()));
@@ -298,6 +400,23 @@ function ChapterEditorContent({
       setLineNumberDigits(getLineNumberDigits(editor.state.doc.childCount));
       setWordCount(wordsCount(editor.getText()));
     },
+  });
+
+  const isRemoteChapterTransaction = useCallback(
+    (transaction: { getMeta: (key: string) => unknown }) => {
+      const meta = transaction.getMeta("y-sync$") as
+        | { isChangeOrigin?: boolean; isUndoRedoOperation?: boolean }
+        | undefined;
+      return Boolean(meta?.isChangeOrigin && !meta.isUndoRedoOperation);
+    },
+    [],
+  );
+
+  useCollaborationScrollAnchor({
+    editor,
+    scrollContainerRef: containerRef,
+    enabled: isCollaborative,
+    isRemoteTransaction: isRemoteChapterTransaction,
   });
 
   useEffect(() => {
@@ -327,12 +446,43 @@ function ChapterEditorContent({
 
   const handleSave = useCallback(
     async (isManualSave = false) => {
-      if (!editor) return;
+      if (!editor || hasCollaborationError || isCollaborationReadOnly) return;
       if (isAgentLocked) {
         showLockedToast();
         return;
       }
 
+      if (flushCollaboration) {
+        flushCollaboration();
+        const titleToSave = titleRef.current;
+        if (titleToSave === lastSavedDraftRef.current.title || savingTitleRef.current) return;
+        savingTitleRef.current = true;
+        setIsSaving(true);
+        try {
+          const updatedChapter = await updateChapter({
+            chapterId: chapter.id,
+            data: { title: titleToSave },
+          });
+          lastSavedDraftRef.current = { ...lastSavedDraftRef.current, title: updatedChapter.title };
+          baseUpdatedAtRef.current = updatedChapter.updatedAt;
+          if (titleRef.current === updatedChapter.title) {
+            clearCollaborativeTitleDraft(chapter.id);
+          } else {
+            writeCollaborativeTitleDraft(chapter.id, {
+              title: titleRef.current,
+              baseTitle: updatedChapter.title,
+            });
+          }
+          syncDirtyStateFromEditor(editor);
+          onChapterUpdate?.(updatedChapter);
+        } catch {
+          syncDirtyStateFromEditor(editor);
+        } finally {
+          savingTitleRef.current = false;
+          setIsSaving(false);
+        }
+        return;
+      }
       const draftToSave = latestDraftRef.current;
       const draftUpdatedAt = latestDraftUpdatedAtRef.current;
       const contentLimit = getEditorContentLimit(draftToSave.content);
@@ -349,11 +499,12 @@ function ChapterEditorContent({
       setIsSaving(true);
       try {
         persistWorkingCopy(draftToSave, baseUpdatedAtRef.current, draftUpdatedAt);
-        const updatedChapter = await updateMutation.mutateAsync({
+        const updatedChapter = await updateChapter({
           chapterId: chapter.id,
           data: {
             title: draftToSave.title,
             content: draftToSave.content,
+            expectedUpdatedAt: baseUpdatedAtRef.current,
             wordCount: currentWordCount,
           },
         });
@@ -377,13 +528,16 @@ function ChapterEditorContent({
     },
     [
       chapter.id,
+      flushCollaboration,
       editor,
+      hasCollaborationError,
+      isCollaborationReadOnly,
       isAgentLocked,
       onChapterUpdate,
       showLockedToast,
       syncDirtyStateFromEditor,
       t,
-      updateMutation,
+      updateChapter,
       clearWorkingCopy,
       persistWorkingCopy,
       showContentLimitToast,
@@ -402,7 +556,7 @@ function ChapterEditorContent({
       projectId: chapter.projectId,
       title: titleRef.current,
       content: editor.getText({ blockSeparator: "\n" }),
-      locked: isAgentLocked,
+      locked: isEditorLocked,
       selection: {
         from: editor.state.selection.from,
         to: editor.state.selection.to,
@@ -416,7 +570,7 @@ function ChapterEditorContent({
     const dispose = registerPluginEditor({
       read,
       run: async (action, params) => {
-        if (isAgentLocked) throw new Error("Editor is locked");
+        if (isEditorLocked) throw new Error("Editor is locked");
         const text = String(params.text ?? "");
         if (text.length > MAX_EDITOR_CONTENT_CHARACTERS)
           throw new Error("Editor content exceeds limit");
@@ -453,7 +607,7 @@ function ChapterEditorContent({
       editor.off("update", changed);
       editor.off("selectionUpdate", selectionChanged);
     };
-  }, [editor, chapter.id, chapter.projectId, isAgentLocked, handleSave]);
+  }, [editor, chapter.id, chapter.projectId, isEditorLocked, handleSave]);
 
   useEffect(() => {
     const handleManualSave = () => {
@@ -466,24 +620,53 @@ function ChapterEditorContent({
 
   useEffect(() => {
     if (!editor) return;
-    editor.setEditable(!isAgentLocked);
-  }, [editor, isAgentLocked]);
+    editor.setEditable(!isEditorLocked, false);
+    if (hasCollaborationError) {
+      setFindReplaceMode("closed");
+      if (editor.isFocused) {
+        editor.commands.blur();
+      }
+    }
+  }, [editor, hasCollaborationError, isEditorLocked]);
 
   useEffect(() => {
     return () => {
-      if (hasChangesRef.current) {
+      if (!hasChangesRef.current) return;
+      if (!isCollaborative) {
         persistWorkingCopy(
           latestDraftRef.current,
           baseUpdatedAtRef.current,
           latestDraftUpdatedAtRef.current,
         );
+        return;
+      }
+      const titleToSave = titleRef.current;
+      const baseTitle = lastSavedDraftRef.current.title;
+      if (titleToSave !== baseTitle) {
+        writeCollaborativeTitleDraft(chapter.id, { title: titleToSave, baseTitle });
+        if (!savingTitleRef.current && titleToSave.trim()) {
+          void updateChapter({
+            chapterId: chapter.id,
+            data: { title: titleToSave },
+          })
+            .then((updatedChapter) => {
+              const latest = readCollaborativeTitleDraft(chapter.id);
+              if (latest && latest.title === updatedChapter.title) {
+                clearCollaborativeTitleDraft(chapter.id);
+              }
+            })
+            .catch(() => {
+              // Keep the local title draft for recovery when reopened.
+            });
+        }
       }
     };
-  }, [persistWorkingCopy]);
+  }, [chapter.id, persistWorkingCopy, isCollaborative, updateChapter]);
 
   useEffect(() => {
     if (
       !editor ||
+      isCollaborative ||
       hasChanges ||
       !isRemoteWritingEntityNewer(chapter.updatedAt, baseUpdatedAtRef.current)
     ) {
@@ -521,6 +704,7 @@ function ChapterEditorContent({
     }
   }, [
     editor,
+    isCollaborative,
     chapter.title,
     chapter.content,
     chapter.id,
@@ -530,10 +714,53 @@ function ChapterEditorContent({
     updateTabTitle,
   ]);
 
+  const collaborationSyncVersion = collaboration?.syncVersion ?? 0;
+  const lastInvalidatedSyncVersionRef = useRef(collaborationSyncVersion);
+  const pendingStatsInvalidationRef = useRef(false);
+
+  const invalidateSyncedChapterStats = useCallback(() => {
+    if (!pendingStatsInvalidationRef.current) return;
+    pendingStatsInvalidationRef.current = false;
+    void queryClient.invalidateQueries({ queryKey: ["volume-tree", chapter.projectId] });
+    void queryClient.invalidateQueries({ queryKey: ["projects"] });
+    void queryClient.invalidateQueries({ queryKey: ["chapter", chapter.id] });
+    void queryClient.invalidateQueries({
+      queryKey: ["chapter-summary-list", chapter.projectId],
+    });
+    void queryClient.invalidateQueries({
+      queryKey: ["long-term-summaries-page", chapter.projectId],
+    });
+  }, [chapter.id, chapter.projectId, queryClient]);
+
+  useEffect(() => {
+    if (!isCollaborative || collaborationSyncVersion === lastInvalidatedSyncVersionRef.current) {
+      return;
+    }
+    lastInvalidatedSyncVersionRef.current = collaborationSyncVersion;
+    pendingStatsInvalidationRef.current = true;
+    const timer = setTimeout(invalidateSyncedChapterStats, 1500);
+    return () => clearTimeout(timer);
+  }, [collaborationSyncVersion, invalidateSyncedChapterStats, isCollaborative]);
+
+  useEffect(() => {
+    return invalidateSyncedChapterStats;
+  }, [invalidateSyncedChapterStats]);
+
+  useEffect(() => {
+    if (!isCollaborative || titleRef.current !== lastSavedDraftRef.current.title) return;
+    if (isRemoteWritingEntityNewer(chapter.updatedAt, baseUpdatedAtRef.current)) {
+      titleRef.current = chapter.title;
+      lastSavedDraftRef.current = { ...lastSavedDraftRef.current, title: chapter.title };
+      baseUpdatedAtRef.current = chapter.updatedAt;
+      setTitle(chapter.title);
+      updateTabTitle(chapter.id, chapter.title);
+    }
+  }, [isCollaborative, chapter.title, chapter.updatedAt, chapter.id, updateTabTitle]);
+
   useAutoSave({
     onSave: handleSave,
-    hasChanges,
-    enabled: !isAgentLocked,
+    hasChanges: hasUnsavedChanges,
+    enabled: !isEditorLocked,
     interval: 3000,
   });
 
@@ -541,6 +768,7 @@ function ChapterEditorContent({
     "mod+s",
     (event) => {
       event.preventDefault();
+      if (hasCollaborationError || isCollaborationReadOnly) return;
       if (isAgentLocked) {
         showLockedToast();
         return;
@@ -554,6 +782,7 @@ function ChapterEditorContent({
     "mod+f",
     (event) => {
       event.preventDefault();
+      if (hasCollaborationError) return;
       if (isAgentLocked) {
         showLockedToast();
         return;
@@ -567,6 +796,7 @@ function ChapterEditorContent({
     "mod+h",
     (event) => {
       event.preventDefault();
+      if (hasCollaborationError || isCollaborationReadOnly) return;
       if (isAgentLocked) {
         showLockedToast();
         return;
@@ -577,6 +807,7 @@ function ChapterEditorContent({
   );
 
   const handleTitleChange = (newTitle: string) => {
+    if (hasCollaborationError || isCollaborationReadOnly) return;
     if (isAgentLocked) {
       showLockedToast();
       return;
@@ -594,7 +825,16 @@ function ChapterEditorContent({
       const isDirty = draft.title !== lastSavedDraftRef.current.title;
       hasChangesRef.current = isDirty;
       setHasChanges(isDirty);
-      if (isDirty) {
+      if (isCollaborative) {
+        if (isDirty) {
+          writeCollaborativeTitleDraft(chapter.id, {
+            title: draft.title,
+            baseTitle: lastSavedDraftRef.current.title,
+          });
+        } else {
+          clearCollaborativeTitleDraft(chapter.id);
+        }
+      } else if (isDirty) {
         persistDraft(draft);
       }
     }
@@ -688,104 +928,137 @@ function ChapterEditorContent({
   const lineNumberWidthStyle = showLineNumbers
     ? ({ "--editor-line-number-width": lineNumberWidth } as React.CSSProperties)
     : undefined;
+  let saveMessage = "";
+  if (collaboration?.isReadOnly) saveMessage = t("writing.collaborationReadOnly");
+  else if (collaboration?.status === "offline") saveMessage = t("writing.collaborationOffline");
+  else if (isSaving) saveMessage = t("writing.saving");
+  else if (hasChanges) saveMessage = t("writing.unsavedChanges");
+  else if (collaboration?.status === "pending") saveMessage = t("writing.collaborationPending");
+  else if (collaboration?.status === "synced") saveMessage = t("writing.collaborationSynced");
+  else if (!collaboration) saveMessage = t("writing.saved");
 
   return (
-    <Box
-      style={{
-        height: "100%",
-        minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
-      }}
-    >
-      <EditorToolbar
-        editor={editor}
-        onSave={handleSave}
-        isSaving={saveStatus === "saving"}
-        hasChanges={hasChanges}
-        isAgentLocked={isAgentLocked}
-        onLockedAction={showLockedToast}
-        onOpenFind={openFind}
-        onOpenReplace={openReplace}
-        showChapterTools
-        toolbarActions={(placement) => (
-          <EditorPluginActions
-            placement={placement}
-            context={{ projectId: chapter.projectId, chapterId: chapter.id, kind: "chapter" }}
-          />
-        )}
-      />
-
-      <AnimatePresence>
-        {findReplaceMode !== "closed" && editor && !isAgentLocked && (
-          <FindReplacePanel
-            key="find-replace-panel"
-            editor={editor}
-            showReplace={findReplaceMode === "replace"}
-            onClose={() => setFindReplaceMode("closed")}
-          />
-        )}
-      </AnimatePresence>
-
-      <Box
-        ref={containerRef}
-        style={{ flex: 1, minHeight: 0, overflow: "auto" }}
-        className={`tiptap-editor-wrapper${showLineNumbers ? " tiptap-editor-wrapper--line-numbers" : ""} ${scrollbarProps.className}`}
-        onWheel={scrollbarProps.onWheel}
-        onMouseMove={scrollbarProps.onMouseMove}
-        onMouseLeave={scrollbarProps.onMouseLeave}
-        onScroll={handleEditorScroll}
-        onClick={isAgentLocked ? showLockedToast : undefined}
+    <Box className="chapter-editor-shell">
+      <div
+        style={{ display: "contents" }}
+        inert={hasCollaborationError || undefined}
       >
-        <Box
-          className="chapter-editor-content"
-          style={{
-            maxWidth: editorMaxWidth,
-            ...lineNumberWidthStyle,
-          }}
-        >
-          <TitleInput
-            value={title}
-            onChange={handleTitleChange}
-            onBlur={() => {
-              if (hasChanges && !isAgentLocked) {
-                handleSave();
-              }
-            }}
-            disabled={isAgentLocked}
-            onDisabledClick={showLockedToast}
-          />
-          <Box style={{ borderBottom: "1px solid var(--gray-a4)" }} />
-          <Box
-            py="5"
-            ref={editorContentRef}
-            data-plugin-selection-source="chapter"
-            data-plugin-selection-id={chapter.id}
-            data-plugin-selection-project={chapter.projectId}
-            data-plugin-editor-context-menu={!isAgentLocked ? "true" : undefined}
-          >
-            <EditorContent
-              editor={editor}
-              className={`tiptap-editor${showLineNumbers ? " tiptap-editor--line-numbers" : ""}`}
+        <EditorToolbar
+          editor={editor}
+          onSave={handleSave}
+          isSaving={isSaving}
+          hasChanges={hasUnsavedChanges}
+          isAgentLocked={isAgentLocked || isCollaborationReadOnly}
+          onLockedAction={isAgentLocked ? showLockedToast : undefined}
+          onOpenFind={openFind}
+          onOpenReplace={isCollaborationReadOnly ? undefined : openReplace}
+          showChapterTools
+          toolbarActions={(placement) => (
+            <EditorPluginActions
+              placement={placement}
+              context={{ projectId: chapter.projectId, chapterId: chapter.id, kind: "chapter" }}
             />
+          )}
+        />
+
+        <AnimatePresence>
+          {findReplaceMode !== "closed" && editor && !isAgentLocked && (
+            <FindReplacePanel
+              key="find-replace-panel"
+              editor={editor}
+              showReplace={findReplaceMode === "replace"}
+              onClose={() => setFindReplaceMode("closed")}
+            />
+          )}
+        </AnimatePresence>
+
+        <Box
+          ref={containerRef}
+          style={{ flex: 1, minHeight: 0, overflow: "auto" }}
+          className={`tiptap-editor-wrapper${showLineNumbers ? " tiptap-editor-wrapper--line-numbers" : ""} ${scrollbarProps.className}`}
+          onWheel={scrollbarProps.onWheel}
+          onMouseMove={scrollbarProps.onMouseMove}
+          onMouseLeave={scrollbarProps.onMouseLeave}
+          onScroll={handleEditorScroll}
+          onClick={isAgentLocked ? showLockedToast : undefined}
+        >
+          <Box
+            className="chapter-editor-content"
+            style={{
+              maxWidth: editorMaxWidth,
+              ...lineNumberWidthStyle,
+            }}
+          >
+            <TitleInput
+              value={title}
+              onChange={handleTitleChange}
+              onBlur={() => {
+                if (hasChanges && !isAgentLocked && !isCollaborationReadOnly) {
+                  handleSave();
+                }
+              }}
+              disabled={isAgentLocked || isCollaborationReadOnly}
+              onDisabledClick={isAgentLocked ? showLockedToast : undefined}
+            />
+            <Box style={{ borderBottom: "1px solid var(--gray-a4)" }} />
+            <Box
+              py="5"
+              ref={editorContentRef}
+              data-plugin-selection-source="chapter"
+              data-plugin-selection-id={chapter.id}
+              data-plugin-selection-project={chapter.projectId}
+              data-plugin-editor-context-menu={!isAgentLocked ? "true" : undefined}
+            >
+              <EditorContent
+                editor={editor}
+                className={`tiptap-editor${showLineNumbers ? " tiptap-editor--line-numbers" : ""}`}
+              />
+            </Box>
           </Box>
         </Box>
-      </Box>
 
-      {!isAgentLocked && (
-        <ContextMenu
-          editor={editor}
-          containerRef={editorContentRef}
-          editorExtraItems={editorExtraItems}
+        {!isAgentLocked && (
+          <ContextMenu
+            editor={editor}
+            containerRef={editorContentRef}
+            editorExtraItems={editorExtraItems}
+          />
+        )}
+
+        <EditorStatusBar
+          scope="chapter"
+          count={wordCount}
+          saveStatus={isSaving ? "saving" : hasUnsavedChanges ? "unsaved" : "saved"}
+          saveStatusText={{ saving: saveMessage, saved: saveMessage, unsaved: saveMessage }}
         />
-      )}
+      </div>
 
-      <EditorStatusBar
-        scope="chapter"
-        count={wordCount}
-        saveStatus={saveStatus}
-      />
+      {collaboration?.error ? (
+        <CollaborationErrorOverlay
+          message={collaboration.error}
+          onReconnect={collaboration.reconnect}
+          onDismiss={collaboration.dismissError}
+          dismissLabel={
+            collaboration.isReadOnly
+              ? t("writing.collaborationViewContent")
+              : t("writing.collaborationIgnore")
+          }
+          onCloseTab={onCloseTab}
+        />
+      ) : null}
     </Box>
+  );
+}
+
+function ChapterEditorLoading() {
+  return (
+    <Flex
+      align="center"
+      justify="center"
+      style={{ flex: 1, minHeight: 0, height: "100%" }}
+    >
+      <Spinner size={18} />
+    </Flex>
   );
 }
 
@@ -808,6 +1081,8 @@ export function ChapterEditor({
     retry: (failureCount, error) =>
       !(isAxiosError(error) && error.response?.status === 404) && failureCount < 1,
   });
+
+  const { data: editorSettings } = useQuery({ queryKey: ["settings"], queryFn: fetchSettings });
 
   if (!chapterId) {
     return (
@@ -863,15 +1138,25 @@ export function ChapterEditor({
     );
   }
 
-  if (shouldShowWritingEditorLoading(data)) {
+  if (shouldShowWritingEditorLoading(data) || !editorSettings) {
+    return <ChapterEditorLoading />;
+  }
+
+  if (editorSettings.humanAiCollaboration) {
     return (
-      <Flex
-        align="center"
-        justify="center"
-        style={{ flex: 1, minHeight: 0, height: "100%" }}
-      >
-        <Spinner size={18} />
-      </Flex>
+      <CollaborativeChapterEditor
+        key={`collaboration:${data.entity.id}`}
+        chapter={data.entity}
+        scrollTop={scrollTop}
+        initialDraft={data.draft}
+        initialDraftUpdatedAt={data.draftUpdatedAt}
+        onCloseTab={onCloseTab}
+        onChapterUpdate={onChapterUpdate}
+        onScrollPositionChange={onScrollPositionChange}
+        onAddToConversation={onAddToConversation}
+        onSelectionChange={onSelectionChange}
+        addSelectionToConversationRef={addSelectionToConversationRef}
+      />
     );
   }
 
@@ -894,10 +1179,12 @@ export function ChapterEditor({
 }
 
 function ChapterEditorWorkingCopy({
+  collaboration,
   chapter,
   scrollTop,
   initialDraft,
   initialDraftUpdatedAt,
+  onCloseTab,
   onChapterUpdate,
   onScrollPositionChange,
   onAddToConversation,
@@ -912,17 +1199,70 @@ function ChapterEditorWorkingCopy({
 
   return (
     <ChapterEditorContent
+      collaboration={collaboration}
       chapter={chapter}
       scrollTop={scrollTop}
       initialDraft={initialDraft}
       initialDraftUpdatedAt={initialDraftUpdatedAt}
       workingCopy={workingCopy}
+      onCloseTab={onCloseTab}
       onChapterUpdate={onChapterUpdate}
       onScrollPositionChange={onScrollPositionChange}
       onAddToConversation={onAddToConversation}
       isAgentLocked={isAgentLocked}
       onSelectionChange={onSelectionChange}
       addSelectionToConversationRef={addSelectionToConversationRef}
+    />
+  );
+}
+
+function CollaborativeChapterEditor(
+  props: Omit<ChapterEditorContentProps, "workingCopy" | "collaboration"> & {
+    onCloseTab?: () => void;
+  },
+) {
+  const { t } = useTranslation();
+  const [hasLocalDraft] = useState(() =>
+    isChapterEditorDraftDirty(
+      createChapterEditorDraft({ title: props.chapter.title, content: props.chapter.content }),
+      props.initialDraft,
+    ),
+  );
+  if (hasLocalDraft)
+    return (
+      <Flex p="5">
+        <Text>{t("writing.collaborationDraft")}</Text>
+      </Flex>
+    );
+  return <ConnectedChapterEditor {...props} />;
+}
+
+function ConnectedChapterEditor({
+  onCloseTab,
+  ...props
+}: Omit<ChapterEditorContentProps, "workingCopy" | "collaboration"> & {
+  onCloseTab?: () => void;
+}) {
+  const { t } = useTranslation();
+  const collaboration = useChapterCollaboration(props.chapter.id);
+  const { document } = collaboration;
+  if (!document) {
+    if (collaboration.status !== "offline") return <ChapterEditorLoading />;
+    return (
+      <Box className="chapter-editor-shell">
+        <CollaborationErrorOverlay
+          message={collaboration.error ?? t("writing.collaborationUnavailable")}
+          onReconnect={collaboration.reconnect}
+          onCloseTab={onCloseTab}
+        />
+      </Box>
+    );
+  }
+  return (
+    <ChapterEditorWorkingCopy
+      {...props}
+      onCloseTab={onCloseTab}
+      collaboration={{ ...collaboration, document }}
     />
   );
 }

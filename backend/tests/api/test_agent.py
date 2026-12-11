@@ -61,6 +61,7 @@ async def test_postgresql_agent_rollback_uses_revision_rollback(
 ) -> None:
     monkeypatch.setattr(settings, "database_backend", "postgresql")
     session = AsyncMock()
+    session.info = {}
     registry = SimpleNamespace(is_running=AsyncMock(return_value=False))
     rollback_result = SimpleNamespace(
         restored_checkpoint_id=None,
@@ -98,6 +99,7 @@ async def test_postgresql_agent_rollback_uses_revision_rollback(
         session,
         agent_session_id="session-id",
         revision_id="revision-id",
+        mode="separate",
     )
 
 
@@ -4780,6 +4782,21 @@ class TestAgentAPI:
                 chapter_id="chap-created-rollback",
                 project_id="proj-rollback-created",
                 exists=False,
+            )
+        )
+        session.add(
+            Commit(
+                revision_id=revision.id,
+                chapter_id="chap-created-rollback",
+                operation="create",
+                snapshot_title=None,
+                snapshot_content=None,
+                snapshot_word_count=0,
+                snapshot_order=None,
+                new_title="新章节",
+                new_content="新内容",
+                new_word_count=3,
+                new_order=2,
             )
         )
         await session.commit()

@@ -174,6 +174,28 @@ async def delete_project(session: AsyncSession, project_id: str) -> None:
     await task_service.delete_all_tasks(session, project_id)
     await delete_revision_data_by_project(session, project_id)
 
+    from app.collaboration.service import cleanup_markdown_documents
+    from app.storage.repos import character_repo, note_repo, world_info_entry_repo, world_info_repo
+
+    project_notes = await note_repo.list_by_project(
+        session, project_id, include_hidden=True
+    )
+    await cleanup_markdown_documents(
+        session, "note", [item.id for item in project_notes]
+    )
+    project_characters = await character_repo.list_all_by_project(session, project_id)
+    await cleanup_markdown_documents(
+        session, "character", [item.id for item in project_characters]
+    )
+    project_world_info = await world_info_repo.get_by_project_id(session, project_id)
+    if project_world_info is not None:
+        project_entries = await world_info_entry_repo.list_all_by_world_info(
+            session, project_world_info.id
+        )
+        await cleanup_markdown_documents(
+            session, "world_entry", [item.id for item in project_entries]
+        )
+
     # 删除项目下的所有章节
     await chapter_repo.delete_by_project(session, project_id)
     await volume_repo.delete_by_project(session, project_id)

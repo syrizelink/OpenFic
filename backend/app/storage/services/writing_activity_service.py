@@ -5,7 +5,7 @@ Writing Activity Service - 写作活动采集与统计。
 
 from dataclasses import dataclass
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -81,12 +81,42 @@ async def record_activity(
     revision_id: str | None = None,
     task_id: str | None = None,
     agent_session_id: str | None = None,
+    coalesce_window_seconds: int = 0,
 ) -> WritingActivityEvent | None:
     """记录一次章节内容字数变化事件。"""
     old_count = old_word_count or 0
     new_count = new_word_count or 0
     if old_count == new_count and operation == "update":
         return None
+
+    if (
+        coalesce_window_seconds > 0
+        and operation == "update"
+        and chapter_id is not None
+        and revision_id is None
+    ):
+        now = datetime.now(UTC)
+        since = now - timedelta(seconds=coalesce_window_seconds)
+        recent = await writing_activity_repo.get_recent_chapter_update(
+            session,
+            project_id=project_id,
+            chapter_id=chapter_id,
+            source=source,
+            since=since,
+        )
+        if recent is not None:
+            recent_at = (
+                recent.created_at.replace(tzinfo=UTC)
+                if recent.created_at.tzinfo is None
+                else recent.created_at.astimezone(UTC)
+            )
+            if recent_at.date() == now.date():
+                recent.chapter_title = chapter_title
+                recent.new_word_count = new_count
+                recent.word_delta = new_count - recent.old_word_count
+                session.add(recent)
+                await session.flush()
+                return recent
 
     event = WritingActivityEvent(
         project_id=project_id,

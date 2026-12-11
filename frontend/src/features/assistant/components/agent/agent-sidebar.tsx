@@ -113,6 +113,7 @@ export function useAgentSidebar({
     reconnectTransport: reconnectAgentTransport,
     compactSession: compactAgentSession,
     cancelPendingMessage,
+    previewRollbackToRevision,
     rollbackToRevision: rollbackAgentRevision,
     forkFromRevision: forkAgentFromRevision,
     handleToolApproval: handleAgentToolApproval,
@@ -237,8 +238,8 @@ export function useAgentSidebar({
   }, [cancelPendingMessage, onSetInputValue]);
 
   const handleRollback = useCallback(
-    async (messageId: string): Promise<string | null> => {
-      const result = await rollbackAgentRevision(messageId);
+    async (messageId: string, mode: "separate" | "full" = "separate"): Promise<string | null> => {
+      const result = await rollbackAgentRevision(messageId, mode);
       if (result) {
         onSetInputValue?.(result.content);
         onRestoreAttachments?.(result.attachments);
@@ -305,6 +306,7 @@ export function useAgentSidebar({
         scrollToBottomKey={
           scrollToBottomKey ? `${scrollToBottomKey}:${sessionLoadVersion}` : undefined
         }
+        onPreviewRollback={previewRollbackToRevision}
         onRollback={handleRollback}
         onFork={handleFork}
         onOpenMentionChapter={onOpenMentionChapter}

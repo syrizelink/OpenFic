@@ -98,6 +98,35 @@ def build_gateway() -> tuple[FastAPI, list[tuple[APIRoute, str]]]:
     return app, operations
 
 
+_COLLABORATIVE_PATCH_PREFIXES: dict[str, tuple[str, str, str]] = {
+    "chapters": ("chapter", "json", "content"),
+    "notes": ("note", "json", "content"),
+    "world-info-entries": ("world_entry", "json", "content"),
+    "characters": ("character", "form", "description"),
+}
+
+
+def _match_collaborative_patch(
+    method: str, path: str, json_body: Any, form_body: Any
+) -> tuple[str, str, str, str, str] | None:
+    if method != "PATCH":
+        return None
+    parts = [part for part in path.split("/") if part]
+    if len(parts) != 2:
+        return None
+    spec = _COLLABORATIVE_PATCH_PREFIXES.get(parts[0])
+    if spec is None:
+        return None
+    entity_type, payload_kind, field = spec
+    payload = json_body if payload_kind == "json" else form_body
+    if not isinstance(payload, dict):
+        return None
+    text = payload.get(field)
+    if not isinstance(text, str):
+        return None
+    return entity_type, parts[1], payload_kind, field, text
+
+
 class BusinessAPI:
     def __init__(self, session: AsyncSession, capabilities, emit=None):
         self.session = session
@@ -146,14 +175,104 @@ class BusinessAPI:
                 )
                 for f in files
             ]
+
+        collab_patch = _match_collaborative_patch(method, path, json, form)
+        if collab_patch is not None:
+            from app.collaboration import service as collaboration_service
+            from app.core.editor_content_limits import validate_editor_content
+
+            if await collaboration_service.is_enabled(self.session):
+                entity_type, entity_id, payload_kind, field, new_text = collab_patch
+                try:
+                    validate_editor_content(new_text)
+                except ValueError:
+                    collab_patch = None
+            else:
+                collab_patch = None
+
         token = _gateway_session.set(self.session)
         try:
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://plugin-sdk"
             ) as client:
-                response = await client.request(
-                    method, path, json=json, params=query, data=form, files=uploaded
-                )
+                if collab_patch is not None:
+                    from app.collaboration import service as collaboration_service
+
+                    entity_type, entity_id, payload_kind, field, new_text = collab_patch
+                    forwarded_json = (
+                        {k: v for k, v in json.items() if k != field}
+                        if payload_kind == "json" and isinstance(json, dict)
+                        else json
+                    )
+                    forwarded_form = (
+                        {k: v for k, v in form.items() if k != field}
+                        if payload_kind == "form" and isinstance(form, dict)
+                        else form
+                    )
+                    async with collaboration_service.document_lock(
+                        entity_type, entity_id
+                    ):
+                        response = await client.request(
+                            method,
+                            path,
+                            json=forwarded_json,
+                            params=query,
+                            data=forwarded_form,
+                            files=uploaded,
+                        )
+                        if response.status_code < 400:
+                            if entity_type == "chapter":
+                                raw_wc = (
+                                    json.get("word_count")
+                                    if isinstance(json, dict)
+                                    else None
+                                )
+                                word_count = (
+                                    raw_wc
+                                    if isinstance(raw_wc, int)
+                                    and not isinstance(raw_wc, bool)
+                                    else None
+                                )
+                                await collaboration_service.edit_chapter(
+                                    self.session,
+                                    entity_id,
+                                    content=new_text,
+                                    word_count=word_count,
+                                )
+                            else:
+                                raw_tc = (
+                                    json.get("token_count")
+                                    if entity_type == "world_entry"
+                                    and isinstance(json, dict)
+                                    else None
+                                )
+                                token_count = (
+                                    raw_tc
+                                    if isinstance(raw_tc, int)
+                                    and not isinstance(raw_tc, bool)
+                                    else None
+                                )
+                                await collaboration_service.edit_markdown_document(
+                                    self.session,
+                                    entity_type,
+                                    entity_id,
+                                    content=new_text,
+                                    token_count=token_count,
+                                )
+                            await self.session.commit()
+                            await collaboration_service.publish_committed_updates(
+                                self.session
+                            )
+                            response = await client.get(path)
+                else:
+                    response = await client.request(
+                        method,
+                        path,
+                        json=json,
+                        params=query,
+                        data=form,
+                        files=uploaded,
+                    )
         finally:
             _gateway_session.reset(token)
         if response.status_code >= 400:

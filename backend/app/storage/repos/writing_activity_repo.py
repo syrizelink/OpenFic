@@ -73,6 +73,31 @@ async def create(
     return event
 
 
+async def get_recent_chapter_update(
+    session: AsyncSession,
+    *,
+    project_id: str,
+    chapter_id: str,
+    source: str,
+    since: datetime,
+) -> WritingActivityEvent | None:
+    """查找近期同章节、同来源的普通更新事件，用于高频编辑合并。"""
+    result = await session.execute(
+        select(WritingActivityEvent)
+        .where(
+            col(WritingActivityEvent.project_id) == project_id,
+            col(WritingActivityEvent.chapter_id) == chapter_id,
+            col(WritingActivityEvent.source) == source,
+            col(WritingActivityEvent.operation) == "update",
+            col(WritingActivityEvent.revision_id).is_(None),
+            col(WritingActivityEvent.created_at) >= since,
+        )
+        .order_by(col(WritingActivityEvent.created_at).desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
+
+
 async def get_aggregates(
     session: AsyncSession,
     filters: WritingActivityFilters,

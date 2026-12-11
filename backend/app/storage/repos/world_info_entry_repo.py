@@ -7,7 +7,7 @@ from typing import Any, cast
 
 from sqlalchemy import delete as sql_delete
 from sqlalchemy.engine import CursorResult
-from sqlalchemy import func, or_, select, update as sql_update
+from sqlalchemy import func, inspect, or_, select, update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
 
@@ -200,6 +200,11 @@ async def update_entry(session: AsyncSession, entry: WorldInfoEntry) -> WorldInf
     Returns:
         更新后的条目实例。
     """
+    state = inspect(entry)
+    if state is not None and state.attrs.content.history.has_changes():
+        from app.collaboration.service import guard_legacy_markdown_write
+
+        await guard_legacy_markdown_write(session, "world_entry", entry.id)
     session.add(entry)
     await session.flush()
     await session.refresh(entry)
@@ -214,6 +219,9 @@ async def delete(session: AsyncSession, entry: WorldInfoEntry) -> None:
         session: 数据库 session。
         entry: 条目实例。
     """
+    from app.collaboration.service import cleanup_markdown_documents
+
+    await cleanup_markdown_documents(session, "world_entry", [entry.id])
     await session.delete(entry)
     await session.flush()
 
@@ -226,6 +234,20 @@ async def delete_by_world_info(session: AsyncSession, world_info_id: str) -> Non
         session: 数据库 session。
         world_info_id: 世界书 ID。
     """
+    from app.collaboration.service import cleanup_markdown_documents
+
+    entry_ids = list(
+        (
+            await session.execute(
+                select(col(WorldInfoEntry.id)).where(
+                    col(WorldInfoEntry.world_info_id) == world_info_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    await cleanup_markdown_documents(session, "world_entry", entry_ids)
     await session.execute(
         sql_delete(WorldInfoEntry).where(
             col(WorldInfoEntry.world_info_id) == world_info_id
@@ -259,6 +281,21 @@ async def batch_delete(
     entry_ids: list[str],
 ) -> int:
     """批量删除条目。"""
+    from app.collaboration.service import cleanup_markdown_documents
+
+    matching_ids = list(
+        (
+            await session.execute(
+                select(col(WorldInfoEntry.id)).where(
+                    col(WorldInfoEntry.world_info_id) == world_info_id,
+                    col(WorldInfoEntry.id).in_(entry_ids),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    await cleanup_markdown_documents(session, "world_entry", matching_ids)
     result = await session.execute(
         sql_delete(WorldInfoEntry).where(
             col(WorldInfoEntry.world_info_id) == world_info_id,

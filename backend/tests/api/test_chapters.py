@@ -254,6 +254,7 @@ async def test_search_mention_candidates_matches_volume_and_chapter_titles(
 @pytest.mark.asyncio
 async def test_get_and_update_chapter(client: AsyncClient) -> None:
     """测试获取和更新章节。"""
+    await client.patch("/api/v1/settings", json={"human_ai_collaboration": False})
     project_id, volume_id = await _create_project(client)
     chapter = await _create_chapter(
         client,
@@ -686,6 +687,7 @@ async def test_project_stats_update_on_chapter_create_and_update(
     client: AsyncClient,
 ) -> None:
     """测试创建和更新章节时项目统计更新。"""
+    await client.patch("/api/v1/settings", json={"human_ai_collaboration": False})
     project_id, volume_id = await _create_project(client)
     project = await client.get(f"/api/v1/projects/{project_id}")
     assert project.json()["chapter_count"] == 0

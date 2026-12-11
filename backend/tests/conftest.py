@@ -171,6 +171,17 @@ async def db_engine():
 
 
 @pytest_asyncio.fixture(autouse=True)
+async def isolate_collaboration_hub() -> AsyncGenerator[None, None]:
+    """Reset in-process collaboration hub state between tests."""
+    from app.collaboration.service import hub
+
+    yield
+    if hub.started or hub.paused or hub.rooms:
+        await hub.stop()
+        hub.paused = False
+
+
+@pytest_asyncio.fixture(autouse=True)
 async def isolate_postgresql_checkpointer() -> AsyncGenerator[None, None]:
     """Prevent the async PG saver from crossing pytest event loops."""
     from app.settings import settings as app_settings

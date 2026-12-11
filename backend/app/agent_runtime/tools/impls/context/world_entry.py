@@ -1,4 +1,5 @@
 import json
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import Any
 
@@ -398,23 +399,11 @@ class EditWorldEntryTool(AgentTool):
     ) -> str:
         revision_id = _require_revision_id(self._state)
         session = await create_session()
+        collaboration_stack = AsyncExitStack()
         try:
             async with await keyed_lock(("world", self.project_id)):
                 world_info = await _get_project_world_info(session, self.project_id)
                 entry = await _resolve_entry_by_title(session, world_info.id, title)
-                before = _preview_from_entry(entry)
-                content = entry.content
-                if old_content is not None and new_content is not None:
-                    replace_result = fuzzy_replace(
-                        content, old_content, new_content, replace_all=replace_all
-                    )
-                    if replace_result is None:
-                        raise ToolExecutionError("未在世界书条目内容中找到要替换的文本")
-                    content = replace_result.new_content
-                    try:
-                        validate_editor_content(content)
-                    except EditorContentLimitError as exc:
-                        raise ToolExecutionError(str(exc)) from exc
                 normalized_new_title = None
                 if new_title is not None:
                     normalized_new_title = await _ensure_title_available(
@@ -423,13 +412,69 @@ class EditWorldEntryTool(AgentTool):
                         new_title,
                         exclude_entry_id=entry.id,
                     )
-                before_images = world_entry_images_by_id([entry], project_id=self.project_id)
-                updated = await world_info_entry_service.update_entry(
-                    session,
-                    entry.id,
-                    name=normalized_new_title,
-                    content=content if content != before.content else None,
-                )
+
+                from app.collaboration import service as collaboration_service
+
+                collaboration_result = None
+                if (
+                    old_content is not None
+                    and new_content is not None
+                    and await collaboration_service.is_enabled(session)
+                ):
+                    await collaboration_stack.enter_async_context(
+                        collaboration_service.document_lock("world_entry", entry.id)
+                    )
+                    collaboration_result = (
+                        await collaboration_service.edit_markdown_document(
+                            session,
+                            "world_entry",
+                            entry.id,
+                            old_content=old_content,
+                            new_content=new_content,
+                            replace_all=replace_all,
+                        )
+                    )
+                    before_entry = entry.model_copy(
+                        update={
+                            "content": collaboration_result["before"],
+                            "token_count": world_info_entry_service._calculate_token_count(
+                                collaboration_result["before"]
+                            ),
+                        }
+                    )
+                    before = _preview_from_entry(before_entry)
+                    before_images = world_entry_images_by_id(
+                        [before_entry], project_id=self.project_id
+                    )
+                    if normalized_new_title is not None:
+                        updated = await world_info_entry_service.update_entry(
+                            session, entry.id, name=normalized_new_title
+                        )
+                    else:
+                        updated = entry
+                else:
+                    before = _preview_from_entry(entry)
+                    content = entry.content
+                    if old_content is not None and new_content is not None:
+                        replace_result = fuzzy_replace(
+                            content, old_content, new_content, replace_all=replace_all
+                        )
+                        if replace_result is None:
+                            raise ToolExecutionError("未在世界书条目内容中找到要替换的文本")
+                        content = replace_result.new_content
+                        try:
+                            validate_editor_content(content)
+                        except EditorContentLimitError as exc:
+                            raise ToolExecutionError(str(exc)) from exc
+                    before_images = world_entry_images_by_id(
+                        [entry], project_id=self.project_id
+                    )
+                    updated = await world_info_entry_service.update_entry(
+                        session,
+                        entry.id,
+                        name=normalized_new_title,
+                        content=content if content != before.content else None,
+                    )
                 await record_world_entry_diffs(
                     session,
                     revision_id=revision_id,
@@ -438,6 +483,11 @@ class EditWorldEntryTool(AgentTool):
                     after=world_entry_images_by_id([updated], project_id=self.project_id),
                 )
                 await session.commit()
+                if isinstance(session.info, dict) and (
+                    session.info.get("collaboration_updates")
+                    or session.info.get("collaboration_evictions")
+                ):
+                    await collaboration_service.publish_committed_updates(session)
                 after = _preview_from_entry(updated)
                 return json.dumps(
                     {
@@ -455,6 +505,7 @@ class EditWorldEntryTool(AgentTool):
             await session.rollback()
             raise
         finally:
+            await collaboration_stack.aclose()
             await session.close()
 
 
@@ -483,6 +534,12 @@ class DeleteWorldEntryTool(AgentTool):
                     after={},
                 )
                 await session.commit()
+                if isinstance(session.info, dict) and session.info.get(
+                    "collaboration_evictions"
+                ):
+                    from app.collaboration.service import publish_committed_updates
+
+                    await publish_committed_updates(session)
                 return json.dumps(
                     {
                         "success": True,

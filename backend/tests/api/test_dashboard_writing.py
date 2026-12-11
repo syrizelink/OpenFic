@@ -57,6 +57,7 @@ async def test_writing_dashboard_tracks_user_chapter_edits(client: AsyncClient) 
     chapter_id = create_response.json()["id"]
     assert create_response.json()["word_count"] == 3
 
+    await client.patch("/api/v1/settings", json={"human_ai_collaboration": False})
     update_response = await client.patch(
         f"/api/v1/chapters/{chapter_id}",
         json={"content": "一二三四五"},

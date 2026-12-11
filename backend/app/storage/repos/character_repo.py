@@ -6,7 +6,7 @@ from typing import Any, cast
 
 from sqlalchemy import delete as sql_delete
 from sqlalchemy.engine import CursorResult
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, inspect, or_, select
 from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
@@ -91,6 +91,11 @@ async def list_all_by_project(session: AsyncSession, project_id: str, query: str
 
 async def update(session: AsyncSession, character: Character) -> Character:
     """更新角色。"""
+    state = inspect(character)
+    if state is not None and state.attrs.description.history.has_changes():
+        from app.collaboration.service import guard_legacy_markdown_write
+
+        await guard_legacy_markdown_write(session, "character", character.id)
     session.add(character)
     await session.flush()
     await session.refresh(character)
@@ -155,6 +160,21 @@ async def batch_delete(
     """批量删除角色。"""
     if not character_ids:
         return 0
+    from app.collaboration.service import cleanup_markdown_documents
+
+    matching_ids = list(
+        (
+            await session.execute(
+                select(col(Character.id)).where(
+                    col(Character.project_id) == project_id,
+                    col(Character.id).in_(character_ids),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    await cleanup_markdown_documents(session, "character", matching_ids)
     result = await session.execute(
         sql_delete(Character).where(
             col(Character.project_id) == project_id,
@@ -167,5 +187,8 @@ async def batch_delete(
 
 async def delete(session: AsyncSession, character: Character) -> None:
     """删除角色。"""
+    from app.collaboration.service import cleanup_markdown_documents
+
+    await cleanup_markdown_documents(session, "character", [character.id])
     await session.delete(character)
     await session.flush()

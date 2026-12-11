@@ -75,7 +75,8 @@
 .agent-message-block:hover .agent-message-block-toolbar,
 .agent-message-block:has(:focus-visible) .agent-message-block-toolbar,
 .agent-message-block-stack:hover .agent-message-block-toolbar,
-.agent-message-block-stack:has(:focus-visible) .agent-message-block-toolbar {
+.agent-message-block-stack:has(:focus-visible) .agent-message-block-toolbar,
+.agent-message-block-toolbar[data-visible="true"] {
   opacity: 1;
   pointer-events: auto;
 }
@@ -295,4 +296,27 @@
 }
 .agent-selection-source {
   display: contents;
+}
+
+.agent-rollback-mode-button-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.agent-rollback-mode-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: currentColor;
+  opacity: 0.75;
+  cursor: help;
+  transition: opacity 140ms ease;
+}
+
+.agent-rollback-mode-info:hover {
+  opacity: 1;
 }

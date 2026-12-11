@@ -130,6 +130,12 @@ async def notify_submitted_jobs(session: AsyncSession) -> None:
 
 async def commit_and_notify(session: AsyncSession) -> None:
     await session.commit()
+    if isinstance(session.info, dict) and (
+        session.info.get("collaboration_updates")
+        or session.info.get("collaboration_evictions")
+    ):
+        from app.collaboration.service import publish_committed_updates
+        await publish_committed_updates(session)
     await publish_committed_events(session)
     await notify_submitted_jobs(session)
 

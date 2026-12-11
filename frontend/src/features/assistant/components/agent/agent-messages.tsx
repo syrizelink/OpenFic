@@ -4,9 +4,9 @@
  * Agent 消息列表组件
  */
 
-import { Box, Button, Flex, IconButton, Text, Tooltip } from "@radix-ui/themes";
+import { AlertDialog, Box, Button, Flex, IconButton, Text, Tooltip } from "@radix-ui/themes";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Copy, GitFork, RotateCcw } from "lucide-react";
+import { Check, Copy, GitFork, Info, RotateCcw } from "lucide-react";
 import {
   Fragment,
   memo,
@@ -23,7 +23,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 
-import { ConfirmDialog, Spinner, toast } from "@/components";
+import { ConfirmDialog, InfoTooltip, Spinner, toast } from "@/components";
 import { fetchSettings } from "@/features/settings/lib/settings-api";
 import type {
   AgentChangeSummary,
@@ -149,7 +149,8 @@ interface AgentMessagesProps {
   isAttachmentProcessing?: boolean;
   currentStage: string;
   scrollToBottomKey?: string | null;
-  onRollback: (messageId: string) => Promise<string | null>;
+  onPreviewRollback?: (messageId: string) => Promise<boolean>;
+  onRollback: (messageId: string, mode?: "separate" | "full") => Promise<string | null>;
   onFork?: (sourceRevisionId: string) => Promise<void>;
   onOpenMentionChapter?: (chapterId: string, chapterTitle: string) => void;
   onAbortRetry?: () => void;
@@ -490,6 +491,7 @@ export const AgentMessages = memo(function AgentMessages({
   isAttachmentProcessing = false,
   currentStage,
   scrollToBottomKey,
+  onPreviewRollback,
   onRollback,
   onFork,
   onOpenMentionChapter,
@@ -694,9 +696,14 @@ export const AgentMessages = memo(function AgentMessages({
     ],
   );
   const [copiedActionId, setCopiedActionId] = useState<string | null>(null);
-  const [pendingRollbackMessage, setPendingRollbackMessage] = useState<AgentMessageType | null>(
-    null,
-  );
+  const [pendingRollback, setPendingRollback] = useState<{
+    message: AgentMessageType;
+    requiresCollaborationChoice: boolean;
+  } | null>(null);
+  const [rollingBackMode, setRollingBackMode] = useState<"separate" | "full" | null>(null);
+  const [checkingRollbackMessageId, setCheckingRollbackMessageId] = useState<string | null>(null);
+  const isCheckingRollback = checkingRollbackMessageId !== null;
+  const rollbackPreviewRequestRef = useRef(0);
   const [pendingForkTarget, setPendingForkTarget] = useState<AgentRoundToolbarTarget | null>(null);
   const [collapsedNodeIds, setCollapsedNodeIds] = useState<Set<string>>(() => new Set());
   const [activeNavigationIndex, setActiveNavigationIndex] = useState(0);
@@ -1373,12 +1380,77 @@ export const AgentMessages = memo(function AgentMessages({
     [t],
   );
 
+  useEffect(() => {
+    rollbackPreviewRequestRef.current += 1;
+    setPendingRollback(null);
+    setCheckingRollbackMessageId(null);
+  }, [historyGeneration]);
+
+  const handleRequestRollback = useCallback(
+    async (message: AgentMessageType) => {
+      if (isCheckingRollback || isRollbacking || isRunning) return;
+      if (!settings?.humanAiCollaboration || !onPreviewRollback) {
+        setPendingRollback({ message, requiresCollaborationChoice: false });
+        return;
+      }
+      const requestId = rollbackPreviewRequestRef.current + 1;
+      rollbackPreviewRequestRef.current = requestId;
+      setCheckingRollbackMessageId(message.id);
+      try {
+        const requiresChoice = await onPreviewRollback(message.id);
+        if (rollbackPreviewRequestRef.current !== requestId) return;
+        setPendingRollback({ message, requiresCollaborationChoice: requiresChoice });
+      } catch {
+        if (rollbackPreviewRequestRef.current !== requestId) return;
+        setPendingRollback({ message, requiresCollaborationChoice: true });
+      } finally {
+        if (rollbackPreviewRequestRef.current === requestId) {
+          setCheckingRollbackMessageId(null);
+        }
+      }
+    },
+    [
+      isCheckingRollback,
+      isRollbacking,
+      isRunning,
+      onPreviewRollback,
+      settings?.humanAiCollaboration,
+    ],
+  );
+
   const confirmRollback = useCallback(async () => {
-    const messageId = pendingRollbackMessage?.id;
-    setPendingRollbackMessage(null);
-    if (!messageId) return;
-    await onRollback(messageId);
-  }, [onRollback, pendingRollbackMessage]);
+    const current = pendingRollback;
+    setPendingRollback(null);
+    if (!current) return;
+    const mode = settings?.humanAiCollaboration ? "separate" : "full";
+    const result = await onRollback(current.message.id, mode);
+    if (result === null && settings?.humanAiCollaboration && onPreviewRollback) {
+      const requestId = rollbackPreviewRequestRef.current + 1;
+      rollbackPreviewRequestRef.current = requestId;
+      try {
+        const requiresChoice = await onPreviewRollback(current.message.id);
+        if (rollbackPreviewRequestRef.current === requestId && requiresChoice) {
+          setPendingRollback({
+            message: current.message,
+            requiresCollaborationChoice: true,
+          });
+        }
+      } catch {
+        // Ignore preview refresh errors after rollback failure.
+      }
+    }
+  }, [onPreviewRollback, onRollback, pendingRollback, settings?.humanAiCollaboration]);
+
+  const handleCollaborativeRollback = async (mode: "separate" | "full") => {
+    if (!pendingRollback) return;
+    setRollingBackMode(mode);
+    try {
+      const result = await onRollback(pendingRollback.message.id, mode);
+      if (result !== null) setPendingRollback(null);
+    } finally {
+      setRollingBackMode(null);
+    }
+  };
 
   const confirmFork = useCallback(async () => {
     const sourceRevisionId = pendingForkTarget?.sourceRevisionId;
@@ -1522,6 +1594,7 @@ export const AgentMessages = memo(function AgentMessages({
       const message = block.messages[0];
       if (!message || message.type !== "user_request") return null;
       const canShowRollback = isRollbackableUserMessage(message) && !isRollbacking && !isRunning;
+      const isCheckingThisRollback = checkingRollbackMessageId === message.id;
       const copyActionId = `copy:${block.id}`;
       const isCopied = copiedActionId === copyActionId;
       const timestampText = formatAgentToolbarTimestamp(message.timestamp);
@@ -1541,6 +1614,7 @@ export const AgentMessages = memo(function AgentMessages({
           <Flex
             className="agent-message-block-toolbar"
             data-align="right"
+            data-visible={isCheckingThisRollback ? "true" : undefined}
             align="center"
             gap="1"
           >
@@ -1576,10 +1650,12 @@ export const AgentMessages = memo(function AgentMessages({
                   variant="ghost"
                   color="gray"
                   aria-label={t("assistant.rollbackToHere")}
+                  aria-busy={isCheckingThisRollback || undefined}
                   className="agent-message-block-toolbar-button"
-                  onClick={() => setPendingRollbackMessage(message)}
+                  disabled={isCheckingRollback}
+                  onClick={() => void handleRequestRollback(message)}
                 >
-                  <RotateCcw size={13} />
+                  {isCheckingThisRollback ? <Spinner size={12} /> : <RotateCcw size={13} />}
                 </IconButton>
               </Tooltip>
             )}
@@ -1815,9 +1891,9 @@ export const AgentMessages = memo(function AgentMessages({
         ) : null}
       </Box>
       <ConfirmDialog
-        open={Boolean(pendingRollbackMessage)}
+        open={Boolean(pendingRollback) && !pendingRollback?.requiresCollaborationChoice}
         onOpenChange={(open) => {
-          if (!open && !isRollbacking) setPendingRollbackMessage(null);
+          if (!open && !isRollbacking) setPendingRollback(null);
         }}
         onConfirm={confirmRollback}
         title={t("assistant.rollbackDialogTitle")}
@@ -1825,6 +1901,78 @@ export const AgentMessages = memo(function AgentMessages({
         confirmText={t("assistant.rollbackDialogConfirm")}
         loading={isRollbacking}
       />
+      <AlertDialog.Root
+        open={Boolean(pendingRollback?.requiresCollaborationChoice)}
+        onOpenChange={(open) => {
+          if (!open && !isRollbacking) setPendingRollback(null);
+        }}
+      >
+        <AlertDialog.Content maxWidth="440px">
+          <AlertDialog.Title>{t("assistant.rollbackDialogTitle")}</AlertDialog.Title>
+          <AlertDialog.Description size="2">
+            <Text color="gray">{t("assistant.rollbackCollaborationDescription")}</Text>
+          </AlertDialog.Description>
+          <Flex
+            gap="3"
+            mt="4"
+            justify="end"
+            wrap="wrap"
+          >
+            <AlertDialog.Cancel>
+              <Button
+                variant="soft"
+                color="gray"
+                disabled={isRollbacking}
+              >
+                {t("common.cancel")}
+              </Button>
+            </AlertDialog.Cancel>
+            <Button
+              color="red"
+              variant="soft"
+              disabled={isRollbacking}
+              loading={isRollbacking && rollingBackMode === "full"}
+              onClick={() => void handleCollaborativeRollback("full")}
+            >
+              <span className="agent-rollback-mode-button-content">
+                <span>{t("assistant.rollbackFull")}</span>
+                <InfoTooltip content={t("assistant.rollbackFullTooltip")}>
+                  <span
+                    role="img"
+                    aria-label={t("assistant.rollbackFullTooltipLabel")}
+                    className="agent-rollback-mode-info"
+                    onClick={(event) => event.stopPropagation()}
+                    onPointerDown={(event) => event.stopPropagation()}
+                  >
+                    <Info size={14} />
+                  </span>
+                </InfoTooltip>
+              </span>
+            </Button>
+            <Button
+              variant="solid"
+              disabled={isRollbacking}
+              loading={isRollbacking && rollingBackMode === "separate"}
+              onClick={() => void handleCollaborativeRollback("separate")}
+            >
+              <span className="agent-rollback-mode-button-content">
+                <span>{t("assistant.rollbackSeparate")}</span>
+                <InfoTooltip content={t("assistant.rollbackSeparateTooltip")}>
+                  <span
+                    role="img"
+                    aria-label={t("assistant.rollbackSeparateTooltipLabel")}
+                    className="agent-rollback-mode-info"
+                    onClick={(event) => event.stopPropagation()}
+                    onPointerDown={(event) => event.stopPropagation()}
+                  >
+                    <Info size={14} />
+                  </span>
+                </InfoTooltip>
+              </span>
+            </Button>
+          </Flex>
+        </AlertDialog.Content>
+      </AlertDialog.Root>
       <ConfirmDialog
         open={Boolean(pendingForkTarget)}
         onOpenChange={(open) => {

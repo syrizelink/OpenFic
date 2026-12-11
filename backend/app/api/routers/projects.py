@@ -240,6 +240,10 @@ async def delete_project(
             await delete_attachments_for_task(session, task_id=task.id)
         await project_service.delete_project(session, project_id)
         await session.commit()
+        if isinstance(session.info, dict) and session.info.get("collaboration_evictions"):
+            from app.collaboration.service import publish_committed_updates
+
+            await publish_committed_updates(session)
         for thread_id in checkpoint_thread_ids:
             deleted_rows = await delete_checkpoints_for_thread(thread_id)
             logger.bind(project_id=project_id, thread_id=thread_id).info(

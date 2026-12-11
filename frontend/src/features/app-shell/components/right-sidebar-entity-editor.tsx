@@ -45,6 +45,7 @@ export function SidebarEntityEditor(props: SidebarEntityEditorProps) {
 function SidebarCharacterEditor({
   entityId,
   isAgentLocked,
+  onCloseTab,
   onTitleChange,
 }: SidebarEntityEditorProps) {
   const { t } = useTranslation();
@@ -68,6 +69,7 @@ function SidebarCharacterEditor({
       character={query.data}
       isAgentLocked={isAgentLocked}
       canSave={() => !lockRef.current}
+      onCloseTab={onCloseTab}
       onSave={async (data) => {
         try {
           const updated = await updateCharacter(entityId, data);
@@ -90,6 +92,7 @@ function SidebarWorldInfoEditor({
   entityId,
   projectId,
   isAgentLocked,
+  onCloseTab,
   onTitleChange,
 }: SidebarEntityEditorProps) {
   const lockRef = useRef(isAgentLocked);
@@ -129,6 +132,7 @@ function SidebarWorldInfoEditor({
       entries={entriesQuery.data.items}
       isAgentLocked={isAgentLocked}
       canSave={() => !lockRef.current}
+      onCloseTab={onCloseTab}
     />
   );
 }

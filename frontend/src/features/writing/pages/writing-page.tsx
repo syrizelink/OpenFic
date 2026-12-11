@@ -354,6 +354,11 @@ export function WritingPage() {
                       activeType === "note" ? (
                         <NoteEditor
                           noteId={activeRefId}
+                          onCloseTab={
+                            activeTabId && !activeTab?.isLocked
+                              ? () => closeTab(activeTabId)
+                              : undefined
+                          }
                           scrollTop={activeEditorScrollTop}
                           projectId={projectId}
                           isAgentLocked={isAgentLocked}
@@ -461,6 +466,11 @@ export function WritingPage() {
                   activeType === "note" ? (
                     <NoteEditor
                       noteId={activeRefId}
+                      onCloseTab={
+                        activeTabId && !activeTab?.isLocked
+                          ? () => closeTab(activeTabId)
+                          : undefined
+                      }
                       scrollTop={activeEditorScrollTop}
                       projectId={projectId}
                       isAgentLocked={isAgentLocked}

@@ -31,6 +31,8 @@ export { StreamingMarkdown } from "./streaming-markdown";
 export { CircularProgress } from "./circular-progress";
 export { MarkdownEditor } from "./markdown-editor";
 export type { MarkdownEditorProps } from "./markdown-editor";
+export { CollaborationErrorOverlay } from "./collaboration-error-overlay";
+export type { CollaborationErrorOverlayProps } from "./collaboration-error-overlay";
 export { EditorToolbar } from "./editor-toolbar";
 export type { EditorToolbarProps, EditorToolbarExtraAction } from "./editor-toolbar";
 export { TitleInput } from "./title-input";

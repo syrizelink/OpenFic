@@ -3,6 +3,9 @@
 # ---- 前端构建：固定到构建平台（amd64）一次构建，产物与架构无关 ----
 FROM --platform=$BUILDPLATFORM node:22-slim AS frontend
 WORKDIR /build
+ENV CI=true \
+    pnpm_config_store_dir=/pnpm/store \
+    pnpm_config_verify_deps_before_run=false
 RUN apt-get update \
     && apt-get install --no-install-recommends -y ca-certificates \
     && rm -rf /var/lib/apt/lists/* \

@@ -177,6 +177,13 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
     try:
         yield session
         await session.commit()
+        if isinstance(session.info, dict) and (
+            session.info.get("collaboration_updates")
+            or session.info.get("collaboration_evictions")
+        ):
+            from app.collaboration.service import publish_committed_updates
+
+            await publish_committed_updates(session)
     except Exception:
         await session.rollback()
         raise

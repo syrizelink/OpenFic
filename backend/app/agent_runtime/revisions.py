@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 import json
 from typing import Literal
@@ -105,6 +105,13 @@ class CharacterImage:
     is_favorited: bool
     graph_x: float | None
     graph_y: float | None
+
+
+@dataclass(frozen=True)
+class AgentRollbackPreview:
+    has_interleaved_edits: bool
+    affected_chapters: list[str]
+    interleaved_chapters: list[str]
 
 
 @dataclass(frozen=True)
@@ -872,24 +879,71 @@ async def record_relationship_before(
     await session.flush()
 
 
-async def rollback_revision_for_session(
+async def _resolve_rollback_revisions(
     session: AsyncSession,
     *,
     agent_session_id: str,
     revision_id: str,
-) -> AgentRollbackResult:
+) -> tuple[Revision, int, list[Revision]]:
     target = await revision_repo.get_by_id(session, revision_id)
     if target is None:
         raise NotFoundError(f"版本不存在: {revision_id}")
     if target.agent_session_id != agent_session_id:
         raise NotFoundError(f"版本不属于会话: {revision_id}")
-    if target.user_message_seq is None:
+    user_message_seq = target.user_message_seq
+    if user_message_seq is None:
         raise ValueError("revision 缺少 user_message_seq，无法按用户消息回滚")
 
     revisions = await revision_repo.list_by_agent_session_from_seq(
         session,
         agent_session_id,
-        target.user_message_seq,
+        user_message_seq,
+    )
+    return target, user_message_seq, revisions
+
+
+async def preview_rollback_for_session(
+    session: AsyncSession,
+    *,
+    agent_session_id: str,
+    revision_id: str,
+) -> AgentRollbackPreview:
+    _, _, revisions = await _resolve_rollback_revisions(
+        session,
+        agent_session_id=agent_session_id,
+        revision_id=revision_id,
+    )
+    restore_by_chapter: dict[str, RevisionChapterSnapshot] = {}
+    for revision in revisions:
+        snapshots = await revision_chapter_snapshot_repo.list_by_revision(
+            session, revision.id
+        )
+        for snapshot in snapshots:
+            restore_by_chapter.setdefault(snapshot.chapter_id, snapshot)
+
+    from app.collaboration.service import inspect_rollback_interleaving
+
+    interleaved_chapters = await inspect_rollback_interleaving(
+        session, restore_by_chapter, revisions
+    )
+    return AgentRollbackPreview(
+        has_interleaved_edits=bool(interleaved_chapters),
+        affected_chapters=list(restore_by_chapter.keys()),
+        interleaved_chapters=interleaved_chapters,
+    )
+
+
+async def rollback_revision_for_session(
+    session: AsyncSession,
+    *,
+    agent_session_id: str,
+    revision_id: str,
+    mode: str = "separate",
+) -> AgentRollbackResult:
+    target, target_user_message_seq, revisions = await _resolve_rollback_revisions(
+        session,
+        agent_session_id=agent_session_id,
+        revision_id=revision_id,
     )
     restore_by_chapter: dict[str, RevisionChapterSnapshot] = {}
     restore_by_note: dict[str, RevisionNoteSnapshot] = {}
@@ -968,6 +1022,15 @@ async def rollback_revision_for_session(
         if snapshot.exists:
             validate_editor_content(snapshot.description or "")
 
+    from app.collaboration.service import prepare_markdown_rollback, prepare_rollback
+    collaboration_results = await prepare_rollback(session, restore_by_chapter, revisions, mode=mode)
+    await prepare_markdown_rollback(
+        session,
+        notes=restore_by_note,
+        world_entries=restore_by_world_entry,
+        characters=restore_by_character,
+    )
+
     rollback_revision = Revision(
         project_id=target.project_id,
         task_id=target.task_id,
@@ -999,6 +1062,14 @@ async def rollback_revision_for_session(
         current = await chapter_repo.get_by_id(session, snapshot.chapter_id)
         before_image = _image_from_chapter(current) if current is not None else None
         after_image = _image_from_snapshot(snapshot)
+        collaboration_result = collaboration_results.get(snapshot.chapter_id)
+        if collaboration_result is not None and current is not None and after_image is not None:
+            from app.storage.services.chapter_service import _count_words
+            before_image = replace(
+                _image_from_chapter(current), content=collaboration_result["before"],
+                word_count=_count_words(collaboration_result["before"]),
+            )
+            after_image = replace(after_image, content=collaboration_result["content"], word_count=current.word_count)
         if before_image is not None:
             affected_volume_ids.add(before_image.volume_id)
         if after_image is not None:
@@ -1223,14 +1294,14 @@ async def rollback_revision_for_session(
     await compaction_repo.delete_intersecting_or_after(
         session,
         agent_session_id,
-        target.user_message_seq,
+        target_user_message_seq,
     )
     await message_repo.clear_tool_message_prune_marks(
         session,
         session_id=agent_session_id,
         revision_ids=[revision.id for revision in revisions],
     )
-    await message_repo.delete_from_seq(session, agent_session_id, target.user_message_seq)
+    await message_repo.delete_from_seq(session, agent_session_id, target_user_message_seq)
     child_rollback_result = await rollback_child_runs_for_parent_revisions(
         session,
         parent_revision_ids=[revision.id for revision in revisions],
@@ -1242,7 +1313,7 @@ async def rollback_revision_for_session(
     previous = await revision_repo.latest_active_agent_revision_before_seq(
         session,
         agent_session_id,
-        target.user_message_seq,
+        target_user_message_seq,
     )
     if target.task_id:
         task = await task_repo.get_by_id(session, target.task_id)

@@ -205,6 +205,8 @@ async def test_get_entry(client: AsyncClient, world_info_id: str) -> None:
 @pytest.mark.asyncio
 async def test_update_entry(client: AsyncClient, world_info_id: str) -> None:
     """测试更新条目。"""
+    settings_resp = await client.put("/api/v1/settings", json={"human_ai_collaboration": False})
+    assert settings_resp.status_code == 200
     create_resp = await client.post(
         f"/api/v1/world-info/{world_info_id}/entries",
         json={"name": "原名称", "content": "原内容"},

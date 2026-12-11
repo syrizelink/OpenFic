@@ -36,6 +36,7 @@ from app.api.routers import (
     chapter_context,
     chapter_exports,
     chapters,
+    collaboration,
     commands,
     dashboard,
     health,
@@ -655,6 +656,21 @@ def _print_startup_banner(version: str) -> None:
     print("\n".join(lines), flush=True)
 
 
+async def _start_collaboration_if_enabled() -> None:
+    from app.collaboration.service import (
+        hub as collaboration_hub,
+        is_enabled as is_collaboration_enabled,
+    )
+    from app.storage.database import create_session
+
+    startup_session = await create_session()
+    try:
+        if await is_collaboration_enabled(startup_session):
+            await collaboration_hub.start()
+    finally:
+        await startup_session.close()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Application lifespan manager."""
@@ -679,6 +695,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     start_audit_queue()
     try:
         await _run_startup_maintenance()
+        await _start_collaboration_if_enabled()
     except BaseException:
         try:
             await stop_audit_queue()
@@ -716,6 +733,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await stop_audit_queue()
         await app.state.catalog_icon_proxy_service.aclose()
         await close_checkpointer()
+        from app.collaboration.service import hub as collaboration_hub
+        await collaboration_hub.stop()
         await close_db()
         shutdown_telemetry()
 
@@ -761,6 +780,7 @@ def create_app() -> FastAPI:
     app.include_router(plugins.oauth_router)
     app.include_router(volumes.router, prefix=app_settings.api_v1_prefix)
     app.include_router(chapters.router, prefix=app_settings.api_v1_prefix)
+    app.include_router(collaboration.router, prefix=app_settings.api_v1_prefix)
     app.include_router(notes.router, prefix=app_settings.api_v1_prefix)
     app.include_router(commands.router, prefix=app_settings.api_v1_prefix)
     app.include_router(quick_prompts.router, prefix=app_settings.api_v1_prefix)
