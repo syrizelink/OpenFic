@@ -29,6 +29,7 @@ import {
 import {
   createMarkdownEditorExtensions,
   MARKDOWN_COLLABORATION_SYNC_META,
+  sanitizeParsedMarkdownDoc,
 } from "./markdown-editor-config";
 import { TitleInput } from "./title-input";
 
@@ -39,13 +40,11 @@ function applyRemoteMarkdownToEditor(editor: Editor, remoteMarkdown: string): bo
   const parsed = editor.markdown?.parse(remoteMarkdown);
   if (!parsed) return false;
 
-  const normalizedDocJson =
-    parsed.content && parsed.content.length > 0
-      ? parsed
-      : { type: "doc", content: [{ type: "paragraph" }] };
+  const normalizedDocJson = sanitizeParsedMarkdownDoc(parsed, editor.schema);
 
   try {
     const nextDoc = editor.schema.nodeFromJSON(normalizedDocJson);
+    nextDoc.check();
     const oldDoc = editor.state.doc;
 
     let startBlock = 0;
