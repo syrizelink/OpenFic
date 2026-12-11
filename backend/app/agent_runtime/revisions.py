@@ -1021,8 +1021,14 @@ async def rollback_revision_for_session(
         if snapshot.exists:
             validate_editor_content(snapshot.description or "")
 
-    from app.collaboration.service import prepare_rollback
+    from app.collaboration.service import prepare_markdown_rollback, prepare_rollback
     collaboration_results = await prepare_rollback(session, restore_by_chapter, revisions, mode=mode)
+    await prepare_markdown_rollback(
+        session,
+        notes=restore_by_note,
+        world_entries=restore_by_world_entry,
+        characters=restore_by_character,
+    )
 
     rollback_revision = Revision(
         project_id=target.project_id,

@@ -384,6 +384,8 @@ async def test_search_characters_returns_name_and_description_matches(client: As
 
 @pytest.mark.asyncio
 async def test_update_character_refreshes_updated_at(client: AsyncClient) -> None:
+    settings_resp = await client.put("/api/v1/settings", json={"human_ai_collaboration": False})
+    assert settings_resp.status_code == 200
     project_id = await create_project(client, "更新时间项目")
     character = await create_character(client, project_id, "原名称")
 

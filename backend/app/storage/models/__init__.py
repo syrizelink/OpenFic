@@ -18,6 +18,7 @@ from app.storage.models.quick_prompt import QuickPrompt
 from app.agent_runtime.persistence.model import AgentAttachment, AgentContextCompaction, AgentRunMessage
 from app.storage.models.character import Character, CharacterRelationship, RevisionCharacterRelationshipSnapshot
 from app.storage.models.chapter_collaboration import ChapterCollaboration
+from app.storage.models.document_collaboration import DocumentCollaboration
 from app.storage.models.chapter import Chapter
 from app.storage.models.chapter_summary import ChapterSummary
 from app.storage.models.commit import Commit
@@ -62,6 +63,7 @@ __all__ = [
     "RevisionCharacterRelationshipSnapshot",
     "Chapter",
     "ChapterCollaboration",
+    "DocumentCollaboration",
     "ChapterSummary",
     "Commit",
     "Model",

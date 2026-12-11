@@ -207,16 +207,37 @@ async def import_entries(
     max_uid = await world_info_entry_repo.get_max_uid(session, world_info_id)
     max_order = await world_info_entry_repo.get_max_order(session, world_info_id)
 
+    from app.collaboration import service as collaboration_service
+
+    collaborative = await collaboration_service.is_enabled(session)
     imported_count = 0
     for entry in entries:
         token_count = _calculate_token_count(entry.content)
         existing = existing_by_name.get(entry.name)
         if existing is not None:
-            existing.content = entry.content
-            existing.token_count = token_count
-            existing.is_enabled = entry.is_enabled
-            existing.updated_at = datetime.now(UTC)
-            await world_info_entry_repo.update_entry(session, existing)
+            if collaborative:
+                async with collaboration_service.document_lock("world_entry", existing.id):
+                    if existing.is_enabled != entry.is_enabled:
+                        existing.is_enabled = entry.is_enabled
+                    if existing.content != entry.content:
+                        await collaboration_service.edit_markdown_document(
+                            session,
+                            "world_entry",
+                            existing.id,
+                            old_content=existing.content,
+                            new_content=entry.content,
+                            replace_all=True,
+                        )
+                    else:
+                        existing.token_count = token_count
+                        existing.updated_at = datetime.now(UTC)
+                        await world_info_entry_repo.update_entry(session, existing)
+            else:
+                existing.content = entry.content
+                existing.token_count = token_count
+                existing.is_enabled = entry.is_enabled
+                existing.updated_at = datetime.now(UTC)
+                await world_info_entry_repo.update_entry(session, existing)
             imported_count += 1
             continue
 

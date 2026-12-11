@@ -4,7 +4,7 @@ Note Repository - 笔记数据访问层。
 """
 
 from sqlalchemy import case as sa_case
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
 
@@ -97,6 +97,11 @@ async def search_by_content(
 
 
 async def update_note(session: AsyncSession, note: Note) -> Note:
+    state = inspect(note)
+    if state is not None and state.attrs.content.history.has_changes():
+        from app.collaboration.service import guard_legacy_markdown_write
+
+        await guard_legacy_markdown_write(session, "note", note.id)
     session.add(note)
     await session.flush()
     await session.refresh(note)
@@ -104,5 +109,8 @@ async def update_note(session: AsyncSession, note: Note) -> Note:
 
 
 async def delete(session: AsyncSession, note: Note) -> None:
+    from app.collaboration.service import cleanup_markdown_documents
+
+    await cleanup_markdown_documents(session, "note", [note.id])
     await session.delete(note)
     await session.flush()

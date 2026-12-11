@@ -4,6 +4,7 @@
 """
 
 import json
+from contextlib import AsyncExitStack
 from datetime import UTC, datetime
 from difflib import SequenceMatcher
 from typing import Any
@@ -168,6 +169,7 @@ class EditNoteTool(AgentTool):
         if revision_id is None:
             raise ToolExecutionError("缺少当前 revision，无法执行笔记编辑")
         session = await create_session()
+        collaboration_stack = AsyncExitStack()
         try:
             async with await keyed_lock(("notes", self.project_id)):
                 categories = []
@@ -197,27 +199,55 @@ class EditNoteTool(AgentTool):
                 if note.is_hidden:
                     raise ToolExecutionError("该笔记已隐藏")
 
-                before = note_images_by_id(
-                    await note_repo.list_by_project(
-                        session, self.project_id, include_hidden=True
+                from app.collaboration import service as collaboration_service
+
+                collaboration_result = None
+                if await collaboration_service.is_enabled(session):
+                    await collaboration_stack.enter_async_context(
+                        collaboration_service.document_lock("note", note.id)
                     )
-                )
-                before_content = note.content
-                replace_result = fuzzy_replace(
-                    note.content, old_content, new_content, replace_all=True
-                )
-                if replace_result is None:
-                    raise ToolExecutionError("未在笔记内容中找到要替换的文本")
-                note.content = replace_result.new_content
-                try:
-                    validate_editor_content(note.content)
-                except EditorContentLimitError as exc:
-                    raise ToolExecutionError(str(exc)) from exc
-                note.updated_at = datetime.now(UTC)
-                await note_repo.update_note(session, note)
-                after = note_images_by_id(
-                    await note_repo.list_by_project(
-                        session, self.project_id, include_hidden=True
+                    collaboration_result = (
+                        await collaboration_service.edit_markdown_document(
+                            session,
+                            "note",
+                            note.id,
+                            old_content=old_content,
+                            new_content=new_content,
+                            replace_all=True,
+                        )
+                    )
+                    before_note = note.model_copy(
+                        update={"content": collaboration_result["before"]}
+                    )
+                    before_content = collaboration_result["before"]
+                    before = note_images_by_id([before_note])
+                else:
+                    before = note_images_by_id(
+                        await note_repo.list_by_project(
+                            session, self.project_id, include_hidden=True
+                        )
+                    )
+                    before_content = note.content
+                    replace_result = fuzzy_replace(
+                        note.content, old_content, new_content, replace_all=True
+                    )
+                    if replace_result is None:
+                        raise ToolExecutionError("未在笔记内容中找到要替换的文本")
+                    note.content = replace_result.new_content
+                    try:
+                        validate_editor_content(note.content)
+                    except EditorContentLimitError as exc:
+                        raise ToolExecutionError(str(exc)) from exc
+                    note.updated_at = datetime.now(UTC)
+                    await note_repo.update_note(session, note)
+
+                after = (
+                    note_images_by_id([note])
+                    if collaboration_result is not None
+                    else note_images_by_id(
+                        await note_repo.list_by_project(
+                            session, self.project_id, include_hidden=True
+                        )
                     )
                 )
                 await record_note_diffs(
@@ -255,4 +285,5 @@ class EditNoteTool(AgentTool):
             await session.rollback()
             raise
         finally:
+            await collaboration_stack.aclose()
             await session.close()

@@ -6,13 +6,14 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from difflib import SequenceMatcher
 import json
 import os
-from typing import Any
+from typing import Any, Literal
 from dataclasses import dataclass, field
 
 from fastapi import WebSocket
 from pycrdt import (
     Doc,
     Awareness,
+    Text,
     XmlFragment,
     create_update_message,
     handle_sync_message,
@@ -29,6 +30,13 @@ from app.collaboration.document import (
     replace_range,
     restore_ranges,
 )
+from app.collaboration.markdown_document import (
+    clone_markdown_document,
+    markdown_text_of,
+    new_markdown_document,
+    replace_markdown_content,
+    replace_markdown_exact,
+)
 
 from loguru import logger
 from sqlalchemy import select
@@ -37,15 +45,47 @@ from sqlmodel import col
 
 from app.core.errors import ConflictError, NotFoundError
 from app.storage.models.chapter_collaboration import ChapterCollaboration
+from app.storage.models.document_collaboration import DocumentCollaboration
 from app.storage.models.setting import Setting
-from app.storage.repos import chapter_repo
+from app.storage.repos import (
+    chapter_repo,
+    character_repo,
+    note_repo,
+    world_info_entry_repo,
+)
 
 SETTING_KEY = "human_ai_collaboration"
+MARKDOWN_ENTITY_TYPES = frozenset({"note", "world_entry", "character"})
 _locks: dict[str, asyncio.Lock] = {}
 
 
 def chapter_lock(chapter_id: str) -> asyncio.Lock:
     return _locks.setdefault(chapter_id, asyncio.Lock())
+
+
+def document_lock(entity_type: str, entity_id: str) -> asyncio.Lock:
+    if entity_type == "chapter":
+        return chapter_lock(entity_id)
+    return _locks.setdefault(f"{entity_type}:{entity_id}", asyncio.Lock())
+
+
+def parse_room_name(name: str) -> tuple[str, str, str]:
+    parts = name.split(":")
+    if len(parts) == 2 and parts[0] and parts[1]:
+        return "chapter", parts[0], parts[1]
+    if (
+        len(parts) == 3
+        and parts[0] in MARKDOWN_ENTITY_TYPES
+        and parts[1]
+        and parts[2]
+    ):
+        return parts[0], parts[1], parts[2]
+    raise ValueError("无效的协同房间标识")
+
+
+def room_kind_for(name: str) -> Literal["chapter", "markdown"]:
+    entity_type, _, _ = parse_room_name(name)
+    return "chapter" if entity_type == "chapter" else "markdown"
 
 
 async def is_enabled(session: AsyncSession) -> bool:
@@ -120,6 +160,109 @@ async def persist_document(
         session.info.pop("collaboration_write", None)
 
 
+async def _get_markdown_entity_content(
+    session: AsyncSession, entity_type: str, entity_id: str
+) -> str | None:
+    if entity_type == "note":
+        note = await note_repo.get_by_id(session, entity_id)
+        return None if note is None else note.content
+    if entity_type == "world_entry":
+        entry = await world_info_entry_repo.get_by_id(session, entity_id)
+        return None if entry is None else entry.content
+    if entity_type == "character":
+        character = await character_repo.get_by_id(session, entity_id)
+        return None if character is None else character.description
+    raise ValueError(f"不支持的协同文档类型: {entity_type}")
+
+
+async def markdown_document_record(
+    session: AsyncSession, entity_type: str, entity_id: str
+) -> DocumentCollaboration:
+    if entity_type not in MARKDOWN_ENTITY_TYPES:
+        raise ValueError(f"不支持的协同文档类型: {entity_type}")
+    content = await _get_markdown_entity_content(session, entity_type, entity_id)
+    if content is None:
+        raise NotFoundError("文档不存在")
+    record = await session.get(DocumentCollaboration, (entity_type, entity_id))
+    if record is None:
+        record = DocumentCollaboration(entity_type=entity_type, entity_id=entity_id)
+        session.add(record)
+        await session.flush()
+    return record
+
+
+def markdown_room_for(record: DocumentCollaboration) -> str:
+    return f"{record.entity_type}:{record.entity_id}:{record.epoch}"
+
+
+async def load_markdown_document(session: AsyncSession, room: str) -> dict:
+    entity_type, entity_id, epoch = parse_room_name(room)
+    if entity_type not in MARKDOWN_ENTITY_TYPES:
+        raise ValueError("无效的 Markdown 协同房间")
+    record = await session.get(DocumentCollaboration, (entity_type, entity_id))
+    content = await _get_markdown_entity_content(session, entity_type, entity_id)
+    if record is None or record.epoch != epoch or content is None:
+        raise ConflictError("协同文档已失效，请重新打开文档")
+    return {
+        "state": base64.b64encode(record.state).decode() if record.state else None,
+        "content": content,
+        "version": record.version,
+    }
+
+
+async def persist_markdown_document(session: AsyncSession, data: dict) -> None:
+    from app.storage.services import (
+        character_service,
+        note_service,
+        world_info_entry_service,
+    )
+
+    entity_type, entity_id, epoch = parse_room_name(data["room"])
+    if entity_type not in MARKDOWN_ENTITY_TYPES:
+        raise ValueError("无效的 Markdown 协同房间")
+    record = await session.get(
+        DocumentCollaboration,
+        (entity_type, entity_id),
+        populate_existing=True,
+    )
+    if record is None or record.epoch != epoch:
+        raise ConflictError("协同文档已失效")
+    if data["version"] <= record.version and record.state is not None:
+        return
+    state = (
+        data["state_bytes"]
+        if isinstance(data.get("state_bytes"), (bytes, bytearray))
+        else base64.b64decode(data["state"], validate=True)
+    )
+    if len(state) > 8 * 1024 * 1024:
+        raise ValueError("协同文档状态过大")
+    record.state = state
+    record.version = data["version"]
+    session.add(record)
+    session.info["collaboration_write"] = True
+    try:
+        if entity_type == "note":
+            await note_service.update_note(
+                session, entity_id, content=data["content"]
+            )
+        elif entity_type == "world_entry":
+            await world_info_entry_service.update_entry(
+                session,
+                entity_id,
+                content=data["content"],
+                token_count=world_info_entry_service._calculate_token_count(
+                    data["content"]
+                ),
+            )
+        elif entity_type == "character":
+            await character_service.update_character(
+                session, entity_id, description=data["content"]
+            )
+        await session.flush()
+    finally:
+        session.info.pop("collaboration_write", None)
+
+
 @dataclass(eq=False)
 class Client:
     socket: WebSocket
@@ -135,6 +278,7 @@ class Client:
 class Room:
     document: Doc
     version: int
+    kind: Literal["chapter", "markdown"] = "chapter"
     clients: set[Client] = field(default_factory=set)
     awareness: Awareness = field(init=False)
 
@@ -200,9 +344,11 @@ class CollaborationHub:
         self.paused = True
         # Accepted updates are committed before broadcasting, so no flush is needed.
         async with AsyncExitStack() as stack:
-            chapter_ids = sorted({name.split(":", 1)[0] for name in list(self.rooms)})
-            for chapter_id in chapter_ids:
-                await stack.enter_async_context(chapter_lock(chapter_id))
+            lock_keys = sorted(
+                {parse_room_name(name)[:2] for name in list(self.rooms)}
+            )
+            for entity_type, entity_id in lock_keys:
+                await stack.enter_async_context(document_lock(entity_type, entity_id))
             rooms = list(self.rooms.values())
             self.rooms.clear()
         for room in rooms:
@@ -220,11 +366,29 @@ class CollaborationHub:
             self._lease = None
         self.started = False
 
+    def _new_doc(
+        self,
+        kind: Literal["chapter", "markdown"],
+        content: str = "",
+        state: bytes | None = None,
+    ) -> Doc:
+        if kind == "markdown":
+            return new_markdown_document(content, state)
+        return new_document(content, state)
+
+    def _doc_text(self, kind: Literal["chapter", "markdown"], document: Doc) -> str:
+        if kind == "markdown":
+            return markdown_text_of(document)
+        return text_of(document)
+
     def get_room(self, name: str, saved: dict) -> Room:
         if name not in self.rooms:
+            kind = room_kind_for(name)
             state = base64.b64decode(saved["state"]) if saved["state"] else None
             self.rooms[name] = Room(
-                new_document(saved["content"], state), saved["version"]
+                self._new_doc(kind, saved["content"], state),
+                saved["version"],
+                kind=kind,
             )
         return self.rooms[name]
 
@@ -232,6 +396,7 @@ class CollaborationHub:
         self, name: str, document: Doc | None = None, version: int | None = None
     ) -> dict:
         room = self.rooms.get(name)
+        kind = room.kind if room is not None else room_kind_for(name)
         if document is None:
             if room is None:
                 raise KeyError(name)
@@ -243,7 +408,7 @@ class CollaborationHub:
         return {
             "room": name,
             "state": base64.b64encode(document.get_update()).decode(),
-            "content": text_of(document),
+            "content": self._doc_text(kind, document),
             "version": version,
         }
 
@@ -261,22 +426,35 @@ class CollaborationHub:
         if self.paused:
             raise ConflictError("协同编辑已暂停")
         room = self.rooms.get(name)
+        kind = room.kind if room is not None else room_kind_for(name)
         if room is not None:
-            candidate = clone_document(room.document)
+            candidate = (
+                clone_markdown_document(room.document)
+                if kind == "markdown"
+                else clone_document(room.document)
+            )
             next_version = max(room.version, saved["version"]) + 1
         else:
             state = base64.b64decode(saved["state"]) if saved["state"] else None
-            candidate = new_document(saved["content"], state)
+            candidate = self._new_doc(kind, saved["content"], state)
             next_version = saved["version"] + 1
-        before = text_of(candidate)
-        if content is not None:
-            replace_range(candidate, 0, len(before), content)
-        elif edits is not None:
-            restore_ranges(candidate, edits)
-        elif old_content is not None and new_content is not None:
-            replace_exact(candidate, old_content, new_content, replace_all)
+        before = self._doc_text(kind, candidate)
+        if kind == "markdown":
+            if content is not None:
+                replace_markdown_content(candidate, content)
+            elif old_content is not None and new_content is not None:
+                replace_markdown_exact(candidate, old_content, new_content, replace_all)
+            else:
+                raise ValueError("缺少文档编辑内容")
         else:
-            raise ValueError("缺少章节编辑内容")
+            if content is not None:
+                replace_range(candidate, 0, len(before), content)
+            elif edits is not None:
+                restore_ranges(candidate, edits)
+            elif old_content is not None and new_content is not None:
+                replace_exact(candidate, old_content, new_content, replace_all)
+            else:
+                raise ValueError("缺少章节编辑内容")
         return {**self.snapshot(name, candidate, next_version), "before": before}
 
     async def broadcast(self, room: Room, message: bytes) -> None:
@@ -299,7 +477,9 @@ class CollaborationHub:
         *,
         content: str | None = None,
     ) -> None:
-        content_value = content if content is not None else text_of(room.document)
+        content_value = (
+            content if content is not None else self._doc_text(room.kind, room.document)
+        )
         message = control_message(
             {
                 "type": "saved",
@@ -324,7 +504,7 @@ class CollaborationHub:
                 if isinstance(data.get("state_bytes"), (bytes, bytearray))
                 else base64.b64decode(data["state"])
             )
-            candidate = new_document(state=bytes(raw_state))
+            candidate = self._new_doc(room.kind, state=bytes(raw_state))
             update = candidate.get_update(room.document.get_state())
         else:
             update = bytes(update)
@@ -348,7 +528,8 @@ class CollaborationHub:
 
         if not message or len(message) > 8 * 1024 * 1024:
             raise ValueError("无效或过大的协同消息")
-        async with chapter_lock(name.split(":", 1)[0]):
+        entity_type, entity_id, _ = parse_room_name(name)
+        async with document_lock(entity_type, entity_id):
             if self.paused or name not in self.rooms:
                 raise ConflictError("协同编辑已关闭")
             room = self.rooms[name]
@@ -380,14 +561,18 @@ class CollaborationHub:
                     await client.send(reply)
                 return
             previous_state = room.document.get_update()
-            candidate = Doc({"default": XmlFragment()})
+            candidate = (
+                Doc({"markdown": Text()})
+                if room.kind == "markdown"
+                else Doc({"default": XmlFragment()})
+            )
             candidate.apply_update(previous_state)
             handle_sync_message(message[1:], candidate)
             candidate_state = candidate.get_update()
             if candidate_state == previous_state:
                 await self.acknowledge(room, client)
                 return
-            content = text_of(candidate)
+            content = self._doc_text(room.kind, candidate)
             delta = candidate.get_update(room.document.get_state())
             data = {
                 "room": name,
@@ -400,8 +585,12 @@ class CollaborationHub:
             try:
                 if not await is_enabled(session):
                     raise ConflictError("协同编辑已关闭")
-                await load_document(session, name)
-                await persist_document(session, data)
+                if room.kind == "markdown":
+                    await load_markdown_document(session, name)
+                    await persist_markdown_document(session, data)
+                else:
+                    await load_document(session, name)
+                    await persist_document(session, data)
                 await commit_and_notify(session)
                 # Publication follows the successful binary + text snapshot transaction.
                 await self.publish(data)
@@ -427,6 +616,54 @@ async def edit_chapter(session: AsyncSession, chapter_id: str, **edit: Any) -> d
     return result
 
 
+async def edit_markdown_document(
+    session: AsyncSession, entity_type: str, entity_id: str, **edit: Any
+) -> dict:
+    await hub.start()
+    record = await markdown_document_record(session, entity_type, entity_id)
+    room = markdown_room_for(record)
+    saved = await load_markdown_document(session, room)
+    result = hub.prepare(room, saved, **edit)
+    await persist_markdown_document(session, result)
+    session.info.setdefault("collaboration_updates", []).append(result)
+    return result
+
+
+async def cleanup_markdown_documents(
+    session: AsyncSession, entity_type: str, entity_ids: list[str]
+) -> None:
+    if not entity_ids:
+        return
+    result = await session.execute(
+        select(DocumentCollaboration).where(
+            col(DocumentCollaboration.entity_type) == entity_type,
+            col(DocumentCollaboration.entity_id).in_(entity_ids),
+        )
+    )
+    records = list(result.scalars().all())
+    if not records:
+        return
+    evictions = session.info.setdefault("collaboration_evictions", [])
+    for record in records:
+        room = markdown_room_for(record)
+        if room not in evictions:
+            evictions.append(room)
+        await session.delete(record)
+
+
+async def guard_legacy_markdown_write(
+    session: AsyncSession, entity_type: str, entity_id: str
+) -> None:
+    if isinstance(session.info, dict) and session.info.get("collaboration_write"):
+        return
+    with session.no_autoflush:
+        if await is_enabled(session):
+            raise ConflictError("协同编辑已开启，正文必须通过共享文档修改，请重新打开文档")
+        record = await session.get(DocumentCollaboration, (entity_type, entity_id))
+        if record is not None:
+            await session.delete(record)
+
+
 async def publish_committed_updates(session: AsyncSession) -> None:
     info = getattr(session, "info", None)
     if not isinstance(info, dict):
@@ -446,15 +683,35 @@ async def publish_committed_updates(session: AsyncSession) -> None:
 async def rollback_guard(session: AsyncSession, revision_id: str):
     async with AsyncExitStack() as stack:
         if await is_enabled(session):
-            from app.storage.repos import revision_repo
+            from app.storage.repos import revision_repo, world_info_repo
 
             revision = await revision_repo.get_by_id(session, revision_id)
             if revision is not None:
+                lock_keys: list[tuple[str, str]] = []
                 chapters = await chapter_repo.list_metadata_by_project(
                     session, revision.project_id
                 )
-                for chapter in sorted(chapters, key=lambda item: item.id):
-                    await stack.enter_async_context(chapter_lock(chapter.id))
+                lock_keys.extend(("chapter", item.id) for item in chapters)
+                notes = await note_repo.list_by_project(
+                    session, revision.project_id, include_hidden=True
+                )
+                lock_keys.extend(("note", item.id) for item in notes)
+                characters = await character_repo.list_all_by_project(
+                    session, revision.project_id
+                )
+                lock_keys.extend(("character", item.id) for item in characters)
+                world_info = await world_info_repo.get_by_project_id(
+                    session, revision.project_id
+                )
+                if world_info is not None:
+                    entries = await world_info_entry_repo.list_all_by_world_info(
+                        session, world_info.id
+                    )
+                    lock_keys.extend(("world_entry", item.id) for item in entries)
+                for entity_type, entity_id in sorted(set(lock_keys)):
+                    await stack.enter_async_context(
+                        document_lock(entity_type, entity_id)
+                    )
         yield
 
 
@@ -688,3 +945,52 @@ async def prepare_rollback(
         await persist_document(session, result, record_activity=False)
         session.info.setdefault("collaboration_updates", []).append(result)
     return results
+
+
+async def prepare_markdown_rollback(
+    session: AsyncSession,
+    *,
+    notes: dict,
+    world_entries: dict,
+    characters: dict,
+) -> None:
+    if (not notes and not world_entries and not characters) or not await is_enabled(
+        session
+    ):
+        return
+    await hub.start()
+    prepared: list[dict] = []
+    groups = (
+        ("note", notes),
+        ("world_entry", world_entries),
+        ("character", characters),
+    )
+    for entity_type, snapshots in groups:
+        for entity_id, snapshot in snapshots.items():
+            current_content = await _get_markdown_entity_content(
+                session, entity_type, entity_id
+            )
+            if current_content is None or not snapshot.exists:
+                if current_content is not None:
+                    record = await session.get(
+                        DocumentCollaboration, (entity_type, entity_id)
+                    )
+                    if record is not None:
+                        session.info.setdefault("collaboration_evictions", []).append(
+                            markdown_room_for(record)
+                        )
+                continue
+            desired = (
+                (snapshot.description or "")
+                if entity_type == "character"
+                else (snapshot.content or "")
+            )
+            if current_content == desired:
+                continue
+            record = await markdown_document_record(session, entity_type, entity_id)
+            room = markdown_room_for(record)
+            saved = await load_markdown_document(session, room)
+            prepared.append(hub.prepare(room, saved, content=desired))
+    for result in prepared:
+        await persist_markdown_document(session, result)
+        session.info.setdefault("collaboration_updates", []).append(result)

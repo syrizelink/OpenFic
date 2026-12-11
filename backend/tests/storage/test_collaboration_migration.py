@@ -84,7 +84,7 @@ def test_collaboration_upgrade_keeps_main_and_experimental_data(
                 ).scalar_one()
                 == "保留章节正文🙂"
             )
-            assert {"quick_prompts", "chapter_collaboration"} <= set(
+            assert {"quick_prompts", "chapter_collaboration", "document_collaboration"} <= set(
                 inspect(connection).get_table_names()
             )
             assert "ix_quick_prompts_project_id" in {

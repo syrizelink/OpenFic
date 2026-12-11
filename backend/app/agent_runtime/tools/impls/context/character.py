@@ -1,5 +1,6 @@
 import json
 from collections import deque
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from typing import Any
 
@@ -448,23 +449,10 @@ class EditCharacterTool(AgentTool):
     ) -> str:
         revision_id = _require_revision_id(self._state)
         session = await create_session()
+        collaboration_stack = AsyncExitStack()
         try:
             async with await keyed_lock(("characters", self.project_id)):
                 character = await _resolve_character_by_name(session, self.project_id, name)
-                before = _preview_from_character(character)
-                description = character.description
-                if old_description is not None and new_description is not None:
-                    replace_result = fuzzy_replace(
-                        description, old_description, new_description,
-                        replace_all=replace_all,
-                    )
-                    if replace_result is None:
-                        raise ToolExecutionError("未在角色描述中找到要替换的文本")
-                    description = replace_result.new_content
-                    try:
-                        validate_editor_content(description)
-                    except EditorContentLimitError as exc:
-                        raise ToolExecutionError(str(exc)) from exc
                 normalized_new_name = None
                 if new_name is not None:
                     normalized_new_name = await _ensure_name_available(
@@ -473,13 +461,63 @@ class EditCharacterTool(AgentTool):
                         new_name,
                         exclude_character_id=character.id,
                     )
-                before_images = character_images_by_id([character])
-                updated = await character_service.update_character(
-                    session,
-                    character.id,
-                    name=normalized_new_name,
-                    description=description if description != before.description else None,
-                )
+
+                from app.collaboration import service as collaboration_service
+
+                collaboration_result = None
+                if (
+                    old_description is not None
+                    and new_description is not None
+                    and await collaboration_service.is_enabled(session)
+                ):
+                    await collaboration_stack.enter_async_context(
+                        collaboration_service.document_lock("character", character.id)
+                    )
+                    collaboration_result = (
+                        await collaboration_service.edit_markdown_document(
+                            session,
+                            "character",
+                            character.id,
+                            old_content=old_description,
+                            new_content=new_description,
+                            replace_all=replace_all,
+                        )
+                    )
+                    before_character = character.model_copy(
+                        update={"description": collaboration_result["before"]}
+                    )
+                    before = _preview_from_character(before_character)
+                    before_images = character_images_by_id([before_character])
+                    if normalized_new_name is not None:
+                        updated = await character_service.update_character(
+                            session, character.id, name=normalized_new_name
+                        )
+                    else:
+                        updated = character
+                else:
+                    before = _preview_from_character(character)
+                    description = character.description
+                    if old_description is not None and new_description is not None:
+                        replace_result = fuzzy_replace(
+                            description,
+                            old_description,
+                            new_description,
+                            replace_all=replace_all,
+                        )
+                        if replace_result is None:
+                            raise ToolExecutionError("未在角色描述中找到要替换的文本")
+                        description = replace_result.new_content
+                        try:
+                            validate_editor_content(description)
+                        except EditorContentLimitError as exc:
+                            raise ToolExecutionError(str(exc)) from exc
+                    before_images = character_images_by_id([character])
+                    updated = await character_service.update_character(
+                        session,
+                        character.id,
+                        name=normalized_new_name,
+                        description=description if description != before.description else None,
+                    )
                 await record_character_diffs(
                     session,
                     revision_id=revision_id,
@@ -488,6 +526,11 @@ class EditCharacterTool(AgentTool):
                     after=character_images_by_id([updated]),
                 )
                 await session.commit()
+                if isinstance(session.info, dict) and (
+                    session.info.get("collaboration_updates")
+                    or session.info.get("collaboration_evictions")
+                ):
+                    await collaboration_service.publish_committed_updates(session)
                 after = _preview_from_character(updated)
                 return json.dumps(
                     {
@@ -504,6 +547,7 @@ class EditCharacterTool(AgentTool):
             await session.rollback()
             raise
         finally:
+            await collaboration_stack.aclose()
             await session.close()
 
 
@@ -534,6 +578,12 @@ class DeleteCharacterTool(AgentTool):
                     after={},
                 )
                 await session.commit()
+                if isinstance(session.info, dict) and session.info.get(
+                    "collaboration_evictions"
+                ):
+                    from app.collaboration.service import publish_committed_updates
+
+                    await publish_committed_updates(session)
                 return json.dumps(
                     {
                         "success": True,
