@@ -30,6 +30,7 @@ import {
   hasEditorEventConsumers,
 } from "@/features/plugins/frontend-host";
 import { fetchSettings } from "@/features/settings/lib/settings-api";
+import { useCollaborationScrollAnchor } from "@/hooks/use-collaboration-scroll-anchor";
 import { useScrollbarAutoHide } from "@/hooks/use-scrollbar-auto-hide";
 import { fetchChapter } from "@/lib/api-client";
 import type { Chapter } from "@/lib/chapter.types";
@@ -399,6 +400,23 @@ function ChapterEditorContent({
       setLineNumberDigits(getLineNumberDigits(editor.state.doc.childCount));
       setWordCount(wordsCount(editor.getText()));
     },
+  });
+
+  const isRemoteChapterTransaction = useCallback(
+    (transaction: { getMeta: (key: string) => unknown }) => {
+      const meta = transaction.getMeta("y-sync$") as
+        | { isChangeOrigin?: boolean; isUndoRedoOperation?: boolean }
+        | undefined;
+      return Boolean(meta?.isChangeOrigin && !meta.isUndoRedoOperation);
+    },
+    [],
+  );
+
+  useCollaborationScrollAnchor({
+    editor,
+    scrollContainerRef: containerRef,
+    enabled: isCollaborative,
+    isRemoteTransaction: isRemoteChapterTransaction,
   });
 
   useEffect(() => {

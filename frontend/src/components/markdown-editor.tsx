@@ -8,6 +8,7 @@ import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
 import type * as Y from "yjs";
 
+import { useCollaborationScrollAnchor } from "@/hooks/use-collaboration-scroll-anchor";
 import type { DocumentCollaboration } from "@/hooks/use-document-collaboration";
 
 import { CollaborationErrorOverlay } from "./collaboration-error-overlay";
@@ -365,6 +366,18 @@ export function MarkdownEditor({
       editor.off("update", onUpdate);
     };
   }, [editor, sharedDocument]);
+
+  const isRemoteMarkdownTransaction = useCallback(
+    (transaction: Transaction) => Boolean(transaction.getMeta(MARKDOWN_COLLABORATION_SYNC_META)),
+    [],
+  );
+
+  useCollaborationScrollAnchor({
+    editor,
+    scrollContainerRef,
+    enabled: isCollaborative,
+    isRemoteTransaction: isRemoteMarkdownTransaction,
+  });
 
   useEffect(() => {
     if (!editor || !sharedDocument) return;
