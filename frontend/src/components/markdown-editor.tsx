@@ -20,61 +20,19 @@ import {
 } from "./editor-toolbar";
 import { ExternalLinkSafetyDialog } from "./external-link-safety-dialog";
 import {
+  applyEditsToYText,
+  computeTextEdits,
+  textEditsToDelta,
+  transformEditsThroughDelta,
+  type YDeltaOp,
+} from "./markdown-collaboration-sync";
+import {
   createMarkdownEditorExtensions,
   MARKDOWN_COLLABORATION_SYNC_META,
 } from "./markdown-editor-config";
 import { TitleInput } from "./title-input";
 
 const MARKDOWN_LOCAL_ORIGIN = "openfic-markdown-local";
-
-function applyMarkdownDiffToYText(yText: Y.Text, nextMarkdown: string): void {
-  const current = yText.toString();
-  if (current === nextMarkdown) return;
-
-  let prefix = 0;
-  const minLen = Math.min(current.length, nextMarkdown.length);
-  while (prefix < minLen && current.charCodeAt(prefix) === nextMarkdown.charCodeAt(prefix)) {
-    prefix += 1;
-  }
-
-  let suffix = 0;
-  const maxSuffix = minLen - prefix;
-  while (
-    suffix < maxSuffix &&
-    current.charCodeAt(current.length - 1 - suffix) ===
-      nextMarkdown.charCodeAt(nextMarkdown.length - 1 - suffix)
-  ) {
-    suffix += 1;
-  }
-
-  // Never split a UTF-16 surrogate pair at either edit boundary.
-  if (prefix > 0 && prefix < current.length) {
-    const prevCode = current.charCodeAt(prefix - 1);
-    if (prevCode >= 0xd800 && prevCode <= 0xdbff) {
-      prefix -= 1;
-    }
-  }
-  if (suffix > 0) {
-    const curIdx = current.length - suffix;
-    const nextIdx = nextMarkdown.length - suffix;
-    if (curIdx > prefix && nextIdx > prefix) {
-      const curCode = current.charCodeAt(curIdx);
-      const nextCode = nextMarkdown.charCodeAt(nextIdx);
-      if ((curCode >= 0xdc00 && curCode <= 0xdfff) || (nextCode >= 0xdc00 && nextCode <= 0xdfff)) {
-        suffix -= 1;
-      }
-    }
-  }
-
-  const deleteCount = current.length - prefix - suffix;
-  const insertText = nextMarkdown.slice(prefix, nextMarkdown.length - suffix);
-  if (deleteCount === 0 && insertText.length === 0) return;
-
-  yText.doc?.transact(() => {
-    if (deleteCount > 0) yText.delete(prefix, deleteCount);
-    if (insertText.length > 0) yText.insert(prefix, insertText);
-  }, MARKDOWN_LOCAL_ORIGIN);
-}
 
 function applyRemoteMarkdownToEditor(editor: Editor, remoteMarkdown: string): boolean {
   if (editor.isDestroyed) return false;
@@ -265,7 +223,11 @@ export function MarkdownEditor({
   const isCollaborationReadOnlyRef = useRef(isCollaborationReadOnly);
   const flushCollaborationRef = useRef(collaboration?.flush);
   const applyingRemoteRef = useRef(false);
-  const pendingRemoteMarkdownRef = useRef<string | null>(null);
+  const lastEditorMarkdownRef = useRef<string | null>(null);
+  const lastKnownYTextRef = useRef(initialCollaborativeContent);
+  const preRemoteYTextRef = useRef<string | null>(null);
+  const pendingRemoteDeltasRef = useRef<YDeltaOp[][]>([]);
+  const compositionFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const editorContentRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const initialScrollTopRef = useRef(scrollTop);
@@ -387,26 +349,14 @@ export function MarkdownEditor({
   }, [isCollaborative, sharedDocument]);
 
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || sharedDocument) return;
     const onUpdate = ({ transaction }: { transaction: Transaction }) => {
       if (applyingRemoteRef.current || transaction.getMeta(MARKDOWN_COLLABORATION_SYNC_META)) {
         return;
       }
       if (isEditorLockedRef.current) return;
       const markdown = editorRef.current?.getMarkdown();
-      if (markdown === undefined) return;
-      if (sharedDocument) {
-        const yText = sharedDocument.getText("markdown");
-        if (markdown !== yText.toString()) {
-          applyMarkdownDiffToYText(yText, markdown);
-        }
-        if (markdown !== contentSyncedRef.current) {
-          contentSyncedRef.current = markdown;
-          onContentChangeRef.current(markdown);
-        }
-        return;
-      }
-      if (markdown !== contentSyncedRef.current) {
+      if (markdown !== undefined && markdown !== contentSyncedRef.current) {
         contentSyncedRef.current = markdown;
         onContentChangeRef.current(markdown);
       }
@@ -420,18 +370,20 @@ export function MarkdownEditor({
   useEffect(() => {
     if (!editor || !sharedDocument) return;
     const yText = sharedDocument.getText("markdown");
+    if (lastEditorMarkdownRef.current === null) {
+      const initialEditorMarkdown = editor.getMarkdown() ?? initialContentRef.current;
+      lastEditorMarkdownRef.current = initialEditorMarkdown;
+      contentSyncedRef.current = initialEditorMarkdown;
+    }
+    lastKnownYTextRef.current = yText.toString();
 
     const applyRemote = (remoteMarkdown: string) => {
       if (editor.isDestroyed) return;
-      if (editor.view.composing) {
-        pendingRemoteMarkdownRef.current = remoteMarkdown;
-        return;
-      }
-      pendingRemoteMarkdownRef.current = null;
       applyingRemoteRef.current = true;
       try {
         applyRemoteMarkdownToEditor(editor, remoteMarkdown);
         const syncedMarkdown = editor.getMarkdown() ?? remoteMarkdown;
+        lastEditorMarkdownRef.current = syncedMarkdown;
         contentSyncedRef.current = syncedMarkdown;
       } finally {
         applyingRemoteRef.current = false;
@@ -440,31 +392,103 @@ export function MarkdownEditor({
       setRemoteSyncTick((tick) => tick + 1);
     };
 
-    const handleYTextChange = (_event: Y.YTextEvent, transaction: Y.Transaction) => {
+    const flushLocalEditsToYText = () => {
+      if (editor.isDestroyed || editor.view.composing || isEditorLockedRef.current) return;
+      const prevEditorMarkdown = lastEditorMarkdownRef.current ?? initialContentRef.current;
+      const nextEditorMarkdown = editor.getMarkdown();
+      const pendingDeltas = pendingRemoteDeltasRef.current;
+      const hadPendingRemote = pendingDeltas.length > 0;
+
+      if (nextEditorMarkdown !== undefined && nextEditorMarkdown !== prevEditorMarkdown) {
+        let localEdits = computeTextEdits(prevEditorMarkdown, nextEditorMarkdown);
+        const preRemoteYText =
+          preRemoteYTextRef.current !== null ? preRemoteYTextRef.current : yText.toString();
+
+        if (preRemoteYText !== prevEditorMarkdown) {
+          const normalizationDelta = textEditsToDelta(
+            computeTextEdits(prevEditorMarkdown, preRemoteYText),
+            prevEditorMarkdown.length,
+          );
+          localEdits = transformEditsThroughDelta(localEdits, normalizationDelta, {
+            preserveInsertedInDeletedRange: false,
+          });
+        }
+
+        for (const remoteDelta of pendingDeltas) {
+          localEdits = transformEditsThroughDelta(localEdits, remoteDelta);
+        }
+
+        applyEditsToYText(yText, localEdits, MARKDOWN_LOCAL_ORIGIN);
+        const updatedYText = yText.toString();
+        lastKnownYTextRef.current = updatedYText;
+        lastEditorMarkdownRef.current = nextEditorMarkdown;
+        contentSyncedRef.current = nextEditorMarkdown;
+        onContentChangeRef.current(updatedYText);
+      }
+
+      if (hadPendingRemote) {
+        pendingRemoteDeltasRef.current = [];
+        preRemoteYTextRef.current = null;
+        const mergedYText = yText.toString();
+        lastKnownYTextRef.current = mergedYText;
+        applyRemote(mergedYText);
+      }
+    };
+
+    const onUpdate = ({ transaction }: { transaction: Transaction }) => {
+      if (applyingRemoteRef.current || transaction.getMeta(MARKDOWN_COLLABORATION_SYNC_META)) {
+        return;
+      }
+      if (isEditorLockedRef.current || editor.view.composing) return;
+      flushLocalEditsToYText();
+    };
+
+    const handleYTextChange = (event: Y.YTextEvent, transaction: Y.Transaction) => {
       if (transaction.origin === MARKDOWN_LOCAL_ORIGIN) return;
+      if (editor.isDestroyed) return;
+      if (editor.view.composing) {
+        if (preRemoteYTextRef.current === null) {
+          preRemoteYTextRef.current = lastKnownYTextRef.current;
+        }
+        pendingRemoteDeltasRef.current.push(event.delta as YDeltaOp[]);
+        lastKnownYTextRef.current = yText.toString();
+        return;
+      }
       const remoteMarkdown = yText.toString();
-      if (remoteMarkdown === contentSyncedRef.current && !pendingRemoteMarkdownRef.current) return;
+      lastKnownYTextRef.current = remoteMarkdown;
       applyRemote(remoteMarkdown);
     };
 
     const handleCompositionEnd = () => {
-      const pending = pendingRemoteMarkdownRef.current;
-      if (pending !== null) {
-        pendingRemoteMarkdownRef.current = null;
-        applyRemote(yText.toString());
+      queueMicrotask(() => {
+        flushLocalEditsToYText();
+      });
+      if (compositionFlushTimerRef.current) {
+        clearTimeout(compositionFlushTimerRef.current);
       }
+      compositionFlushTimerRef.current = setTimeout(() => {
+        compositionFlushTimerRef.current = null;
+        flushLocalEditsToYText();
+      }, 60);
     };
 
     const dom = editor.view.dom;
+    editor.on("update", onUpdate);
     yText.observe(handleYTextChange);
     dom.addEventListener("compositionend", handleCompositionEnd);
 
     const latestRemote = yText.toString();
-    if (latestRemote !== contentSyncedRef.current) {
+    if (latestRemote !== initialContentRef.current) {
+      lastKnownYTextRef.current = latestRemote;
       applyRemote(latestRemote);
     }
 
     return () => {
+      if (compositionFlushTimerRef.current) {
+        clearTimeout(compositionFlushTimerRef.current);
+        compositionFlushTimerRef.current = null;
+      }
+      editor.off("update", onUpdate);
       yText.unobserve(handleYTextChange);
       dom.removeEventListener("compositionend", handleCompositionEnd);
     };

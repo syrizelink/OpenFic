@@ -1,5 +1,7 @@
 """Edit Markdown text using Yjs-compatible Text CRDTs inside Python."""
 
+from difflib import SequenceMatcher
+
 from pycrdt import Doc, Text
 
 from app.core.editor_content_limits import validate_editor_content
@@ -57,6 +59,19 @@ def replace_markdown_range(
             text.insert(left_utf8, normalized)
 
 
+def _apply_minimal_splices(
+    document: Doc, base_offset: int, old: str, new: str
+) -> None:
+    """Apply minimal character-level splices so unchanged CRDT identities survive."""
+    if old == new:
+        return
+    opcodes = SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+    for tag, i1, i2, j1, j2 in reversed(opcodes):
+        if tag == "equal":
+            continue
+        replace_markdown_range(document, base_offset + i1, base_offset + i2, new[j1:j2])
+
+
 def replace_markdown_exact(
     document: Doc, old: str, new: str, replace_all: bool = False
 ) -> None:
@@ -80,34 +95,16 @@ def replace_markdown_exact(
         else content.replace(old_normalized, new_normalized, 1)
     )
     for position in reversed(matches):
-        replace_markdown_range(
-            document, position, position + len(old_normalized), new_normalized
-        )
+        _apply_minimal_splices(document, position, old_normalized, new_normalized)
     markdown_text_of(document)
 
 
 def replace_markdown_content(document: Doc, new_content: str) -> None:
-    """Apply a minimal common-prefix/suffix splice so unaffected CRDT identities survive."""
+    """Apply minimal splices so unaffected CRDT identities survive."""
     current = markdown_text_of(document)
     target = _normalize_newlines(new_content)
     validate_editor_content(target)
     if current == target:
         return
-    prefix = 0
-    limit = min(len(current), len(target))
-    while prefix < limit and current[prefix] == target[prefix]:
-        prefix += 1
-    suffix = 0
-    remaining = limit - prefix
-    while (
-        suffix < remaining
-        and current[len(current) - 1 - suffix] == target[len(target) - 1 - suffix]
-    ):
-        suffix += 1
-    replace_markdown_range(
-        document,
-        prefix,
-        len(current) - suffix,
-        target[prefix : len(target) - suffix],
-    )
+    _apply_minimal_splices(document, 0, current, target)
     markdown_text_of(document)
