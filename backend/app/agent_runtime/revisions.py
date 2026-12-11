@@ -884,21 +884,22 @@ async def _resolve_rollback_revisions(
     *,
     agent_session_id: str,
     revision_id: str,
-) -> tuple[Revision, list[Revision]]:
+) -> tuple[Revision, int, list[Revision]]:
     target = await revision_repo.get_by_id(session, revision_id)
     if target is None:
         raise NotFoundError(f"版本不存在: {revision_id}")
     if target.agent_session_id != agent_session_id:
         raise NotFoundError(f"版本不属于会话: {revision_id}")
-    if target.user_message_seq is None:
+    user_message_seq = target.user_message_seq
+    if user_message_seq is None:
         raise ValueError("revision 缺少 user_message_seq，无法按用户消息回滚")
 
     revisions = await revision_repo.list_by_agent_session_from_seq(
         session,
         agent_session_id,
-        target.user_message_seq,
+        user_message_seq,
     )
-    return target, revisions
+    return target, user_message_seq, revisions
 
 
 async def preview_rollback_for_session(
@@ -907,7 +908,7 @@ async def preview_rollback_for_session(
     agent_session_id: str,
     revision_id: str,
 ) -> AgentRollbackPreview:
-    _, revisions = await _resolve_rollback_revisions(
+    _, _, revisions = await _resolve_rollback_revisions(
         session,
         agent_session_id=agent_session_id,
         revision_id=revision_id,
@@ -939,7 +940,7 @@ async def rollback_revision_for_session(
     revision_id: str,
     mode: str = "separate",
 ) -> AgentRollbackResult:
-    target, revisions = await _resolve_rollback_revisions(
+    target, target_user_message_seq, revisions = await _resolve_rollback_revisions(
         session,
         agent_session_id=agent_session_id,
         revision_id=revision_id,
@@ -1293,14 +1294,14 @@ async def rollback_revision_for_session(
     await compaction_repo.delete_intersecting_or_after(
         session,
         agent_session_id,
-        target.user_message_seq,
+        target_user_message_seq,
     )
     await message_repo.clear_tool_message_prune_marks(
         session,
         session_id=agent_session_id,
         revision_ids=[revision.id for revision in revisions],
     )
-    await message_repo.delete_from_seq(session, agent_session_id, target.user_message_seq)
+    await message_repo.delete_from_seq(session, agent_session_id, target_user_message_seq)
     child_rollback_result = await rollback_child_runs_for_parent_revisions(
         session,
         parent_revision_ids=[revision.id for revision in revisions],
@@ -1312,7 +1313,7 @@ async def rollback_revision_for_session(
     previous = await revision_repo.latest_active_agent_revision_before_seq(
         session,
         agent_session_id,
-        target.user_message_seq,
+        target_user_message_seq,
     )
     if target.task_id:
         task = await task_repo.get_by_id(session, target.task_id)

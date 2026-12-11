@@ -1409,7 +1409,13 @@ export const AgentMessages = memo(function AgentMessages({
         }
       }
     },
-    [isCheckingRollback, isRollbacking, isRunning, onPreviewRollback, settings?.humanAiCollaboration],
+    [
+      isCheckingRollback,
+      isRollbacking,
+      isRunning,
+      onPreviewRollback,
+      settings?.humanAiCollaboration,
+    ],
   );
 
   const confirmRollback = useCallback(async () => {

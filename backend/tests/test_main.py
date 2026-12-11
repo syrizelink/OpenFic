@@ -71,6 +71,7 @@ async def test_lifespan_refreshes_catalog_in_background_and_cancels_on_shutdown(
     monkeypatch.setattr(main, "load_audit_details_persistence", do_nothing)
     monkeypatch.setattr(main, "start_audit_queue", lambda: None)
     monkeypatch.setattr(main, "start_background_runtime", do_nothing)
+    monkeypatch.setattr(main, "_start_collaboration_if_enabled", do_nothing)
     monkeypatch.setattr(main, "_print_startup_banner", lambda _: None)
     monkeypatch.setattr(main, "stop_background_runtime", do_nothing)
     monkeypatch.setattr(main, "stop_audit_queue", do_nothing)

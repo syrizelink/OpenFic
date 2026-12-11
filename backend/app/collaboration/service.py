@@ -127,7 +127,11 @@ async def load_document(session: AsyncSession, room: str) -> dict:
 
 
 async def persist_document(
-    session: AsyncSession, data: dict, *, record_activity: bool = True
+    session: AsyncSession,
+    data: dict,
+    *,
+    record_activity: bool = True,
+    word_count: int | None = None,
 ) -> None:
     from app.storage.services import chapter_service
 
@@ -153,6 +157,7 @@ async def persist_document(
             session,
             chapter_id,
             content=data["content"],
+            word_count=word_count,
             record_activity=record_activity,
         )
         await session.flush()
@@ -210,7 +215,12 @@ async def load_markdown_document(session: AsyncSession, room: str) -> dict:
     }
 
 
-async def persist_markdown_document(session: AsyncSession, data: dict) -> None:
+async def persist_markdown_document(
+    session: AsyncSession,
+    data: dict,
+    *,
+    token_count: int | None = None,
+) -> None:
     from app.storage.services import (
         character_service,
         note_service,
@@ -250,8 +260,10 @@ async def persist_markdown_document(session: AsyncSession, data: dict) -> None:
                 session,
                 entity_id,
                 content=data["content"],
-                token_count=world_info_entry_service._calculate_token_count(
-                    data["content"]
+                token_count=(
+                    token_count
+                    if token_count is not None
+                    else world_info_entry_service._calculate_token_count(data["content"])
                 ),
             )
         elif entity_type == "character":
@@ -604,27 +616,40 @@ class CollaborationHub:
 hub = CollaborationHub()
 
 
-async def edit_chapter(session: AsyncSession, chapter_id: str, **edit: Any) -> dict:
+async def edit_chapter(
+    session: AsyncSession,
+    chapter_id: str,
+    *,
+    word_count: int | None = None,
+    **edit: Any,
+) -> dict:
     await hub.start()
     record = await document_record(session, chapter_id)
     # The caller holds the per-chapter lock until the binary state and revision
     # are committed. No external process or second database connection is used.
     saved = await load_document(session, room_for(record))
     result = hub.prepare(room_for(record), saved, **edit)
-    await persist_document(session, result, record_activity=False)
+    await persist_document(
+        session, result, record_activity=False, word_count=word_count
+    )
     session.info.setdefault("collaboration_updates", []).append(result)
     return result
 
 
 async def edit_markdown_document(
-    session: AsyncSession, entity_type: str, entity_id: str, **edit: Any
+    session: AsyncSession,
+    entity_type: str,
+    entity_id: str,
+    *,
+    token_count: int | None = None,
+    **edit: Any,
 ) -> dict:
     await hub.start()
     record = await markdown_document_record(session, entity_type, entity_id)
     room = markdown_room_for(record)
     saved = await load_markdown_document(session, room)
     result = hub.prepare(room, saved, **edit)
-    await persist_markdown_document(session, result)
+    await persist_markdown_document(session, result, token_count=token_count)
     session.info.setdefault("collaboration_updates", []).append(result)
     return result
 

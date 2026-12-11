@@ -4784,6 +4784,21 @@ class TestAgentAPI:
                 exists=False,
             )
         )
+        session.add(
+            Commit(
+                revision_id=revision.id,
+                chapter_id="chap-created-rollback",
+                operation="create",
+                snapshot_title=None,
+                snapshot_content=None,
+                snapshot_word_count=0,
+                snapshot_order=None,
+                new_title="新章节",
+                new_content="新内容",
+                new_word_count=3,
+                new_order=2,
+            )
+        )
         await session.commit()
 
         fake_runner = SimpleNamespace(
