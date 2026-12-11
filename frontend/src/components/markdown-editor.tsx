@@ -1,10 +1,16 @@
 import { Box, Tooltip } from "@radix-ui/themes";
+import type { Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { useEditor, EditorContent } from "@tiptap/react";
 import type { Editor } from "@tiptap/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
+import { useTranslation } from "react-i18next";
+import type * as Y from "yjs";
 
+import type { DocumentCollaboration } from "@/hooks/use-document-collaboration";
+
+import { CollaborationErrorOverlay } from "./collaboration-error-overlay";
 import { ContextMenu } from "./context-menu";
 import { EditorStatusBar, type EditorStatusBarScope } from "./editor-status-bar";
 import {
@@ -13,8 +19,127 @@ import {
   type EditorToolbarExtraAction,
 } from "./editor-toolbar";
 import { ExternalLinkSafetyDialog } from "./external-link-safety-dialog";
-import { createMarkdownEditorExtensions } from "./markdown-editor-config";
+import {
+  createMarkdownEditorExtensions,
+  MARKDOWN_COLLABORATION_SYNC_META,
+} from "./markdown-editor-config";
 import { TitleInput } from "./title-input";
+
+const MARKDOWN_LOCAL_ORIGIN = "openfic-markdown-local";
+
+function applyMarkdownDiffToYText(yText: Y.Text, nextMarkdown: string): void {
+  const current = yText.toString();
+  if (current === nextMarkdown) return;
+
+  let prefix = 0;
+  const minLen = Math.min(current.length, nextMarkdown.length);
+  while (prefix < minLen && current.charCodeAt(prefix) === nextMarkdown.charCodeAt(prefix)) {
+    prefix += 1;
+  }
+
+  let suffix = 0;
+  const maxSuffix = minLen - prefix;
+  while (
+    suffix < maxSuffix &&
+    current.charCodeAt(current.length - 1 - suffix) ===
+      nextMarkdown.charCodeAt(nextMarkdown.length - 1 - suffix)
+  ) {
+    suffix += 1;
+  }
+
+  // Never split a UTF-16 surrogate pair at either edit boundary.
+  if (prefix > 0 && prefix < current.length) {
+    const prevCode = current.charCodeAt(prefix - 1);
+    if (prevCode >= 0xd800 && prevCode <= 0xdbff) {
+      prefix -= 1;
+    }
+  }
+  if (suffix > 0) {
+    const curIdx = current.length - suffix;
+    const nextIdx = nextMarkdown.length - suffix;
+    if (curIdx > prefix && nextIdx > prefix) {
+      const curCode = current.charCodeAt(curIdx);
+      const nextCode = nextMarkdown.charCodeAt(nextIdx);
+      if ((curCode >= 0xdc00 && curCode <= 0xdfff) || (nextCode >= 0xdc00 && nextCode <= 0xdfff)) {
+        suffix -= 1;
+      }
+    }
+  }
+
+  const deleteCount = current.length - prefix - suffix;
+  const insertText = nextMarkdown.slice(prefix, nextMarkdown.length - suffix);
+  if (deleteCount === 0 && insertText.length === 0) return;
+
+  yText.doc?.transact(() => {
+    if (deleteCount > 0) yText.delete(prefix, deleteCount);
+    if (insertText.length > 0) yText.insert(prefix, insertText);
+  }, MARKDOWN_LOCAL_ORIGIN);
+}
+
+function applyRemoteMarkdownToEditor(editor: Editor, remoteMarkdown: string): boolean {
+  if (editor.isDestroyed) return false;
+  const parsed = editor.markdown?.parse(remoteMarkdown);
+  if (!parsed) return false;
+
+  const normalizedDocJson =
+    parsed.content && parsed.content.length > 0
+      ? parsed
+      : { type: "doc", content: [{ type: "paragraph" }] };
+
+  try {
+    const nextDoc = editor.schema.nodeFromJSON(normalizedDocJson);
+    const oldDoc = editor.state.doc;
+
+    let startBlock = 0;
+    const minBlocks = Math.min(oldDoc.childCount, nextDoc.childCount);
+    while (startBlock < minBlocks && oldDoc.child(startBlock).eq(nextDoc.child(startBlock))) {
+      startBlock += 1;
+    }
+
+    let endBlockOffset = 0;
+    const maxEndOffset = minBlocks - startBlock;
+    while (
+      endBlockOffset < maxEndOffset &&
+      oldDoc
+        .child(oldDoc.childCount - 1 - endBlockOffset)
+        .eq(nextDoc.child(nextDoc.childCount - 1 - endBlockOffset))
+    ) {
+      endBlockOffset += 1;
+    }
+
+    if (startBlock === oldDoc.childCount && startBlock === nextDoc.childCount) {
+      return false;
+    }
+
+    let from = 0;
+    for (let i = 0; i < startBlock; i += 1) from += oldDoc.child(i).nodeSize;
+    let to = oldDoc.content.size;
+    for (let i = 0; i < endBlockOffset; i += 1) {
+      to -= oldDoc.child(oldDoc.childCount - 1 - i).nodeSize;
+    }
+
+    let newFrom = 0;
+    for (let i = 0; i < startBlock; i += 1) newFrom += nextDoc.child(i).nodeSize;
+    let newTo = nextDoc.content.size;
+    for (let i = 0; i < endBlockOffset; i += 1) {
+      newTo -= nextDoc.child(nextDoc.childCount - 1 - i).nodeSize;
+    }
+
+    const slice = nextDoc.slice(newFrom, newTo);
+    const tr = editor.state.tr
+      .replace(from, to, slice)
+      .setMeta("addToHistory", false)
+      .setMeta(MARKDOWN_COLLABORATION_SYNC_META, true);
+    editor.view.dispatch(tr);
+    return true;
+  } catch {
+    editor.commands.setContent(remoteMarkdown, {
+      contentType: "markdown",
+      emitUpdate: false,
+    });
+    return true;
+  }
+}
 
 export interface MarkdownEditorProps {
   scope: Exclude<EditorStatusBarScope, "chapter">;
@@ -28,6 +153,9 @@ export interface MarkdownEditorProps {
   hasChanges?: boolean;
   isLocked?: boolean;
   onLockedAction?: () => void;
+  collaboration?: DocumentCollaboration;
+  onCloseTab?: () => void;
+  onContentLimitExceeded?: (content: string) => void;
   placeholder?: string;
   titlePlaceholder?: string;
   extraToolbarActions?: EditorToolbarExtraAction[];
@@ -87,6 +215,9 @@ export function MarkdownEditor({
   hasChanges = false,
   isLocked = false,
   onLockedAction,
+  collaboration,
+  onCloseTab,
+  onContentLimitExceeded,
   placeholder,
   titlePlaceholder,
   extraToolbarActions,
@@ -103,13 +234,38 @@ export function MarkdownEditor({
   scrollTop = 0,
   onScrollPositionChange,
 }: MarkdownEditorProps) {
+  const { t } = useTranslation();
+  const isCollaborative = collaboration !== undefined;
+  const sharedDocument = collaboration?.document;
+  const hasCollaborationError = Boolean(collaboration?.error);
+  const isCollaborationReadOnly = Boolean(collaboration?.isReadOnly);
+  const isEditorLocked = isLocked || hasCollaborationError || isCollaborationReadOnly;
+  const hasUnsavedChanges = hasChanges || (collaboration?.hasPendingChanges ?? false);
+
   // Multipart form submissions normalize line endings to CRLF.
   const normalizedContent = useMemo(() => content.replace(/\r\n?/g, "\n"), [content]);
-  const contentSyncedRef = useRef(normalizedContent);
-  const initialContentRef = useRef(normalizedContent);
+  const initialCollaborativeContent = useMemo(
+    () => (sharedDocument ? sharedDocument.getText("markdown").toString() : normalizedContent),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sharedDocument],
+  );
+  const contentSyncedRef = useRef(
+    isCollaborative ? initialCollaborativeContent : normalizedContent,
+  );
+  const initialContentRef = useRef(
+    isCollaborative ? initialCollaborativeContent : normalizedContent,
+  );
   const onSaveRef = useRef(onSave);
   const onLockedActionRef = useRef(onLockedAction);
+  const onContentChangeRef = useRef(onContentChange);
+  const onContentLimitExceededRef = useRef(onContentLimitExceeded);
   const isLockedRef = useRef(isLocked);
+  const isEditorLockedRef = useRef(isEditorLocked);
+  const hasCollaborationErrorRef = useRef(hasCollaborationError);
+  const isCollaborationReadOnlyRef = useRef(isCollaborationReadOnly);
+  const flushCollaborationRef = useRef(collaboration?.flush);
+  const applyingRemoteRef = useRef(false);
+  const pendingRemoteMarkdownRef = useRef<string | null>(null);
   const editorContentRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const initialScrollTopRef = useRef(scrollTop);
@@ -117,10 +273,17 @@ export function MarkdownEditor({
   const scrollPositionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pendingExternalLink, setPendingExternalLink] = useState<string | null>(null);
   const [hoveredEditorLink, setHoveredEditorLink] = useState<HoveredEditorLink | null>(null);
+  const [, setRemoteSyncTick] = useState(0);
 
   onSaveRef.current = onSave;
   onLockedActionRef.current = onLockedAction;
+  onContentChangeRef.current = onContentChange;
+  onContentLimitExceededRef.current = onContentLimitExceeded;
   isLockedRef.current = isLocked;
+  isEditorLockedRef.current = isEditorLocked;
+  hasCollaborationErrorRef.current = hasCollaborationError;
+  isCollaborationReadOnlyRef.current = isCollaborationReadOnly;
+  flushCollaborationRef.current = collaboration?.flush;
 
   const handleEditorLinkClick = useCallback(
     (_view: EditorView, _pos: number, event: MouseEvent) => {
@@ -172,17 +335,24 @@ export function MarkdownEditor({
     () =>
       createMarkdownEditorExtensions({
         placeholder: placeholder ?? "",
+        collaborationContentLimit: isCollaborative
+          ? (overLimitContent) => {
+              onContentLimitExceededRef.current?.(overLimitContent);
+            }
+          : undefined,
         shortcuts: {
           onSave: () => {
+            if (hasCollaborationErrorRef.current || isCollaborationReadOnlyRef.current) return;
             if (isLockedRef.current) {
               onLockedActionRef.current?.();
               return;
             }
+            flushCollaborationRef.current?.();
             onSaveRef.current();
           },
         },
       }),
-    [placeholder],
+    [isCollaborative, placeholder],
   );
   const editorProps = useMemo(
     () => ({ handleClick: handleEditorLinkClick }),
@@ -193,7 +363,7 @@ export function MarkdownEditor({
     extensions: editorExtensions,
     content: initialContentRef.current,
     contentType: "markdown",
-    editable: !isLocked,
+    editable: !isEditorLocked,
     editorProps,
   });
   const editorRef = useRef(editor);
@@ -208,26 +378,108 @@ export function MarkdownEditor({
   }, [editor, externalEditorRef, onEditorChange]);
 
   useEffect(() => {
+    if (!isCollaborative) return;
+    if (initialCollaborativeContent !== normalizedContent) {
+      onContentChangeRef.current(initialCollaborativeContent);
+    }
+    // Sync initial CRDT snapshot to parent (e.g. token count) once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isCollaborative, sharedDocument]);
+
+  useEffect(() => {
     if (!editor) return;
-    const onUpdate = () => {
+    const onUpdate = ({ transaction }: { transaction: Transaction }) => {
+      if (applyingRemoteRef.current || transaction.getMeta(MARKDOWN_COLLABORATION_SYNC_META)) {
+        return;
+      }
+      if (isEditorLockedRef.current) return;
       const markdown = editorRef.current?.getMarkdown();
-      if (markdown !== undefined && markdown !== contentSyncedRef.current) {
+      if (markdown === undefined) return;
+      if (sharedDocument) {
+        const yText = sharedDocument.getText("markdown");
+        if (markdown !== yText.toString()) {
+          applyMarkdownDiffToYText(yText, markdown);
+        }
+        if (markdown !== contentSyncedRef.current) {
+          contentSyncedRef.current = markdown;
+          onContentChangeRef.current(markdown);
+        }
+        return;
+      }
+      if (markdown !== contentSyncedRef.current) {
         contentSyncedRef.current = markdown;
-        onContentChange(markdown);
+        onContentChangeRef.current(markdown);
       }
     };
     editor.on("update", onUpdate);
     return () => {
       editor.off("update", onUpdate);
     };
-  }, [editor, onContentChange]);
+  }, [editor, sharedDocument]);
+
+  useEffect(() => {
+    if (!editor || !sharedDocument) return;
+    const yText = sharedDocument.getText("markdown");
+
+    const applyRemote = (remoteMarkdown: string) => {
+      if (editor.isDestroyed) return;
+      if (editor.view.composing) {
+        pendingRemoteMarkdownRef.current = remoteMarkdown;
+        return;
+      }
+      pendingRemoteMarkdownRef.current = null;
+      applyingRemoteRef.current = true;
+      try {
+        applyRemoteMarkdownToEditor(editor, remoteMarkdown);
+        const syncedMarkdown = editor.getMarkdown() ?? remoteMarkdown;
+        contentSyncedRef.current = syncedMarkdown;
+      } finally {
+        applyingRemoteRef.current = false;
+      }
+      onContentChangeRef.current(remoteMarkdown);
+      setRemoteSyncTick((tick) => tick + 1);
+    };
+
+    const handleYTextChange = (_event: Y.YTextEvent, transaction: Y.Transaction) => {
+      if (transaction.origin === MARKDOWN_LOCAL_ORIGIN) return;
+      const remoteMarkdown = yText.toString();
+      if (remoteMarkdown === contentSyncedRef.current && !pendingRemoteMarkdownRef.current) return;
+      applyRemote(remoteMarkdown);
+    };
+
+    const handleCompositionEnd = () => {
+      const pending = pendingRemoteMarkdownRef.current;
+      if (pending !== null) {
+        pendingRemoteMarkdownRef.current = null;
+        applyRemote(yText.toString());
+      }
+    };
+
+    const dom = editor.view.dom;
+    yText.observe(handleYTextChange);
+    dom.addEventListener("compositionend", handleCompositionEnd);
+
+    const latestRemote = yText.toString();
+    if (latestRemote !== contentSyncedRef.current) {
+      applyRemote(latestRemote);
+    }
+
+    return () => {
+      yText.unobserve(handleYTextChange);
+      dom.removeEventListener("compositionend", handleCompositionEnd);
+    };
+  }, [editor, sharedDocument]);
 
   useEffect(() => {
     if (!editor) return;
-    editor.setEditable(!isLocked);
-  }, [editor, isLocked]);
+    editor.setEditable(!isEditorLocked, false);
+    if (hasCollaborationError && editor.isFocused) {
+      editor.commands.blur();
+    }
+  }, [editor, hasCollaborationError, isEditorLocked]);
 
   useEffect(() => {
+    if (isCollaborative) return;
     const currentEditor = editorRef.current;
     if (!currentEditor) return;
     if (normalizedContent === contentSyncedRef.current) return;
@@ -237,7 +489,7 @@ export function MarkdownEditor({
       contentType: "markdown",
       emitUpdate: false,
     });
-  }, [normalizedContent, editor]);
+  }, [normalizedContent, editor, isCollaborative]);
 
   const flushScrollPosition = useCallback(() => {
     if (scrollPositionTimerRef.current) {
@@ -295,114 +547,154 @@ export function MarkdownEditor({
     };
   }, [editor, onScrollPositionChange]);
 
+  const triggerSave = useCallback(() => {
+    if (hasCollaborationError || isCollaborationReadOnly) return;
+    if (isLocked) {
+      onLockedAction?.();
+      return;
+    }
+    collaboration?.flush();
+    onSave();
+  }, [
+    collaboration,
+    hasCollaborationError,
+    isCollaborationReadOnly,
+    isLocked,
+    onLockedAction,
+    onSave,
+  ]);
+
   useHotkeys(
     "mod+s",
     (event) => {
       event.preventDefault();
-      if (isLocked) {
-        onLockedAction?.();
-        return;
-      }
-      onSave();
+      triggerSave();
     },
     { enableOnFormTags: true },
   );
 
   const handleTitleBlur = useCallback(() => {
-    if (hasChanges && !isLocked && !isSaveBlocked) {
+    if (hasChanges && !isEditorLocked && !isSaveBlocked) {
       onSave();
     }
-  }, [hasChanges, isLocked, isSaveBlocked, onSave]);
+  }, [hasChanges, isEditorLocked, isSaveBlocked, onSave]);
 
-  const saveStatus = isSaving ? "saving" : hasChanges ? "unsaved" : "saved";
+  const saveStatus = isSaving ? "saving" : hasUnsavedChanges ? "unsaved" : "saved";
+  let effectiveSaveStatusText = saveStatusText;
+  if (collaboration) {
+    let saveMessage = "";
+    if (collaboration.isReadOnly) saveMessage = t("writing.collaborationReadOnly");
+    else if (collaboration.status === "offline") saveMessage = t("writing.collaborationOffline");
+    else if (isSaving) saveMessage = t("writing.saving");
+    else if (hasChanges) saveMessage = t("writing.unsavedChanges");
+    else if (collaboration.status === "pending") saveMessage = t("writing.collaborationPending");
+    else if (collaboration.status === "synced") saveMessage = t("writing.collaborationSynced");
+    effectiveSaveStatusText = {
+      saving: saveMessage,
+      saved: saveMessage,
+      unsaved: saveMessage,
+    };
+  }
   const wordCount = externalWordCount ?? editor?.storage.characterCount?.characters() ?? 0;
 
   return (
-    <Box
-      style={{
-        height: "100%",
-        minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
-      }}
-    >
-      {lockedBanner}
-
-      <EditorToolbar
-        editor={editor}
-        onSave={onSave}
-        isSaving={isSaving}
-        hasChanges={hasChanges}
-        isAgentLocked={isLocked}
-        onLockedAction={onLockedAction}
-        extraActions={extraToolbarActions}
-        toolbarPrefix={toolbarPrefix}
-        toolbarActions={toolbarActions}
-        showMarkdownTools
-      />
-
-      <Box
-        ref={scrollContainerRef}
-        style={{ flex: 1, minHeight: 0, overflow: "auto" }}
-        className="tiptap-editor-wrapper"
-        onScroll={handleEditorScroll}
+    <Box className="chapter-editor-shell">
+      <div
+        style={{ display: "contents" }}
+        inert={hasCollaborationError || undefined}
       >
+        {lockedBanner}
+
+        <EditorToolbar
+          editor={editor}
+          onSave={triggerSave}
+          isSaving={isSaving}
+          hasChanges={hasUnsavedChanges}
+          isAgentLocked={isLocked || isCollaborationReadOnly}
+          onLockedAction={isLocked ? onLockedAction : undefined}
+          extraActions={extraToolbarActions}
+          toolbarPrefix={toolbarPrefix}
+          toolbarActions={toolbarActions}
+          showMarkdownTools
+        />
+
         <Box
-          style={{
-            maxWidth,
-            margin: "0 auto",
-          }}
-          className="markdown-editor-content"
+          ref={scrollContainerRef}
+          style={{ flex: 1, minHeight: 0, overflow: "auto" }}
+          className="tiptap-editor-wrapper"
+          onScroll={handleEditorScroll}
         >
-          <TitleInput
-            value={title}
-            onChange={onTitleChange}
-            onBlur={handleTitleBlur}
-            disabled={isLocked}
-            onDisabledClick={onLockedAction}
-            placeholder={titlePlaceholder}
-          />
-          <Box style={{ borderBottom: "1px solid var(--gray-a4)" }} />
           <Box
-            py="5"
-            ref={editorContentRef}
-            data-plugin-selection-source={selectionSource?.kind}
-            data-plugin-selection-id={selectionSource?.id}
-            data-plugin-selection-project={selectionSource?.projectId}
-            data-plugin-editor-context-menu={!isLocked ? "true" : undefined}
-            onMouseOver={handleEditorLinkMouseOver}
-            onMouseOut={handleEditorLinkMouseOut}
+            style={{
+              maxWidth,
+              margin: "0 auto",
+            }}
+            className="markdown-editor-content"
           >
-            <EditorContent
-              editor={editor}
-              className="tiptap-editor"
+            <TitleInput
+              value={title}
+              onChange={onTitleChange}
+              onBlur={handleTitleBlur}
+              disabled={isLocked || isCollaborationReadOnly}
+              onDisabledClick={isLocked ? onLockedAction : undefined}
+              placeholder={titlePlaceholder}
             />
+            <Box style={{ borderBottom: "1px solid var(--gray-a4)" }} />
+            <Box
+              py="5"
+              ref={editorContentRef}
+              data-plugin-selection-source={selectionSource?.kind}
+              data-plugin-selection-id={selectionSource?.id}
+              data-plugin-selection-project={selectionSource?.projectId}
+              data-plugin-editor-context-menu={!isLocked ? "true" : undefined}
+              onMouseOver={handleEditorLinkMouseOver}
+              onMouseOut={handleEditorLinkMouseOut}
+            >
+              <EditorContent
+                editor={editor}
+                className="tiptap-editor"
+              />
+            </Box>
           </Box>
         </Box>
-      </Box>
 
-      {!isLocked && (
-        <ContextMenu
-          editor={editor}
-          containerRef={editorContentRef}
+        {!isLocked && (
+          <ContextMenu
+            editor={editor}
+            containerRef={editorContentRef}
+          />
+        )}
+
+        <ExternalLinkSafetyDialog
+          isOpen={pendingExternalLink !== null}
+          url={pendingExternalLink ?? ""}
+          onClose={() => setPendingExternalLink(null)}
         />
-      )}
 
-      <ExternalLinkSafetyDialog
-        isOpen={pendingExternalLink !== null}
-        url={pendingExternalLink ?? ""}
-        onClose={() => setPendingExternalLink(null)}
-      />
+        <EditorLinkTooltip link={hoveredEditorLink} />
 
-      <EditorLinkTooltip link={hoveredEditorLink} />
+        <EditorStatusBar
+          scope={scope}
+          count={wordCount}
+          countLabel={wordCountLabel}
+          saveStatus={saveStatus}
+          saveStatusText={effectiveSaveStatusText}
+        />
+      </div>
 
-      <EditorStatusBar
-        scope={scope}
-        count={wordCount}
-        countLabel={wordCountLabel}
-        saveStatus={saveStatus}
-        saveStatusText={saveStatusText}
-      />
+      {collaboration?.error ? (
+        <CollaborationErrorOverlay
+          message={collaboration.error}
+          onReconnect={collaboration.reconnect}
+          onDismiss={collaboration.dismissError}
+          dismissLabel={
+            collaboration.isReadOnly
+              ? t("writing.collaborationViewContent")
+              : t("writing.collaborationIgnore")
+          }
+          onCloseTab={onCloseTab}
+        />
+      ) : null}
     </Box>
   );
 }

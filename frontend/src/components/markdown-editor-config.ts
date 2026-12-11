@@ -9,10 +9,17 @@ import { Plugin } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 import { createLowlight, common } from "lowlight";
 
+import {
+  getEditorContentLimit,
+  MAX_EDITOR_CONTENT_CHARACTERS,
+  MAX_EDITOR_CONTENT_LINES,
+} from "@/lib/editor-content-limits";
+
 import { serializeClipboardMarkdown } from "./editor-clipboard";
 import { createEditorShortcuts, type EditorShortcutCallbacks } from "./editor-shortcuts";
 
 export type { EditorShortcutCallbacks } from "./editor-shortcuts";
+export const MARKDOWN_COLLABORATION_SYNC_META = "openfic-markdown-y-sync";
 
 const MarkdownOrderedList = OrderedList.extend({
   parseMarkdown(token, helpers) {
@@ -123,13 +130,75 @@ const MarkdownClipboard = Extension.create({
   },
 });
 
+export function createMarkdownCollaborationContentLimitExtension(
+  onLimitExceeded: (content: string) => void,
+) {
+  return Extension.create({
+    name: "markdownCollaborationContentLimit",
+
+    addProseMirrorPlugins() {
+      const editor = this.editor;
+
+      return [
+        new Plugin({
+          filterTransaction(tr, state) {
+            if (!tr.docChanged) return true;
+            if (tr.getMeta(MARKDOWN_COLLABORATION_SYNC_META)) return true;
+
+            const serializeDoc = (doc: typeof tr.doc) => {
+              const plain = doc.textBetween(0, doc.content.size, "\n", "\n");
+              if (
+                plain.length <= MAX_EDITOR_CONTENT_CHARACTERS * 0.7 &&
+                plain.split("\n").length <= MAX_EDITOR_CONTENT_LINES * 0.7
+              ) {
+                return plain;
+              }
+              try {
+                return editor.markdown?.serialize(doc.toJSON()) ?? plain;
+              } catch {
+                return plain;
+              }
+            };
+
+            const nextText = serializeDoc(tr.doc);
+            const nextLimit = getEditorContentLimit(nextText);
+            if (nextLimit.isWithinLimit) {
+              return true;
+            }
+
+            const prevText = serializeDoc(state.doc);
+            const prevLimit = getEditorContentLimit(prevText);
+            const reducesLines = nextLimit.lineCount < prevLimit.lineCount;
+            const reducesChars = nextLimit.characterCount < prevLimit.characterCount;
+            if (
+              (prevLimit.characterCount > MAX_EDITOR_CONTENT_CHARACTERS &&
+                reducesChars &&
+                nextLimit.lineCount <= Math.max(prevLimit.lineCount, MAX_EDITOR_CONTENT_LINES)) ||
+              (prevLimit.lineCount > MAX_EDITOR_CONTENT_LINES &&
+                reducesLines &&
+                nextLimit.characterCount <=
+                  Math.max(prevLimit.characterCount, MAX_EDITOR_CONTENT_CHARACTERS))
+            ) {
+              return true;
+            }
+
+            onLimitExceeded(nextText);
+            return false;
+          },
+        }),
+      ];
+    },
+  });
+}
+
 export interface MarkdownEditorExtensionsOptions {
   placeholder?: string;
   shortcuts?: EditorShortcutCallbacks;
+  collaborationContentLimit?: (content: string) => void;
 }
 
 export function createMarkdownEditorExtensions(options: MarkdownEditorExtensionsOptions = {}) {
-  const { placeholder = "", shortcuts } = options;
+  const { placeholder = "", shortcuts, collaborationContentLimit } = options;
 
   const extensions = [
     StarterKit.configure({
@@ -153,6 +222,10 @@ export function createMarkdownEditorExtensions(options: MarkdownEditorExtensions
     Markdown,
     MarkdownClipboard,
   ];
+
+  if (collaborationContentLimit) {
+    extensions.push(createMarkdownCollaborationContentLimitExtension(collaborationContentLimit));
+  }
 
   if (shortcuts) {
     extensions.push(createEditorShortcuts(shortcuts));

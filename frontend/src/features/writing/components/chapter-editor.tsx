@@ -3,16 +3,21 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Collaboration from "@tiptap/extension-collaboration";
 import { useEditor, EditorContent } from "@tiptap/react";
 import { isAxiosError } from "axios";
-import { AlertCircle, AtSign } from "lucide-react";
+import { AtSign } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
 import wordsCountModule from "words-count";
 
-import { toast } from "@/components";
-import { TitleInput, EditorToolbar, Spinner } from "@/components";
-import { ContextMenu } from "@/components";
+import {
+  CollaborationErrorOverlay,
+  ContextMenu,
+  EditorToolbar,
+  Spinner,
+  TitleInput,
+  toast,
+} from "@/components";
 import { EditorStatusBar } from "@/components/editor-status-bar";
 import {
   buildChapterMentionTag,
@@ -1011,7 +1016,7 @@ function ChapterEditorContent({
       </div>
 
       {collaboration?.error ? (
-        <ChapterEditorCollaborationErrorOverlay
+        <CollaborationErrorOverlay
           message={collaboration.error}
           onReconnect={collaboration.reconnect}
           onDismiss={collaboration.dismissError}
@@ -1024,92 +1029,6 @@ function ChapterEditorContent({
         />
       ) : null}
     </Box>
-  );
-}
-
-function ChapterEditorCollaborationErrorOverlay({
-  message,
-  onReconnect,
-  onDismiss,
-  dismissLabel,
-  onCloseTab,
-}: {
-  message: string;
-  onReconnect: () => void;
-  onDismiss?: () => void;
-  dismissLabel?: string;
-  onCloseTab?: () => void;
-}) {
-  const { t } = useTranslation();
-
-  return (
-    <Flex
-      className="chapter-editor-overlay"
-      align="center"
-      justify="center"
-      role="alertdialog"
-      aria-modal="true"
-      aria-labelledby="chapter-collaboration-error-title"
-      aria-describedby="chapter-collaboration-error-description"
-    >
-      <Box className="chapter-editor-overlay-panel">
-        <Flex
-          align="center"
-          gap="2"
-        >
-          <AlertCircle
-            size={18}
-            color="var(--red-10)"
-            aria-hidden="true"
-          />
-          <Text
-            id="chapter-collaboration-error-title"
-            size="4"
-            weight="bold"
-          >
-            {t("writing.collaborationErrorTitle")}
-          </Text>
-        </Flex>
-        <Box mt="2">
-          <Text
-            id="chapter-collaboration-error-description"
-            size="2"
-            color="gray"
-          >
-            {message}
-          </Text>
-        </Box>
-        <Flex
-          gap="3"
-          mt="4"
-          justify="end"
-        >
-          {onDismiss ? (
-            <Button
-              variant="soft"
-              color="gray"
-              onClick={onDismiss}
-            >
-              {dismissLabel ?? t("writing.collaborationIgnore")}
-            </Button>
-          ) : onCloseTab ? (
-            <Button
-              variant="soft"
-              color="gray"
-              onClick={onCloseTab}
-            >
-              {t("common.close")}
-            </Button>
-          ) : null}
-          <Button
-            variant="solid"
-            onClick={onReconnect}
-          >
-            {t("writing.collaborationReconnect")}
-          </Button>
-        </Flex>
-      </Box>
-    </Flex>
   );
 }
 
@@ -1313,7 +1232,7 @@ function ConnectedChapterEditor({
     if (collaboration.status !== "offline") return <ChapterEditorLoading />;
     return (
       <Box className="chapter-editor-shell">
-        <ChapterEditorCollaborationErrorOverlay
+        <CollaborationErrorOverlay
           message={collaboration.error ?? t("writing.collaborationUnavailable")}
           onReconnect={collaboration.reconnect}
           onCloseTab={onCloseTab}

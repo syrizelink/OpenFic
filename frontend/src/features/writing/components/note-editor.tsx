@@ -1,10 +1,11 @@
-import { Flex, Text } from "@radix-ui/themes";
+import { Box, Flex, Text } from "@radix-ui/themes";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Editor } from "@tiptap/react";
 import { Lock } from "lucide-react";
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import { MarkdownEditor, Spinner } from "@/components";
+import { CollaborationErrorOverlay, MarkdownEditor, Spinner } from "@/components";
 import { toast } from "@/components/toast";
 import { EditorPluginActions } from "@/features/plugins/editor-plugin-actions";
 import {
@@ -12,6 +13,11 @@ import {
   publishLocalEvent,
   registerPluginEditor,
 } from "@/features/plugins/frontend-host";
+import { fetchSettings } from "@/features/settings/lib/settings-api";
+import {
+  useDocumentCollaboration,
+  type DocumentCollaboration,
+} from "@/hooks/use-document-collaboration";
 import { fetchNote } from "@/lib/api-client";
 import {
   getEditorContentLimit,
@@ -39,8 +45,49 @@ import {
 } from "../lib/writing-working-copy";
 import { useTabsStore } from "../store/use-tabs-store";
 
+const COLLAB_NOTE_TITLE_DRAFT_PREFIX = "openfic-collaboration:title-draft:note:";
+
+interface CollaborativeTitleDraft {
+  title: string;
+  baseTitle: string;
+}
+
+function readCollaborativeTitleDraft(noteId: string): CollaborativeTitleDraft | null {
+  try {
+    const raw = window.localStorage.getItem(`${COLLAB_NOTE_TITLE_DRAFT_PREFIX}${noteId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CollaborativeTitleDraft>;
+    if (typeof parsed.title === "string" && typeof parsed.baseTitle === "string") {
+      return { title: parsed.title, baseTitle: parsed.baseTitle };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCollaborativeTitleDraft(noteId: string, draft: CollaborativeTitleDraft): void {
+  try {
+    window.localStorage.setItem(
+      `${COLLAB_NOTE_TITLE_DRAFT_PREFIX}${noteId}`,
+      JSON.stringify(draft),
+    );
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
+
+function clearCollaborativeTitleDraft(noteId: string): void {
+  try {
+    window.localStorage.removeItem(`${COLLAB_NOTE_TITLE_DRAFT_PREFIX}${noteId}`);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 interface NoteEditorProps {
   noteId: string | null;
+  onCloseTab?: () => void;
   scrollTop?: number;
   projectId?: string;
   isAgentLocked?: boolean;
@@ -49,25 +96,36 @@ interface NoteEditorProps {
 }
 
 interface NoteEditorContentProps {
+  collaboration?: DocumentCollaboration;
   note: Note;
   scrollTop: number;
   initialDraft: WritingDraft;
   initialDraftUpdatedAt: Date;
   workingCopy: WritingWorkingCopyController;
+  onCloseTab?: () => void;
   isAgentLocked?: boolean;
   onScrollPositionChange?: (noteId: string, scrollTop: number) => void;
 }
 
 function NoteEditorContent({
+  collaboration,
   note,
   scrollTop,
   initialDraft,
   initialDraftUpdatedAt,
   workingCopy,
-  isAgentLocked = false,
+  onCloseTab,
+  isAgentLocked: agentLocked = false,
   onScrollPositionChange,
 }: NoteEditorContentProps) {
+  const isCollaborative = collaboration !== undefined;
+  const hasCollaborationError = Boolean(collaboration?.error);
+  const isCollaborationReadOnly = Boolean(collaboration?.isReadOnly);
+  const isAgentLocked = !isCollaborative && agentLocked;
+  const isEditorLocked = isAgentLocked || hasCollaborationError || isCollaborationReadOnly;
+  const flushCollaboration = collaboration?.flush;
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const updateMutation = useUpdateNote(note.projectId);
   const { updateTabTitle } = useTabsStore();
   const { clearWorkingCopy, persistWorkingCopy } = workingCopy;
@@ -77,24 +135,45 @@ function NoteEditorContent({
     [t],
   );
 
-  const [title, setTitle] = useState(initialDraft.title);
-  const titleRef = useRef(initialDraft.title);
-  const [hasChanges, setHasChanges] = useState(
-    !areWritingWorkingCopyDraftsEqual(initialDraft, { title: note.title, content: note.content }),
+  const initialTitle = useMemo(() => {
+    if (!isCollaborative) return initialDraft.title;
+    const recovered = readCollaborativeTitleDraft(note.id);
+    if (!recovered) return initialDraft.title;
+    if (recovered.baseTitle === note.title && recovered.title !== note.title) {
+      return recovered.title;
+    }
+    clearCollaborativeTitleDraft(note.id);
+    return initialDraft.title;
+  }, [initialDraft.title, isCollaborative, note.id, note.title]);
+
+  const initialContent = useMemo(
+    () =>
+      collaboration ? collaboration.document.getText("markdown").toString() : initialDraft.content,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [collaboration?.document, initialDraft.content],
   );
-  const [isSaving, setIsSaving] = useState(false);
-  const [editorContent, setEditorContent] = useState(initialDraft.content);
-  const [editor, setEditor] = useState<Editor | null>(null);
-  const savedContentRef = useRef(initialDraft.content);
-  const latestDraftRef = useRef(initialDraft);
-  const latestDraftUpdatedAtRef = useRef(initialDraftUpdatedAt);
-  const hasChangesRef = useRef(
-    !areWritingWorkingCopyDraftsEqual(initialDraft, { title: note.title, content: note.content }),
-  );
+
+  const [title, setTitle] = useState(initialTitle);
+  const titleRef = useRef(initialTitle);
   const lastSavedDraftRef = useRef<WritingDraft>({
     title: note.title,
     content: note.content,
   });
+  const initialHasChanges = isCollaborative
+    ? lastSavedDraftRef.current.title !== initialTitle
+    : !areWritingWorkingCopyDraftsEqual(initialDraft, {
+        title: note.title,
+        content: note.content,
+      });
+  const [hasChanges, setHasChanges] = useState(initialHasChanges);
+  const [isSaving, setIsSaving] = useState(false);
+  const savingTitleRef = useRef(false);
+  const [editorContent, setEditorContent] = useState(initialContent);
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const savedContentRef = useRef(initialContent);
+  const latestDraftRef = useRef<WritingDraft>({ title: initialTitle, content: initialContent });
+  const latestDraftUpdatedAtRef = useRef(initialDraftUpdatedAt);
+  const hasChangesRef = useRef(initialHasChanges);
   const baseUpdatedAtRef = useRef(note.updatedAt);
   const rejectedContentRef = useRef<string | null>(null);
 
@@ -120,14 +199,56 @@ function NoteEditorContent({
       latestDraftUpdatedAtRef.current = getNextWritingWorkingCopyTimestamp(
         latestDraftUpdatedAtRef.current,
       );
-      persistWorkingCopy(draft, baseUpdatedAtRef.current, latestDraftUpdatedAtRef.current);
+      if (!isCollaborative) {
+        persistWorkingCopy(draft, baseUpdatedAtRef.current, latestDraftUpdatedAtRef.current);
+      }
     },
-    [persistWorkingCopy],
+    [isCollaborative, persistWorkingCopy],
   );
 
   const handleSave = useCallback(async () => {
+    if (hasCollaborationError || isCollaborationReadOnly) return;
     if (isAgentLocked) {
       showLockedToast();
+      return;
+    }
+
+    if (flushCollaboration) {
+      flushCollaboration();
+      const titleToSave = titleRef.current;
+      if (titleToSave === lastSavedDraftRef.current.title || savingTitleRef.current) return;
+      savingTitleRef.current = true;
+      setIsSaving(true);
+      try {
+        const updatedNote = await updateMutation.mutateAsync({
+          noteId: note.id,
+          data: { title: titleToSave },
+        });
+        lastSavedDraftRef.current = {
+          ...lastSavedDraftRef.current,
+          title: updatedNote.title,
+        };
+        baseUpdatedAtRef.current = updatedNote.updatedAt;
+        if (titleRef.current === updatedNote.title) {
+          clearCollaborativeTitleDraft(note.id);
+        } else {
+          writeCollaborativeTitleDraft(note.id, {
+            title: titleRef.current,
+            baseTitle: updatedNote.title,
+          });
+        }
+        updateTabTitle(`note:${updatedNote.id}`, titleRef.current);
+        const isDirty = titleRef.current !== lastSavedDraftRef.current.title;
+        hasChangesRef.current = isDirty;
+        setHasChanges(isDirty);
+      } catch {
+        const isDirty = titleRef.current !== lastSavedDraftRef.current.title;
+        hasChangesRef.current = isDirty;
+        setHasChanges(isDirty);
+      } finally {
+        savingTitleRef.current = false;
+        setIsSaving(false);
+      }
       return;
     }
 
@@ -174,11 +295,14 @@ function NoteEditorContent({
     }
   }, [
     clearWorkingCopy,
+    flushCollaboration,
+    hasCollaborationError,
     isAgentLocked,
+    isCollaborationReadOnly,
     note.id,
     persistWorkingCopy,
-    showLockedToast,
     showContentLimitToast,
+    showLockedToast,
     updateMutation,
     updateTabTitle,
   ]);
@@ -188,7 +312,11 @@ function NoteEditorContent({
   }, [title]);
 
   useEffect(() => {
-    if (hasChanges || !isRemoteWritingEntityNewer(note.updatedAt, baseUpdatedAtRef.current)) {
+    if (
+      isCollaborative ||
+      hasChanges ||
+      !isRemoteWritingEntityNewer(note.updatedAt, baseUpdatedAtRef.current)
+    ) {
       return;
     }
 
@@ -207,36 +335,118 @@ function NoteEditorContent({
         updateTabTitle(`note:${note.id}`, note.title);
       });
     }
-  }, [note.title, note.content, note.id, note.updatedAt, hasChanges, title, updateTabTitle]);
+  }, [
+    isCollaborative,
+    note.title,
+    note.content,
+    note.id,
+    note.updatedAt,
+    hasChanges,
+    title,
+    updateTabTitle,
+  ]);
+
+  useEffect(() => {
+    if (!isCollaborative || titleRef.current !== lastSavedDraftRef.current.title) return;
+    if (isRemoteWritingEntityNewer(note.updatedAt, baseUpdatedAtRef.current)) {
+      titleRef.current = note.title;
+      lastSavedDraftRef.current = { ...lastSavedDraftRef.current, title: note.title };
+      baseUpdatedAtRef.current = note.updatedAt;
+      setTitle(note.title);
+      updateTabTitle(`note:${note.id}`, note.title);
+    }
+  }, [isCollaborative, note.id, note.title, note.updatedAt, updateTabTitle]);
+
+  const collaborationSyncVersion = collaboration?.syncVersion ?? 0;
+  const lastInvalidatedSyncVersionRef = useRef(collaborationSyncVersion);
+  const pendingNoteInvalidationRef = useRef(false);
+
+  const invalidateSyncedNote = useCallback(() => {
+    if (!pendingNoteInvalidationRef.current) return;
+    pendingNoteInvalidationRef.current = false;
+    void queryClient.invalidateQueries({ queryKey: ["notes", note.projectId] });
+    void queryClient.invalidateQueries({ queryKey: ["note", note.id] });
+  }, [note.id, note.projectId, queryClient]);
+
+  useEffect(() => {
+    if (!isCollaborative || collaborationSyncVersion === lastInvalidatedSyncVersionRef.current) {
+      return;
+    }
+    lastInvalidatedSyncVersionRef.current = collaborationSyncVersion;
+    pendingNoteInvalidationRef.current = true;
+    const timer = setTimeout(invalidateSyncedNote, 1500);
+    return () => clearTimeout(timer);
+  }, [collaborationSyncVersion, invalidateSyncedNote, isCollaborative]);
+
+  useEffect(() => {
+    return invalidateSyncedNote;
+  }, [invalidateSyncedNote]);
 
   useEffect(() => {
     return () => {
-      if (hasChangesRef.current) {
+      if (!hasChangesRef.current) return;
+      if (!isCollaborative) {
         persistWorkingCopy(
           latestDraftRef.current,
           baseUpdatedAtRef.current,
           latestDraftUpdatedAtRef.current,
         );
+        return;
+      }
+      const titleToSave = titleRef.current;
+      const baseTitle = lastSavedDraftRef.current.title;
+      if (titleToSave !== baseTitle) {
+        writeCollaborativeTitleDraft(note.id, { title: titleToSave, baseTitle });
+        if (!savingTitleRef.current && titleToSave.trim()) {
+          void updateMutation
+            .mutateAsync({ noteId: note.id, data: { title: titleToSave } })
+            .then((updatedNote) => {
+              const latest = readCollaborativeTitleDraft(note.id);
+              if (latest && latest.title === updatedNote.title) {
+                clearCollaborativeTitleDraft(note.id);
+              }
+            })
+            .catch(() => {
+              // Keep local title draft for recovery when reopened.
+            });
+        }
       }
     };
-  }, [persistWorkingCopy]);
+  }, [isCollaborative, note.id, persistWorkingCopy, updateMutation]);
 
+  const hasUnsavedChanges = hasChanges || (collaboration?.hasPendingChanges ?? false);
   useAutoSave({
     onSave: handleSave,
-    hasChanges,
-    enabled: !isAgentLocked,
+    hasChanges: hasUnsavedChanges,
+    enabled: !isEditorLocked,
     interval: 3000,
   });
 
   const handleTitleChange = (newTitle: string) => {
+    if (hasCollaborationError || isCollaborationReadOnly) return;
+    if (isAgentLocked) {
+      showLockedToast();
+      return;
+    }
     setTitle(newTitle);
     titleRef.current = newTitle;
     const draft = { title: newTitle, content: savedContentRef.current };
     latestDraftRef.current = draft;
-    const isDirty = !areWritingWorkingCopyDraftsEqual(draft, lastSavedDraftRef.current);
+    const isDirty = isCollaborative
+      ? draft.title !== lastSavedDraftRef.current.title
+      : !areWritingWorkingCopyDraftsEqual(draft, lastSavedDraftRef.current);
     hasChangesRef.current = isDirty;
     setHasChanges(isDirty);
-    if (isDirty) {
+    if (isCollaborative) {
+      if (isDirty) {
+        writeCollaborativeTitleDraft(note.id, {
+          title: draft.title,
+          baseTitle: lastSavedDraftRef.current.title,
+        });
+      } else {
+        clearCollaborativeTitleDraft(note.id);
+      }
+    } else if (isDirty) {
       persistDraft(draft);
     }
     updateTabTitle(`note:${note.id}`, newTitle);
@@ -244,10 +454,12 @@ function NoteEditorContent({
 
   const handleContentChange = useCallback(
     (markdown: string) => {
+      rejectedContentRef.current = null;
       savedContentRef.current = markdown;
       setEditorContent(markdown);
-      const draft = { title, content: markdown };
+      const draft = { title: titleRef.current, content: markdown };
       latestDraftRef.current = draft;
+      if (isCollaborative) return;
       const isDirty = !areWritingWorkingCopyDraftsEqual(draft, lastSavedDraftRef.current);
       hasChangesRef.current = isDirty;
       setHasChanges(isDirty);
@@ -255,7 +467,7 @@ function NoteEditorContent({
         persistDraft(draft);
       }
     },
-    [persistDraft, title],
+    [isCollaborative, persistDraft],
   );
 
   const handleScrollPositionChange = useCallback(
@@ -274,7 +486,7 @@ function NoteEditorContent({
         projectId: note.projectId,
         title: titleRef.current,
         content: savedContentRef.current,
-        locked: isAgentLocked || note.isLocked,
+        locked: isEditorLocked || note.isLocked,
         selection: {
           from: editor.state.selection.from,
           to: editor.state.selection.to,
@@ -288,15 +500,30 @@ function NoteEditorContent({
     const dispose = registerPluginEditor({
       read,
       run: async (action, params) => {
-        if (isAgentLocked || note.isLocked) throw new Error("Note is locked");
+        if (isEditorLocked || note.isLocked) throw new Error("Note is locked");
         if (action === "save") {
           await handleSave();
           return null;
         }
-        if (action === "setContent") handleContentChange(String(params.text ?? ""));
-        else if (action === "insert")
-          handleContentChange(savedContentRef.current + String(params.text ?? ""));
-        else throw new Error(`Note editor does not support ${action}`);
+        if (action === "setContent") {
+          const text = String(params.text ?? "");
+          if (isCollaborative) {
+            editor.commands.setContent(text, { contentType: "markdown" });
+          } else {
+            handleContentChange(text);
+          }
+        } else if (action === "insert") {
+          const text = String(params.text ?? "");
+          if (isCollaborative) {
+            editor.commands.setContent(savedContentRef.current + text, {
+              contentType: "markdown",
+            });
+          } else {
+            handleContentChange(savedContentRef.current + text);
+          }
+        } else {
+          throw new Error(`Note editor does not support ${action}`);
+        }
         return null;
       },
     });
@@ -313,7 +540,8 @@ function NoteEditorContent({
     note.id,
     note.projectId,
     note.isLocked,
-    isAgentLocked,
+    isCollaborative,
+    isEditorLocked,
     handleSave,
     handleContentChange,
   ]);
@@ -354,6 +582,9 @@ function NoteEditorContent({
       hasChanges={hasChanges}
       isLocked={isAgentLocked}
       onLockedAction={showLockedToast}
+      collaboration={collaboration}
+      onCloseTab={onCloseTab}
+      onContentLimitExceeded={showContentLimitToast}
       placeholder={t("writing.noteContentPlaceholder")}
       lockedBanner={lockedBanner}
       onEditorChange={setEditor}
@@ -370,6 +601,18 @@ function NoteEditorContent({
   );
 }
 
+function NoteEditorLoading() {
+  return (
+    <Flex
+      align="center"
+      justify="center"
+      style={{ flex: 1, minHeight: 0, height: "100%" }}
+    >
+      <Spinner size={18} />
+    </Flex>
+  );
+}
+
 export function NoteEditor(props: NoteEditorProps) {
   const { t } = useTranslation();
   const { data } = useWritingEditorEntity({
@@ -377,6 +620,7 @@ export function NoteEditor(props: NoteEditorProps) {
     entityId: props.noteId,
     fetchEntity: fetchNote,
   });
+  const { data: editorSettings } = useQuery({ queryKey: ["settings"], queryFn: fetchSettings });
 
   if (!props.noteId) {
     return (
@@ -395,15 +639,21 @@ export function NoteEditor(props: NoteEditorProps) {
     );
   }
 
-  if (shouldShowWritingEditorLoading(data)) {
+  if (shouldShowWritingEditorLoading(data) || !editorSettings) {
+    return <NoteEditorLoading />;
+  }
+
+  if (editorSettings.humanAiCollaboration) {
     return (
-      <Flex
-        align="center"
-        justify="center"
-        style={{ flex: 1, minHeight: 0, height: "100%" }}
-      >
-        <Spinner size={18} />
-      </Flex>
+      <CollaborativeNoteEditor
+        key={`collaboration:${data.entity.id}`}
+        note={data.entity}
+        scrollTop={props.scrollTop ?? 0}
+        initialDraft={data.draft}
+        initialDraftUpdatedAt={data.draftUpdatedAt}
+        onCloseTab={props.onCloseTab}
+        onScrollPositionChange={props.onScrollPositionChange}
+      />
     );
   }
 
@@ -415,6 +665,7 @@ export function NoteEditor(props: NoteEditorProps) {
       scrollTop={props.scrollTop ?? 0}
       initialDraft={data.draft}
       initialDraftUpdatedAt={data.draftUpdatedAt}
+      onCloseTab={props.onCloseTab}
       isAgentLocked={props.isAgentLocked ?? false}
       onScrollPositionChange={props.onScrollPositionChange}
     />
@@ -422,10 +673,12 @@ export function NoteEditor(props: NoteEditorProps) {
 }
 
 function NoteEditorWorkingCopy({
+  collaboration,
   note,
   scrollTop,
   initialDraft,
   initialDraftUpdatedAt,
+  onCloseTab,
   isAgentLocked,
   onScrollPositionChange,
 }: Omit<NoteEditorContentProps, "workingCopy">) {
@@ -436,13 +689,68 @@ function NoteEditorWorkingCopy({
 
   return (
     <NoteEditorContent
+      collaboration={collaboration}
       note={note}
       scrollTop={scrollTop}
       initialDraft={initialDraft}
       initialDraftUpdatedAt={initialDraftUpdatedAt}
       workingCopy={workingCopy}
+      onCloseTab={onCloseTab}
       isAgentLocked={isAgentLocked}
       onScrollPositionChange={onScrollPositionChange}
+    />
+  );
+}
+
+function CollaborativeNoteEditor(
+  props: Omit<NoteEditorContentProps, "workingCopy" | "collaboration"> & {
+    onCloseTab?: () => void;
+  },
+) {
+  const { t } = useTranslation();
+  const [hasLocalDraft] = useState(
+    () =>
+      !areWritingWorkingCopyDraftsEqual(
+        { title: props.note.title, content: props.note.content },
+        props.initialDraft,
+      ),
+  );
+  if (hasLocalDraft) {
+    return (
+      <Flex p="5">
+        <Text>{t("writing.collaborationDraft")}</Text>
+      </Flex>
+    );
+  }
+  return <ConnectedNoteEditor {...props} />;
+}
+
+function ConnectedNoteEditor({
+  onCloseTab,
+  ...props
+}: Omit<NoteEditorContentProps, "workingCopy" | "collaboration"> & {
+  onCloseTab?: () => void;
+}) {
+  const { t } = useTranslation();
+  const collaboration = useDocumentCollaboration("note", props.note.id);
+  const { document } = collaboration;
+  if (!document) {
+    if (collaboration.status !== "offline") return <NoteEditorLoading />;
+    return (
+      <Box className="chapter-editor-shell">
+        <CollaborationErrorOverlay
+          message={collaboration.error ?? t("writing.collaborationUnavailable")}
+          onReconnect={collaboration.reconnect}
+          onCloseTab={onCloseTab}
+        />
+      </Box>
+    );
+  }
+  return (
+    <NoteEditorWorkingCopy
+      {...props}
+      onCloseTab={onCloseTab}
+      collaboration={{ ...collaboration, document }}
     />
   );
 }

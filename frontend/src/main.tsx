@@ -500,6 +500,10 @@ function Root() {
     const refresh = () => {
       void queryClient.invalidateQueries({ queryKey: ["settings"] });
       void queryClient.invalidateQueries({ queryKey: ["writing-editor"] });
+      void queryClient.invalidateQueries({ queryKey: ["world-info-entry-detail"] });
+      void queryClient.invalidateQueries({ queryKey: ["world-info-entries"] });
+      void queryClient.invalidateQueries({ queryKey: ["character"] });
+      void queryClient.invalidateQueries({ queryKey: ["characters"] });
     };
     socket.on("collaboration:settings_changed", refresh);
     socket.on("connect", refresh);
