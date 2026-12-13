@@ -21,6 +21,7 @@ from app.models.adapters.openai import OpenAIAdapter
 from app.models.adapters.openai_codex import OpenAICodexAdapter
 from app.models.adapters.openai_compat_family import (
     AmazonNovaAdapter,
+    AtlasCloudAdapter,
     CohereAdapter,
     GroqAdapter,
     HuggingFaceAdapter,
@@ -56,6 +57,7 @@ class AdapterRegistry:
         "openrouter": OpenRouterAdapter,
         "requesty": RequestyAdapter,
         "opper": OpperAdapter,
+        "atlascloud": AtlasCloudAdapter,
         "amazon-nova": AmazonNovaAdapter,
         "openai-compatible": OpenAICompatibleAdapter,
         "infistar": OpenAICompatibleAdapter,

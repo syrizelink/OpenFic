@@ -85,6 +85,17 @@ _LOCAL_PROVIDERS: tuple[dict[str, Any], ...] = (
         "model_counts": {"llm": 0, "embedding": 0, "rerank": 0},
         "models": [],
     },
+    {
+        "provider_type": "atlascloud",
+        "display_name": "Atlas Cloud",
+        "default_url": "https://api.atlascloud.ai/v1",
+        "api": "https://api.atlascloud.ai/v1",
+        "icon_path": None,
+        "models_dev_provider_id": None,
+        "supported_task_types": ["llm"],
+        "model_counts": {"llm": 0, "embedding": 0, "rerank": 0},
+        "models": [],
+    },
 )
 _EMBEDDING_FAMILIES = {
     "text-embedding",
