@@ -1,13 +1,15 @@
 import { Box, Tooltip } from "@radix-ui/themes";
+import { useQuery } from "@tanstack/react-query";
 import type { Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { useEditor, EditorContent } from "@tiptap/react";
 import type { Editor } from "@tiptap/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
 import type * as Y from "yjs";
 
+import { fetchSettings } from "@/features/settings/lib/settings-api";
 import { useCollaborationScrollAnchor } from "@/hooks/use-collaboration-scroll-anchor";
 import type { DocumentCollaboration } from "@/hooks/use-document-collaboration";
 
@@ -32,6 +34,12 @@ import {
   MARKDOWN_COLLABORATION_SYNC_META,
   sanitizeParsedMarkdownDoc,
 } from "./markdown-editor-config";
+import {
+  areMarkdownLineNumberItemsEqual,
+  getMarkdownLineNumberDigits,
+  measureMarkdownEditorLines,
+  type MarkdownLineNumberItem,
+} from "./markdown-line-numbers";
 import { TitleInput } from "./title-input";
 
 const MARKDOWN_LOCAL_ORIGIN = "openfic-markdown-local";
@@ -129,6 +137,7 @@ export interface MarkdownEditorProps {
   selectionSource?: { kind: "note" | "character" | "world-info"; id: string; projectId?: string };
   scrollTop?: number;
   onScrollPositionChange?: (scrollTop: number) => void;
+  showLineNumbers?: boolean;
 }
 
 interface HoveredEditorLink {
@@ -191,8 +200,15 @@ export function MarkdownEditor({
   selectionSource,
   scrollTop = 0,
   onScrollPositionChange,
+  showLineNumbers: showLineNumbersProp,
 }: MarkdownEditorProps) {
   const { t } = useTranslation();
+  const { data: settings } = useQuery({
+    queryKey: ["settings"],
+    queryFn: fetchSettings,
+    enabled: showLineNumbersProp === undefined,
+  });
+  const showLineNumbers = showLineNumbersProp ?? settings?.editorShowMarkdownLineNumbers ?? false;
   const isCollaborative = collaboration !== undefined;
   const sharedDocument = collaboration?.document;
   const hasCollaborationError = Boolean(collaboration?.error);
@@ -228,6 +244,9 @@ export function MarkdownEditor({
   const preRemoteYTextRef = useRef<string | null>(null);
   const pendingRemoteDeltasRef = useRef<YDeltaOp[][]>([]);
   const compositionFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sourceMarkdownRef = useRef(
+    isCollaborative ? initialCollaborativeContent : normalizedContent,
+  );
   const editorContentRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const initialScrollTopRef = useRef(scrollTop);
@@ -236,6 +255,8 @@ export function MarkdownEditor({
   const [pendingExternalLink, setPendingExternalLink] = useState<string | null>(null);
   const [hoveredEditorLink, setHoveredEditorLink] = useState<HoveredEditorLink | null>(null);
   const [, setRemoteSyncTick] = useState(0);
+  const [lineNumbers, setLineNumbers] = useState<MarkdownLineNumberItem[]>([]);
+  const [lineNumberDigits, setLineNumberDigits] = useState(1);
 
   onSaveRef.current = onSave;
   onLockedActionRef.current = onLockedAction;
@@ -358,6 +379,7 @@ export function MarkdownEditor({
       const markdown = editorRef.current?.getMarkdown();
       if (markdown !== undefined && markdown !== contentSyncedRef.current) {
         contentSyncedRef.current = markdown;
+        sourceMarkdownRef.current = markdown;
         onContentChangeRef.current(markdown);
       }
     };
@@ -397,6 +419,7 @@ export function MarkdownEditor({
         const syncedMarkdown = editor.getMarkdown() ?? remoteMarkdown;
         lastEditorMarkdownRef.current = syncedMarkdown;
         contentSyncedRef.current = syncedMarkdown;
+        sourceMarkdownRef.current = remoteMarkdown;
       } finally {
         applyingRemoteRef.current = false;
       }
@@ -435,6 +458,7 @@ export function MarkdownEditor({
         lastKnownYTextRef.current = updatedYText;
         lastEditorMarkdownRef.current = nextEditorMarkdown;
         contentSyncedRef.current = nextEditorMarkdown;
+        sourceMarkdownRef.current = updatedYText;
         onContentChangeRef.current(updatedYText);
       }
 
@@ -521,6 +545,7 @@ export function MarkdownEditor({
     if (normalizedContent === contentSyncedRef.current) return;
 
     contentSyncedRef.current = normalizedContent;
+    sourceMarkdownRef.current = normalizedContent;
     currentEditor.commands.setContent(normalizedContent, {
       contentType: "markdown",
       emitUpdate: false,
@@ -615,6 +640,83 @@ export function MarkdownEditor({
     }
   }, [hasChanges, isEditorLocked, isSaveBlocked, onSave]);
 
+  const updateLineNumbers = useCallback(() => {
+    if (!showLineNumbers || !editor || editor.isDestroyed || !editorContentRef.current) {
+      setLineNumbers((prev) => (prev.length === 0 ? prev : []));
+      setLineNumberDigits(1);
+      return;
+    }
+
+    let sourceMarkdown = sourceMarkdownRef.current;
+    if (sharedDocument) {
+      let isComposing = false;
+      try {
+        isComposing = editor.view.composing;
+      } catch {
+        isComposing = false;
+      }
+      sourceMarkdown = isComposing
+        ? (editor.getMarkdown() ?? sharedDocument.getText("markdown").toString())
+        : sharedDocument.getText("markdown").toString();
+    }
+
+    const nextItems = measureMarkdownEditorLines(editor, editorContentRef.current, sourceMarkdown);
+    const maxLineNumber = Math.max(
+      nextItems[nextItems.length - 1]?.lineNumber ?? 1,
+      sourceMarkdown ? sourceMarkdown.replace(/\r\n?/g, "\n").split("\n").length : 1,
+    );
+    setLineNumberDigits(getMarkdownLineNumberDigits(maxLineNumber));
+    setLineNumbers((prev) => (areMarkdownLineNumberItemsEqual(prev, nextItems) ? prev : nextItems));
+  }, [editor, sharedDocument, showLineNumbers]);
+
+  useLayoutEffect(() => {
+    updateLineNumbers();
+  }, [updateLineNumbers]);
+
+  useEffect(() => {
+    if (!showLineNumbers || !editor || editor.isDestroyed) return;
+
+    let frameId: number | null = null;
+    const scheduleUpdate = () => {
+      if (frameId !== null) return;
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null;
+        updateLineNumbers();
+      });
+    };
+
+    const handleTransaction = ({ transaction }: { transaction: Transaction }) => {
+      if (transaction.docChanged) {
+        scheduleUpdate();
+      }
+    };
+
+    editor.on("transaction", handleTransaction);
+
+    let resizeObserver: ResizeObserver | null = null;
+    try {
+      const editorDom = editor.view.dom;
+      if (typeof ResizeObserver !== "undefined") {
+        resizeObserver = new ResizeObserver(scheduleUpdate);
+        resizeObserver.observe(editorDom);
+      }
+    } catch {
+      // View may not be mounted yet; layout effect covers initial mount.
+    }
+
+    const fontSet = typeof document !== "undefined" ? document.fonts : undefined;
+    fontSet?.addEventListener("loadingdone", scheduleUpdate);
+
+    return () => {
+      if (frameId !== null) {
+        window.cancelAnimationFrame(frameId);
+      }
+      editor.off("transaction", handleTransaction);
+      resizeObserver?.disconnect();
+      fontSet?.removeEventListener("loadingdone", scheduleUpdate);
+    };
+  }, [editor, showLineNumbers, updateLineNumbers]);
+
   const saveStatus = isSaving ? "saving" : hasUnsavedChanges ? "unsaved" : "saved";
   let effectiveSaveStatusText = saveStatusText;
   if (collaboration) {
@@ -632,6 +734,10 @@ export function MarkdownEditor({
     };
   }
   const wordCount = externalWordCount ?? editor?.storage.characterCount?.characters() ?? 0;
+  const lineNumberWidth = `max(1.5rem, calc(${lineNumberDigits}ch + 0.25rem))`;
+  const lineNumberWidthStyle = showLineNumbers
+    ? ({ "--editor-line-number-width": lineNumberWidth } as React.CSSProperties)
+    : undefined;
 
   return (
     <Box className="chapter-editor-shell">
@@ -657,13 +763,13 @@ export function MarkdownEditor({
         <Box
           ref={scrollContainerRef}
           style={{ flex: 1, minHeight: 0, overflow: "auto" }}
-          className="tiptap-editor-wrapper"
+          className={`tiptap-editor-wrapper${showLineNumbers ? " tiptap-editor-wrapper--line-numbers" : ""}`}
           onScroll={handleEditorScroll}
         >
           <Box
             style={{
               maxWidth,
-              margin: "0 auto",
+              ...lineNumberWidthStyle,
             }}
             className="markdown-editor-content"
           >
@@ -679,6 +785,7 @@ export function MarkdownEditor({
             <Box
               py="5"
               ref={editorContentRef}
+              className="markdown-editor-body"
               data-plugin-selection-source={selectionSource?.kind}
               data-plugin-selection-id={selectionSource?.id}
               data-plugin-selection-project={selectionSource?.projectId}
@@ -686,9 +793,28 @@ export function MarkdownEditor({
               onMouseOver={handleEditorLinkMouseOver}
               onMouseOut={handleEditorLinkMouseOut}
             >
+              {showLineNumbers && (
+                <div
+                  className="markdown-editor-line-numbers"
+                  aria-hidden="true"
+                >
+                  {lineNumbers.map((item, index) => (
+                    <span
+                      key={index}
+                      className="markdown-editor-line-number"
+                      style={{
+                        top: item.top,
+                        height: item.height,
+                      }}
+                    >
+                      {item.lineNumber}
+                    </span>
+                  ))}
+                </div>
+              )}
               <EditorContent
                 editor={editor}
-                className="tiptap-editor"
+                className={`tiptap-editor${showLineNumbers ? " tiptap-editor--markdown-line-numbers" : ""}`}
               />
             </Box>
           </Box>

@@ -127,6 +127,7 @@ SETTING_KEY_EDITOR_AUTO_INDENT = "editor_auto_indent"
 SETTING_KEY_EDITOR_AUTO_CONVERT_PUNCTUATION = "editor_auto_convert_punctuation"
 SETTING_KEY_EDITOR_AUTO_PAIR_SYMBOLS = "editor_auto_pair_symbols"
 SETTING_KEY_EDITOR_SHOW_LINE_NUMBERS = "editor_show_line_numbers"
+SETTING_KEY_EDITOR_SHOW_MARKDOWN_LINE_NUMBERS = "editor_show_markdown_line_numbers"
 SETTING_KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
 SETTING_KEY_NOTIFY_ONLY_WHEN_UNFOCUSED = "notify_only_when_unfocused"
 SETTING_KEY_AGENT_PROCESS_DISPLAY_MODE = "agent_process_display_mode"
@@ -189,6 +190,7 @@ DEFAULT_SETTINGS = {
     SETTING_KEY_EDITOR_AUTO_CONVERT_PUNCTUATION: "false",
     SETTING_KEY_EDITOR_AUTO_PAIR_SYMBOLS: "false",
     SETTING_KEY_EDITOR_SHOW_LINE_NUMBERS: "false",
+    SETTING_KEY_EDITOR_SHOW_MARKDOWN_LINE_NUMBERS: "false",
 }
 
 
@@ -570,6 +572,13 @@ code_font_family=settings_dict.get(
             ),
             default=False,
         ),
+        editor_show_markdown_line_numbers=_parse_bool_setting(
+            settings_dict.get(
+                SETTING_KEY_EDITOR_SHOW_MARKDOWN_LINE_NUMBERS,
+                DEFAULT_SETTINGS[SETTING_KEY_EDITOR_SHOW_MARKDOWN_LINE_NUMBERS],
+            ),
+            default=False,
+        ),
     )
 
 
@@ -860,6 +869,11 @@ async def update_settings(
     if request.editor_show_line_numbers is not None:
         settings_to_update[SETTING_KEY_EDITOR_SHOW_LINE_NUMBERS] = json.dumps(
             request.editor_show_line_numbers,
+            ensure_ascii=False,
+        )
+    if request.editor_show_markdown_line_numbers is not None:
+        settings_to_update[SETTING_KEY_EDITOR_SHOW_MARKDOWN_LINE_NUMBERS] = json.dumps(
+            request.editor_show_markdown_line_numbers,
             ensure_ascii=False,
         )
 

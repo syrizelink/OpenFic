@@ -49,6 +49,13 @@ export function EditorSettings() {
         });
       }
 
+      if (previousSettings && patch.editor_show_markdown_line_numbers !== undefined) {
+        queryClient.setQueryData<Settings>(["settings"], {
+          ...previousSettings,
+          editorShowMarkdownLineNumbers: patch.editor_show_markdown_line_numbers,
+        });
+      }
+
       return { previousSettings };
     },
     onSuccess: (nextSettings) => {
@@ -243,6 +250,37 @@ export function EditorSettings() {
             aria-label={t("settings.editorShowLineNumbers")}
             onCheckedChange={(checked) => {
               updateMutation.mutate({ editor_show_line_numbers: checked });
+            }}
+          />
+        </Flex>
+
+        <Flex
+          align="center"
+          justify="between"
+          gap="4"
+        >
+          <Flex
+            direction="column"
+            gap="1"
+          >
+            <Text
+              size="2"
+              weight="medium"
+            >
+              {t("settings.editorShowMarkdownLineNumbers")}
+            </Text>
+            <Text
+              size="1"
+              color="gray"
+            >
+              {t("settings.editorShowMarkdownLineNumbersHint")}
+            </Text>
+          </Flex>
+          <Switch
+            checked={settings.editorShowMarkdownLineNumbers}
+            aria-label={t("settings.editorShowMarkdownLineNumbers")}
+            onCheckedChange={(checked) => {
+              updateMutation.mutate({ editor_show_markdown_line_numbers: checked });
             }}
           />
         </Flex>
