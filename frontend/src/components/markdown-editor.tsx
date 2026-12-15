@@ -1,15 +1,32 @@
 import { Box, Tooltip } from "@radix-ui/themes";
+import { useQuery } from "@tanstack/react-query";
+import type { JSONContent } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { useEditor, EditorContent } from "@tiptap/react";
 import type { Editor } from "@tiptap/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CornerDownLeft } from "lucide-react";
+import {
+  Fragment,
+  startTransition,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router";
 import type * as Y from "yjs";
 
+import { fetchSettings } from "@/features/settings/lib/settings-api";
 import { useCollaborationScrollAnchor } from "@/hooks/use-collaboration-scroll-anchor";
 import type { DocumentCollaboration } from "@/hooks/use-document-collaboration";
+import { useMarkdownEditorModeStore, type MarkdownEditorMode } from "@/stores";
 
 import { CollaborationErrorOverlay } from "./collaboration-error-overlay";
 import { ContextMenu } from "./context-menu";
@@ -32,9 +49,43 @@ import {
   MARKDOWN_COLLABORATION_SYNC_META,
   sanitizeParsedMarkdownDoc,
 } from "./markdown-editor-config";
+import {
+  extractDocumentFootnotes,
+  getMaxFootnoteNumberFromSource,
+  getNextFootnoteLabelFromSource,
+  type CollectedFootnoteItem,
+} from "./markdown-footnote";
+import {
+  areMarkdownLineNumberItemsEqual,
+  getMarkdownLineNumberDigits,
+  measureMarkdownEditorLines,
+  type MarkdownLineNumberItem,
+} from "./markdown-line-numbers";
+import { classifyMarkdownLink, findAnchorHeadingElement } from "./markdown-link-utils";
+import {
+  applySourceLink,
+  findSourceFootnoteDefinitionContent,
+  indentSourceLines,
+  insertSourceFootnote,
+  inspectSourceSelection,
+  outdentSourceLines,
+  setSourceHeading,
+  toggleSourceCodeBlock,
+  toggleSourceInlineWrap,
+  toggleSourceLinePrefix,
+  type MarkdownSourceToolbarAdapter,
+  type SourceTextEditResult,
+} from "./markdown-source-commands";
+import {
+  ensureMarkdownSourceHighlighter,
+  highlightMarkdownSourceLines,
+  isMarkdownSourceHighlighterReady,
+} from "./markdown-source-highlight";
 import { TitleInput } from "./title-input";
 
 const MARKDOWN_LOCAL_ORIGIN = "openfic-markdown-local";
+const LOCAL_SYNC_DEBOUNCE_MS = 200;
+const SOURCE_HIGHLIGHT_DEFER_THRESHOLD = 4000;
 
 function applyRemoteMarkdownToEditor(editor: Editor, remoteMarkdown: string): boolean {
   if (editor.isDestroyed) return false;
@@ -99,6 +150,22 @@ function applyRemoteMarkdownToEditor(editor: Editor, remoteMarkdown: string): bo
   }
 }
 
+export interface MarkdownEditorSelection {
+  from: number;
+  to: number;
+  text: string;
+}
+
+export interface MarkdownEditorController {
+  getMode: () => MarkdownEditorMode;
+  setMode: (mode: MarkdownEditorMode) => void;
+  getContent: () => string;
+  getSelection: () => MarkdownEditorSelection;
+  setContent: (markdown: string) => void;
+  insertText: (text: string) => void;
+  flush: () => void;
+}
+
 export interface MarkdownEditorProps {
   scope: Exclude<EditorStatusBarScope, "chapter">;
   title: string;
@@ -125,10 +192,13 @@ export interface MarkdownEditorProps {
   lockedBanner?: React.ReactNode;
   maxWidth?: number;
   editorRef?: React.MutableRefObject<Editor | null>;
+  controllerRef?: React.MutableRefObject<MarkdownEditorController | null>;
   onEditorChange?: (editor: Editor | null) => void;
+  onSelectionChange?: (selection: MarkdownEditorSelection) => void;
   selectionSource?: { kind: "note" | "character" | "world-info"; id: string; projectId?: string };
   scrollTop?: number;
   onScrollPositionChange?: (scrollTop: number) => void;
+  showLineNumbers?: boolean;
 }
 
 interface HoveredEditorLink {
@@ -139,12 +209,170 @@ interface HoveredEditorLink {
   height: number;
 }
 
-function EditorLinkTooltip({ link }: { link: HoveredEditorLink | null }) {
+interface HoveredFootnote {
+  label: string;
+  x: number;
+  top: number;
+  bottom: number;
+}
+
+function renderFootnoteInlineNodes(
+  nodes: JSONContent[],
+  onLinkClick?: (href: string, event: React.MouseEvent<HTMLAnchorElement>) => void,
+): ReactNode[] {
+  return nodes.map((node, index) => {
+    if (node.type === "hardBreak") {
+      return <br key={index} />;
+    }
+    if (node.type === "footnoteReference") {
+      const label = String(node.attrs?.label ?? "");
+      return (
+        <sup
+          key={index}
+          className="markdown-footnote-ref"
+        >
+          [{label}]
+        </sup>
+      );
+    }
+    if (node.type !== "text" || typeof node.text !== "string") {
+      return node.content ? (
+        <Fragment key={index}>{renderFootnoteInlineNodes(node.content, onLinkClick)}</Fragment>
+      ) : null;
+    }
+
+    let content: ReactNode = node.text;
+    for (const mark of node.marks ?? []) {
+      switch (mark.type) {
+        case "bold":
+          content = <strong>{content}</strong>;
+          break;
+        case "italic":
+          content = <em>{content}</em>;
+          break;
+        case "strike":
+          content = <s>{content}</s>;
+          break;
+        case "underline":
+          content = <u>{content}</u>;
+          break;
+        case "code":
+          content = <code>{content}</code>;
+          break;
+        case "link": {
+          const href = typeof mark.attrs?.href === "string" ? mark.attrs.href : "";
+          content = (
+            <a
+              href={href}
+              onClick={(event) => onLinkClick?.(href, event)}
+            >
+              {content}
+            </a>
+          );
+          break;
+        }
+      }
+    }
+    return <Fragment key={index}>{content}</Fragment>;
+  });
+}
+
+function FootnoteHoverPanel({
+  hovered,
+  footnote,
+  onLinkClick,
+}: {
+  hovered: HoveredFootnote | null;
+  footnote: CollectedFootnoteItem | undefined;
+  onLinkClick: (href: string, event: React.MouseEvent<HTMLAnchorElement>) => void;
+}) {
+  if (!hovered || !footnote) return null;
+
+  const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1280;
+  const viewportHeight = typeof window !== "undefined" ? window.innerHeight : 800;
+  const maxWidth = 340;
+  const padding = 12;
+  const left = Math.max(padding, Math.min(hovered.x - 16, viewportWidth - maxWidth - padding));
+  const showAbove = hovered.bottom + 96 > viewportHeight && hovered.top > 96;
+  const top = showAbove ? hovered.top - 8 : hovered.bottom + 8;
+
+  return (
+    <div
+      className="markdown-footnote-popover"
+      role="tooltip"
+      data-placement={showAbove ? "top" : "bottom"}
+      style={{ top, left }}
+    >
+      <div className="markdown-footnote-popover__content">
+        {footnote.content.length > 0
+          ? renderFootnoteInlineNodes(footnote.content, onLinkClick)
+          : footnote.text}
+      </div>
+    </div>
+  );
+}
+
+function EditableFootnoteField({
+  value,
+  placeholder,
+  ariaLabel,
+  onCommit,
+}: {
+  value: string;
+  placeholder: string;
+  ariaLabel: string;
+  onCommit: (nextValue: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+
+  const commit = () => {
+    const normalized = draft.replace(/\r\n?/g, "\n").trim();
+    if (!normalized) {
+      setDraft(value);
+      return;
+    }
+    if (normalized !== value) {
+      onCommit(normalized);
+    }
+  };
+
+  return (
+    <div className="markdown-footnotes__editor">
+      <div
+        className="markdown-footnotes__mirror"
+        aria-hidden="true"
+      >
+        {`${draft || placeholder}\n`}
+      </div>
+      <textarea
+        rows={1}
+        className="markdown-footnotes__textarea"
+        value={draft}
+        placeholder={placeholder}
+        aria-label={ariaLabel}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+function EditorLinkTooltip({ link, hint }: { link: HoveredEditorLink | null; hint?: string }) {
   if (!link) return null;
 
   return (
     <Tooltip
-      content={link.href}
+      content={hint ? `${link.href} (${hint})` : link.href}
       open
     >
       <span
@@ -187,17 +415,43 @@ export function MarkdownEditor({
   lockedBanner,
   maxWidth = 800,
   editorRef: externalEditorRef,
+  controllerRef,
   onEditorChange,
+  onSelectionChange,
   selectionSource,
   scrollTop = 0,
   onScrollPositionChange,
+  showLineNumbers: showLineNumbersProp,
 }: MarkdownEditorProps) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const isMacPlatform =
+    typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
+  const { data: settings } = useQuery({
+    queryKey: ["settings"],
+    queryFn: fetchSettings,
+    enabled: showLineNumbersProp === undefined,
+  });
+  const showLineNumbers = showLineNumbersProp ?? settings?.editorShowMarkdownLineNumbers ?? false;
+  const editorMode = useMarkdownEditorModeStore((state) => state.mode);
+  const setEditorMode = useMarkdownEditorModeStore((state) => state.setMode);
+  const handleEditorModeChange = useCallback(
+    (nextMode: MarkdownEditorMode) => {
+      startTransition(() => {
+        setEditorMode(nextMode);
+      });
+    },
+    [setEditorMode],
+  );
+  const isSourceMode = editorMode === "source";
+  const isReadMode = editorMode === "read";
   const isCollaborative = collaboration !== undefined;
   const sharedDocument = collaboration?.document;
   const hasCollaborationError = Boolean(collaboration?.error);
   const isCollaborationReadOnly = Boolean(collaboration?.isReadOnly);
   const isEditorLocked = isLocked || hasCollaborationError || isCollaborationReadOnly;
+  const isTiptapEditable = !isEditorLocked && editorMode === "edit";
+  const showEffectiveLineNumbers = showLineNumbers && !isReadMode;
   const hasUnsavedChanges = hasChanges || (collaboration?.hasPendingChanges ?? false);
 
   // Multipart form submissions normalize line endings to CRLF.
@@ -217,6 +471,7 @@ export function MarkdownEditor({
   const onLockedActionRef = useRef(onLockedAction);
   const onContentChangeRef = useRef(onContentChange);
   const onContentLimitExceededRef = useRef(onContentLimitExceeded);
+  const onSelectionChangeRef = useRef(onSelectionChange);
   const isLockedRef = useRef(isLocked);
   const isEditorLockedRef = useRef(isEditorLocked);
   const hasCollaborationErrorRef = useRef(hasCollaborationError);
@@ -228,44 +483,266 @@ export function MarkdownEditor({
   const preRemoteYTextRef = useRef<string | null>(null);
   const pendingRemoteDeltasRef = useRef<YDeltaOp[][]>([]);
   const compositionFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const localSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sourceSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flushTiptapSyncRef = useRef<(() => void) | null>(null);
+  const sourceMarkdownRef = useRef(
+    isCollaborative ? initialCollaborativeContent : normalizedContent,
+  );
+  const editorModeRef = useRef<MarkdownEditorMode>(editorMode);
+  const prevEditorModeRef = useRef<MarkdownEditorMode>(editorMode);
+  const isSourceComposingRef = useRef(false);
+  const tiptapDirtyFromSourceRef = useRef(false);
+  const sourceMirrorRef = useRef<HTMLDivElement>(null);
+  const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const sourceUndoStackRef = useRef<SourceTextEditResult[]>([]);
+  const sourceRedoStackRef = useRef<SourceTextEditResult[]>([]);
   const editorContentRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const initialScrollTopRef = useRef(scrollTop);
   const latestScrollTopRef = useRef(scrollTop);
   const scrollPositionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [sourceText, setSourceText] = useState(() =>
+    isCollaborative ? initialCollaborativeContent : normalizedContent,
+  );
+  const [sourceSelection, setSourceSelection] = useState({ start: 0, end: 0 });
+  const [, setSourceHistoryTick] = useState(0);
+  const [isSourceHighlighterReady, setIsSourceHighlighterReady] = useState(
+    isMarkdownSourceHighlighterReady,
+  );
   const [pendingExternalLink, setPendingExternalLink] = useState<string | null>(null);
   const [hoveredEditorLink, setHoveredEditorLink] = useState<HoveredEditorLink | null>(null);
+  const [hoveredFootnote, setHoveredFootnote] = useState<HoveredFootnote | null>(null);
+  const [footnotes, setFootnotes] = useState<CollectedFootnoteItem[]>([]);
+  const [isLinkModifierPressed, setIsLinkModifierPressed] = useState(false);
   const [, setRemoteSyncTick] = useState(0);
+  const [lineNumbers, setLineNumbers] = useState<MarkdownLineNumberItem[]>([]);
+  const [lineNumberDigits, setLineNumberDigits] = useState(1);
 
   onSaveRef.current = onSave;
   onLockedActionRef.current = onLockedAction;
   onContentChangeRef.current = onContentChange;
   onContentLimitExceededRef.current = onContentLimitExceeded;
+  onSelectionChangeRef.current = onSelectionChange;
   isLockedRef.current = isLocked;
   isEditorLockedRef.current = isEditorLocked;
   hasCollaborationErrorRef.current = hasCollaborationError;
   isCollaborationReadOnlyRef.current = isCollaborationReadOnly;
   flushCollaborationRef.current = collaboration?.flush;
+  editorModeRef.current = editorMode;
+
+  useEffect(() => {
+    if (editorMode !== "edit") {
+      setIsLinkModifierPressed(false);
+      return;
+    }
+
+    const handleKeyChange = (event: KeyboardEvent) => {
+      const pressed = event.ctrlKey || event.metaKey;
+      setIsLinkModifierPressed((prev) => (prev === pressed ? prev : pressed));
+    };
+    const handleWindowBlur = () => {
+      setIsLinkModifierPressed(false);
+    };
+
+    window.addEventListener("keydown", handleKeyChange);
+    window.addEventListener("keyup", handleKeyChange);
+    window.addEventListener("blur", handleWindowBlur);
+    return () => {
+      window.removeEventListener("keydown", handleKeyChange);
+      window.removeEventListener("keyup", handleKeyChange);
+      window.removeEventListener("blur", handleWindowBlur);
+    };
+  }, [editorMode]);
+
+  const flashFootnoteElement = useCallback((element: HTMLElement) => {
+    element.classList.remove("markdown-footnote--flash");
+    void element.offsetWidth;
+    element.classList.add("markdown-footnote--flash");
+    window.setTimeout(() => {
+      element.classList.remove("markdown-footnote--flash");
+    }, 1200);
+  }, []);
+
+  const jumpToFootnoteDefinition = useCallback(
+    (label: string) => {
+      if (!editorContentRef.current) return;
+      const escapedLabel =
+        typeof CSS !== "undefined" && typeof CSS.escape === "function"
+          ? CSS.escape(label)
+          : label.replace(/"/g, '\\"');
+      const defElement = editorContentRef.current.querySelector<HTMLElement>(
+        `.markdown-footnotes [data-footnote-def="${escapedLabel}"]`,
+      );
+      if (defElement) {
+        defElement.scrollIntoView({ behavior: "smooth", block: "center" });
+        flashFootnoteElement(defElement);
+      }
+    },
+    [flashFootnoteElement],
+  );
+
+  const jumpToFootnoteReference = useCallback(
+    (label: string, occurrenceIndex = 0) => {
+      if (!editorContentRef.current) return;
+      const escapeValue = (value: string) =>
+        typeof CSS !== "undefined" && typeof CSS.escape === "function"
+          ? CSS.escape(value)
+          : value.replace(/"/g, '\\"');
+      const refKey = `${label}:${occurrenceIndex}`;
+      const refElement =
+        editorContentRef.current.querySelector<HTMLElement>(
+          `[data-footnote-ref-key="${escapeValue(refKey)}"]`,
+        ) ??
+        editorContentRef.current.querySelector<HTMLElement>(
+          `[data-footnote-ref="${escapeValue(label)}"]`,
+        );
+      if (refElement) {
+        refElement.scrollIntoView({ behavior: "smooth", block: "center" });
+        flashFootnoteElement(refElement);
+      }
+    },
+    [flashFootnoteElement],
+  );
+
+  const handleFootnoteContentUpdate = useCallback((label: string, nextText: string) => {
+    const currentEditor = editorRef.current;
+    if (!currentEditor || currentEditor.isDestroyed || isEditorLockedRef.current) return;
+
+    let targetPos: number | null = null;
+    let targetSize = 0;
+    currentEditor.state.doc.descendants((node, pos) => {
+      if (node.type.name === "footnoteDefinition" && String(node.attrs.label ?? "") === label) {
+        targetPos = pos;
+        targetSize = node.nodeSize;
+        return false;
+      }
+      return undefined;
+    });
+    if (targetPos === null) return;
+
+    const parsedDoc = nextText ? currentEditor.markdown?.parse(nextText) : null;
+    const firstParagraph = parsedDoc?.content?.find((node) => node.type === "paragraph");
+    const inlineContent =
+      firstParagraph?.content && firstParagraph.content.length > 0
+        ? firstParagraph.content
+        : nextText
+          ? [{ type: "text", text: nextText }]
+          : [];
+
+    const nextNodeJson = {
+      type: "footnoteDefinition",
+      attrs: { label },
+      ...(inlineContent.length > 0 ? { content: inlineContent } : {}),
+    };
+    const nextNode = currentEditor.schema.nodeFromJSON(nextNodeJson);
+    const tr = currentEditor.state.tr.replaceWith(targetPos, targetPos + targetSize, nextNode);
+    currentEditor.view.dispatch(tr);
+  }, []);
+
+  const handleEditorBodyClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (editorModeRef.current !== "read") return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+
+      const footnoteRef = target.closest<HTMLElement>("[data-footnote-ref]");
+      if (!footnoteRef || !editorContentRef.current?.contains(footnoteRef)) return;
+      const label = footnoteRef.getAttribute("data-footnote-ref");
+      if (!label) return;
+
+      event.preventDefault();
+      setHoveredFootnote(null);
+      jumpToFootnoteDefinition(label);
+    },
+    [jumpToFootnoteDefinition],
+  );
+
+  const openClassifiedLink = useCallback(
+    (href: string) => {
+      const action = classifyMarkdownLink(href);
+      switch (action.kind) {
+        case "anchor": {
+          const container = editorContentRef.current;
+          const heading = container ? findAnchorHeadingElement(container, action.target) : null;
+          heading?.scrollIntoView({ behavior: "smooth", block: "start" });
+          break;
+        }
+        case "internal": {
+          void navigate(action.to);
+          break;
+        }
+        case "external": {
+          setPendingExternalLink(action.url);
+          break;
+        }
+        case "invalid": {
+          break;
+        }
+      }
+    },
+    [navigate],
+  );
+
+  const handleFootnoteLinkClick = useCallback(
+    (href: string, event: React.MouseEvent<HTMLAnchorElement>) => {
+      event.preventDefault();
+      openClassifiedLink(href);
+    },
+    [openClassifiedLink],
+  );
 
   const handleEditorLinkClick = useCallback(
     (_view: EditorView, _pos: number, event: MouseEvent) => {
       const target = event.target;
-      const link = target instanceof Element ? target.closest("a[href]") : null;
-      const href = link?.getAttribute("href");
+      if (!(target instanceof Element)) return false;
+
+      const link = target.closest("a[href]");
+      if (!link) return false;
+
+      const href = link.getAttribute("href");
       if (!href) return false;
+
+      const isEditMode = editorModeRef.current === "edit";
+      const isModifierClick = event.metaKey || event.ctrlKey;
+      if (isEditMode && !isModifierClick) {
+        event.preventDefault();
+        return false;
+      }
 
       event.preventDefault();
       setHoveredEditorLink(null);
-      setPendingExternalLink(href);
+      openClassifiedLink(href);
       return true;
     },
-    [],
+    [openClassifiedLink],
   );
 
   const handleEditorLinkMouseOver = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     const target = event.target;
-    const link = target instanceof Element ? target.closest("a[href]") : null;
-    if (!link || !editorContentRef.current?.contains(link)) return;
+    if (!(target instanceof Element) || !editorContentRef.current) return;
+
+    const footnoteRef = target.closest<HTMLElement>("[data-footnote-ref]");
+    if (footnoteRef && editorContentRef.current.contains(footnoteRef)) {
+      const relatedTarget = event.relatedTarget;
+      if (relatedTarget instanceof Node && footnoteRef.contains(relatedTarget)) return;
+
+      const label = footnoteRef.getAttribute("data-footnote-ref");
+      if (!label) return;
+      const rect = footnoteRef.getBoundingClientRect();
+      setHoveredEditorLink(null);
+      setHoveredFootnote({
+        label,
+        x: event.clientX,
+        top: rect.top,
+        bottom: rect.bottom,
+      });
+      return;
+    }
+
+    const link = target.closest("a[href]");
+    if (!link || !editorContentRef.current.contains(link)) return;
+    if (link.closest(".markdown-footnotes")) return;
 
     const relatedTarget = event.relatedTarget;
     if (relatedTarget instanceof Node && link.contains(relatedTarget)) return;
@@ -274,6 +751,7 @@ export function MarkdownEditor({
     const href = link.getAttribute("href");
     if (!href) return;
 
+    setHoveredFootnote(null);
     setHoveredEditorLink({
       href,
       top: rect.top,
@@ -285,8 +763,18 @@ export function MarkdownEditor({
 
   const handleEditorLinkMouseOut = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     const target = event.target;
-    const link = target instanceof Element ? target.closest("a[href]") : null;
-    if (!link || !editorContentRef.current?.contains(link)) return;
+    if (!(target instanceof Element) || !editorContentRef.current) return;
+
+    const footnoteRef = target.closest<HTMLElement>("[data-footnote-ref]");
+    if (footnoteRef && editorContentRef.current.contains(footnoteRef)) {
+      const relatedTarget = event.relatedTarget;
+      if (relatedTarget instanceof Node && footnoteRef.contains(relatedTarget)) return;
+      setHoveredFootnote(null);
+      return;
+    }
+
+    const link = target.closest("a[href]");
+    if (!link || !editorContentRef.current.contains(link)) return;
 
     const relatedTarget = event.relatedTarget;
     if (relatedTarget instanceof Node && link.contains(relatedTarget)) return;
@@ -309,6 +797,7 @@ export function MarkdownEditor({
               onLockedActionRef.current?.();
               return;
             }
+            flushTiptapSyncRef.current?.();
             flushCollaborationRef.current?.();
             onSaveRef.current();
           },
@@ -325,7 +814,7 @@ export function MarkdownEditor({
     extensions: editorExtensions,
     content: initialContentRef.current,
     contentType: "markdown",
-    editable: !isEditorLocked,
+    editable: isTiptapEditable,
     editorProps,
   });
   const editorRef = useRef(editor);
@@ -340,6 +829,37 @@ export function MarkdownEditor({
   }, [editor, externalEditorRef, onEditorChange]);
 
   useEffect(() => {
+    if (!editor || editor.isDestroyed) {
+      setFootnotes([]);
+      return;
+    }
+
+    const syncFootnotes = () => {
+      if (editor.isDestroyed) return;
+      setFootnotes(extractDocumentFootnotes(editor.state.doc));
+    };
+
+    const handleTransaction = ({ transaction }: { transaction: Transaction }) => {
+      if (transaction.docChanged) {
+        syncFootnotes();
+      }
+    };
+
+    syncFootnotes();
+    editor.on("transaction", handleTransaction);
+    return () => {
+      editor.off("transaction", handleTransaction);
+    };
+  }, [editor]);
+
+  useEffect(() => {
+    if (isSourceMode) {
+      setHoveredFootnote(null);
+      setHoveredEditorLink(null);
+    }
+  }, [isSourceMode]);
+
+  useEffect(() => {
     if (!isCollaborative) return;
     if (initialCollaborativeContent !== normalizedContent) {
       onContentChangeRef.current(initialCollaborativeContent);
@@ -350,20 +870,46 @@ export function MarkdownEditor({
 
   useEffect(() => {
     if (!editor || sharedDocument) return;
+
+    const flushNonCollaborativeEdit = () => {
+      if (localSyncTimerRef.current) {
+        clearTimeout(localSyncTimerRef.current);
+        localSyncTimerRef.current = null;
+      }
+      if (editor.isDestroyed || isEditorLockedRef.current) return;
+      const markdown = editorRef.current?.getMarkdown();
+      if (markdown !== undefined && markdown !== contentSyncedRef.current) {
+        contentSyncedRef.current = markdown;
+        sourceMarkdownRef.current = markdown;
+        onContentChangeRef.current(markdown);
+      }
+    };
+
+    flushTiptapSyncRef.current = flushNonCollaborativeEdit;
+
     const onUpdate = ({ transaction }: { transaction: Transaction }) => {
       if (applyingRemoteRef.current || transaction.getMeta(MARKDOWN_COLLABORATION_SYNC_META)) {
         return;
       }
       if (isEditorLockedRef.current) return;
-      const markdown = editorRef.current?.getMarkdown();
-      if (markdown !== undefined && markdown !== contentSyncedRef.current) {
-        contentSyncedRef.current = markdown;
-        onContentChangeRef.current(markdown);
+      if (localSyncTimerRef.current) {
+        clearTimeout(localSyncTimerRef.current);
       }
+      localSyncTimerRef.current = setTimeout(() => {
+        localSyncTimerRef.current = null;
+        flushNonCollaborativeEdit();
+      }, LOCAL_SYNC_DEBOUNCE_MS);
     };
+
     editor.on("update", onUpdate);
+    editor.on("blur", flushNonCollaborativeEdit);
     return () => {
+      flushNonCollaborativeEdit();
+      if (flushTiptapSyncRef.current === flushNonCollaborativeEdit) {
+        flushTiptapSyncRef.current = null;
+      }
       editor.off("update", onUpdate);
+      editor.off("blur", flushNonCollaborativeEdit);
     };
   }, [editor, sharedDocument]);
 
@@ -397,6 +943,7 @@ export function MarkdownEditor({
         const syncedMarkdown = editor.getMarkdown() ?? remoteMarkdown;
         lastEditorMarkdownRef.current = syncedMarkdown;
         contentSyncedRef.current = syncedMarkdown;
+        sourceMarkdownRef.current = remoteMarkdown;
       } finally {
         applyingRemoteRef.current = false;
       }
@@ -405,6 +952,10 @@ export function MarkdownEditor({
     };
 
     const flushLocalEditsToYText = () => {
+      if (localSyncTimerRef.current) {
+        clearTimeout(localSyncTimerRef.current);
+        localSyncTimerRef.current = null;
+      }
       if (editor.isDestroyed || editor.view.composing || isEditorLockedRef.current) return;
       const prevEditorMarkdown = lastEditorMarkdownRef.current ?? initialContentRef.current;
       const nextEditorMarkdown = editor.getMarkdown();
@@ -435,6 +986,7 @@ export function MarkdownEditor({
         lastKnownYTextRef.current = updatedYText;
         lastEditorMarkdownRef.current = nextEditorMarkdown;
         contentSyncedRef.current = nextEditorMarkdown;
+        sourceMarkdownRef.current = updatedYText;
         onContentChangeRef.current(updatedYText);
       }
 
@@ -447,23 +999,48 @@ export function MarkdownEditor({
       }
     };
 
+    flushTiptapSyncRef.current = flushLocalEditsToYText;
+
     const onUpdate = ({ transaction }: { transaction: Transaction }) => {
       if (applyingRemoteRef.current || transaction.getMeta(MARKDOWN_COLLABORATION_SYNC_META)) {
         return;
       }
       if (isEditorLockedRef.current || editor.view.composing) return;
-      flushLocalEditsToYText();
+      if (localSyncTimerRef.current) {
+        clearTimeout(localSyncTimerRef.current);
+      }
+      localSyncTimerRef.current = setTimeout(() => {
+        localSyncTimerRef.current = null;
+        flushLocalEditsToYText();
+      }, LOCAL_SYNC_DEBOUNCE_MS);
     };
 
     const handleYTextChange = (event: Y.YTextEvent, transaction: Y.Transaction) => {
       if (transaction.origin === MARKDOWN_LOCAL_ORIGIN) return;
       if (editor.isDestroyed) return;
-      if (editor.view.composing) {
+      if (editorModeRef.current === "source") {
+        if (sourceSyncTimerRef.current) {
+          clearTimeout(sourceSyncTimerRef.current);
+          sourceSyncTimerRef.current = null;
+        }
+        const remoteMarkdown = yText.toString();
+        lastKnownYTextRef.current = remoteMarkdown;
+        sourceMarkdownRef.current = remoteMarkdown;
+        tiptapDirtyFromSourceRef.current = true;
+        setSourceText(remoteMarkdown);
+        onContentChangeRef.current(remoteMarkdown);
+        setRemoteSyncTick((tick) => tick + 1);
+        return;
+      }
+      if (editor.view.composing || localSyncTimerRef.current !== null) {
         if (preRemoteYTextRef.current === null) {
           preRemoteYTextRef.current = lastKnownYTextRef.current;
         }
         pendingRemoteDeltasRef.current.push(event.delta as YDeltaOp[]);
         lastKnownYTextRef.current = yText.toString();
+        if (!editor.view.composing) {
+          flushLocalEditsToYText();
+        }
         return;
       }
       const remoteMarkdown = yText.toString();
@@ -486,21 +1063,33 @@ export function MarkdownEditor({
 
     const dom = editor.view.dom;
     editor.on("update", onUpdate);
+    editor.on("blur", flushLocalEditsToYText);
     yText.observe(handleYTextChange);
     dom.addEventListener("compositionend", handleCompositionEnd);
 
     const latestRemote = yText.toString();
     if (latestRemote !== initialContentRef.current) {
       lastKnownYTextRef.current = latestRemote;
-      applyRemote(latestRemote);
+      if (editorModeRef.current === "source") {
+        sourceMarkdownRef.current = latestRemote;
+        tiptapDirtyFromSourceRef.current = true;
+        setSourceText(latestRemote);
+      } else {
+        applyRemote(latestRemote);
+      }
     }
 
     return () => {
+      flushLocalEditsToYText();
+      if (flushTiptapSyncRef.current === flushLocalEditsToYText) {
+        flushTiptapSyncRef.current = null;
+      }
       if (compositionFlushTimerRef.current) {
         clearTimeout(compositionFlushTimerRef.current);
         compositionFlushTimerRef.current = null;
       }
       editor.off("update", onUpdate);
+      editor.off("blur", flushLocalEditsToYText);
       yText.unobserve(handleYTextChange);
       dom.removeEventListener("compositionend", handleCompositionEnd);
     };
@@ -508,11 +1097,11 @@ export function MarkdownEditor({
 
   useEffect(() => {
     if (!editor) return;
-    editor.setEditable(!isEditorLocked, false);
-    if (hasCollaborationError && editor.isFocused) {
+    editor.setEditable(isTiptapEditable, false);
+    if ((hasCollaborationError || !isTiptapEditable) && editor.isFocused) {
       editor.commands.blur();
     }
-  }, [editor, hasCollaborationError, isEditorLocked]);
+  }, [editor, hasCollaborationError, isTiptapEditable]);
 
   useEffect(() => {
     if (isCollaborative) return;
@@ -521,11 +1110,271 @@ export function MarkdownEditor({
     if (normalizedContent === contentSyncedRef.current) return;
 
     contentSyncedRef.current = normalizedContent;
+    sourceMarkdownRef.current = normalizedContent;
+    if (editorModeRef.current === "source") {
+      setSourceText(normalizedContent);
+      tiptapDirtyFromSourceRef.current = true;
+      return;
+    }
     currentEditor.commands.setContent(normalizedContent, {
       contentType: "markdown",
       emitUpdate: false,
     });
   }, [normalizedContent, editor, isCollaborative]);
+
+  const flushSourceEditsToYText = useCallback(
+    (nextMarkdown: string) => {
+      if (!sharedDocument || isEditorLockedRef.current || isSourceComposingRef.current) return;
+      const yText = sharedDocument.getText("markdown");
+      const currentYText = yText.toString();
+      if (nextMarkdown === currentYText) return;
+      const localEdits = computeTextEdits(currentYText, nextMarkdown);
+      applyEditsToYText(yText, localEdits, MARKDOWN_LOCAL_ORIGIN);
+      const updatedYText = yText.toString();
+      lastKnownYTextRef.current = updatedYText;
+      sourceMarkdownRef.current = updatedYText;
+      tiptapDirtyFromSourceRef.current = true;
+      onContentChangeRef.current(updatedYText);
+    },
+    [sharedDocument],
+  );
+
+  const flushPendingSourceSync = useCallback(() => {
+    if (sourceSyncTimerRef.current) {
+      clearTimeout(sourceSyncTimerRef.current);
+      sourceSyncTimerRef.current = null;
+    }
+    if (isEditorLockedRef.current) return;
+    const latestSource = sourceMarkdownRef.current;
+    if (sharedDocument) {
+      if (!isSourceComposingRef.current) {
+        flushSourceEditsToYText(latestSource);
+      }
+    } else if (latestSource !== contentSyncedRef.current) {
+      contentSyncedRef.current = latestSource;
+      onContentChangeRef.current(latestSource);
+    }
+  }, [flushSourceEditsToYText, sharedDocument]);
+
+  useEffect(() => {
+    return () => {
+      if (sourceSyncTimerRef.current) {
+        flushPendingSourceSync();
+      }
+    };
+  }, [flushPendingSourceSync]);
+
+  useEffect(() => {
+    const prevMode = prevEditorModeRef.current;
+    if (prevMode === editorMode) return;
+    prevEditorModeRef.current = editorMode;
+
+    if (prevMode === "edit") {
+      flushTiptapSyncRef.current?.();
+    } else if (prevMode === "source") {
+      flushPendingSourceSync();
+    }
+
+    if (editorMode === "source") {
+      const latestMarkdown = sharedDocument
+        ? sharedDocument.getText("markdown").toString()
+        : (editorRef.current?.getMarkdown() ?? sourceMarkdownRef.current);
+      sourceMarkdownRef.current = latestMarkdown;
+      sourceUndoStackRef.current = [];
+      sourceRedoStackRef.current = [];
+      setSourceHistoryTick((tick) => tick + 1);
+      setSourceText(latestMarkdown);
+      setSourceSelection({ start: 0, end: 0 });
+      return;
+    }
+
+    if (prevMode === "source" && tiptapDirtyFromSourceRef.current) {
+      const currentEditor = editorRef.current;
+      if (currentEditor && !currentEditor.isDestroyed) {
+        const latestMarkdown = sharedDocument
+          ? sharedDocument.getText("markdown").toString()
+          : sourceMarkdownRef.current;
+        applyingRemoteRef.current = true;
+        try {
+          applyRemoteMarkdownToEditor(currentEditor, latestMarkdown);
+          const syncedMarkdown = currentEditor.getMarkdown() ?? latestMarkdown;
+          lastEditorMarkdownRef.current = syncedMarkdown;
+          contentSyncedRef.current = syncedMarkdown;
+          sourceMarkdownRef.current = latestMarkdown;
+        } finally {
+          applyingRemoteRef.current = false;
+        }
+      }
+      tiptapDirtyFromSourceRef.current = false;
+    }
+  }, [editorMode, flushPendingSourceSync, sharedDocument]);
+
+  const commitSourceText = useCallback(
+    (nextValue: string) => {
+      setSourceText(nextValue);
+      sourceMarkdownRef.current = nextValue;
+      tiptapDirtyFromSourceRef.current = true;
+      if (sharedDocument && isSourceComposingRef.current) return;
+      if (sourceSyncTimerRef.current) {
+        clearTimeout(sourceSyncTimerRef.current);
+      }
+      sourceSyncTimerRef.current = setTimeout(() => {
+        sourceSyncTimerRef.current = null;
+        flushPendingSourceSync();
+      }, LOCAL_SYNC_DEBOUNCE_MS);
+    },
+    [flushPendingSourceSync, sharedDocument],
+  );
+
+  const pushSourceUndoSnapshot = useCallback(
+    (text: string, selectionStart: number, selectionEnd: number) => {
+      const stack = sourceUndoStackRef.current;
+      const last = stack[stack.length - 1];
+      if (last && last.text === text) return;
+      stack.push({ text, selectionStart, selectionEnd });
+      if (stack.length > 100) stack.shift();
+      sourceRedoStackRef.current = [];
+      setSourceHistoryTick((tick) => tick + 1);
+    },
+    [],
+  );
+
+  const restoreSourceSelection = useCallback((selectionStart: number, selectionEnd: number) => {
+    setSourceSelection({ start: selectionStart, end: selectionEnd });
+    window.requestAnimationFrame(() => {
+      const textarea = sourceTextareaRef.current;
+      if (!textarea) return;
+      textarea.focus();
+      textarea.setSelectionRange(selectionStart, selectionEnd);
+    });
+  }, []);
+
+  const syncSourceSelectionFromElement = useCallback((textarea: HTMLTextAreaElement) => {
+    const start = textarea.selectionStart ?? 0;
+    const end = textarea.selectionEnd ?? start;
+    setSourceSelection((prev) => {
+      if (prev.start === start && prev.end === end) return prev;
+      onSelectionChangeRef.current?.({
+        from: start,
+        to: end,
+        text: textarea.value.slice(start, end),
+      });
+      return { start, end };
+    });
+  }, []);
+
+  const applySourceCommand = useCallback(
+    (
+      transform: (
+        text: string,
+        selectionStart: number,
+        selectionEnd: number,
+      ) => SourceTextEditResult,
+    ) => {
+      if (isEditorLockedRef.current) return;
+      const textarea = sourceTextareaRef.current;
+      const currentText = sourceMarkdownRef.current;
+      const currentStart = textarea?.selectionStart ?? sourceSelection.start;
+      const currentEnd = textarea?.selectionEnd ?? sourceSelection.end;
+      const result = transform(currentText, currentStart, currentEnd);
+      if (result.text !== currentText) {
+        pushSourceUndoSnapshot(currentText, currentStart, currentEnd);
+        commitSourceText(result.text);
+      }
+      restoreSourceSelection(result.selectionStart, result.selectionEnd);
+    },
+    [
+      commitSourceText,
+      pushSourceUndoSnapshot,
+      restoreSourceSelection,
+      sourceSelection.end,
+      sourceSelection.start,
+    ],
+  );
+
+  const handleSourceUndo = useCallback(() => {
+    if (isEditorLockedRef.current) return;
+    const prev = sourceUndoStackRef.current.pop();
+    if (!prev) return;
+    const textarea = sourceTextareaRef.current;
+    sourceRedoStackRef.current.push({
+      text: sourceMarkdownRef.current,
+      selectionStart: textarea?.selectionStart ?? sourceSelection.start,
+      selectionEnd: textarea?.selectionEnd ?? sourceSelection.end,
+    });
+    setSourceHistoryTick((tick) => tick + 1);
+    commitSourceText(prev.text);
+    restoreSourceSelection(prev.selectionStart, prev.selectionEnd);
+  }, [commitSourceText, restoreSourceSelection, sourceSelection.end, sourceSelection.start]);
+
+  const handleSourceRedo = useCallback(() => {
+    if (isEditorLockedRef.current) return;
+    const next = sourceRedoStackRef.current.pop();
+    if (!next) return;
+    const textarea = sourceTextareaRef.current;
+    sourceUndoStackRef.current.push({
+      text: sourceMarkdownRef.current,
+      selectionStart: textarea?.selectionStart ?? sourceSelection.start,
+      selectionEnd: textarea?.selectionEnd ?? sourceSelection.end,
+    });
+    setSourceHistoryTick((tick) => tick + 1);
+    commitSourceText(next.text);
+    restoreSourceSelection(next.selectionStart, next.selectionEnd);
+  }, [commitSourceText, restoreSourceSelection, sourceSelection.end, sourceSelection.start]);
+
+  const handleSourceChange = useCallback(
+    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      if (isEditorLockedRef.current) return;
+      const prevText = sourceMarkdownRef.current;
+      const nextValue = event.target.value.replace(/\r\n?/g, "\n");
+      const nextStart = event.target.selectionStart ?? nextValue.length;
+      const nextEnd = event.target.selectionEnd ?? nextStart;
+      if (!isSourceComposingRef.current && nextValue !== prevText) {
+        pushSourceUndoSnapshot(prevText, sourceSelection.start, sourceSelection.end);
+      }
+      setSourceSelection({ start: nextStart, end: nextEnd });
+      commitSourceText(nextValue);
+    },
+    [commitSourceText, pushSourceUndoSnapshot, sourceSelection.end, sourceSelection.start],
+  );
+
+  const handleSourceKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (isEditorLockedRef.current || isSourceComposingRef.current) return;
+      const isMod = event.metaKey || event.ctrlKey;
+      if (!isMod || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        if (sourceUndoStackRef.current.length > 0) {
+          event.preventDefault();
+          handleSourceUndo();
+        }
+      } else if ((key === "z" && event.shiftKey) || key === "y") {
+        if (sourceRedoStackRef.current.length > 0) {
+          event.preventDefault();
+          handleSourceRedo();
+        }
+      }
+    },
+    [handleSourceRedo, handleSourceUndo],
+  );
+
+  const handleSourceCompositionStart = useCallback(() => {
+    isSourceComposingRef.current = true;
+    pushSourceUndoSnapshot(sourceMarkdownRef.current, sourceSelection.start, sourceSelection.end);
+  }, [pushSourceUndoSnapshot, sourceSelection.end, sourceSelection.start]);
+
+  const handleSourceCompositionEnd = useCallback(
+    (event: React.CompositionEvent<HTMLTextAreaElement>) => {
+      isSourceComposingRef.current = false;
+      syncSourceSelectionFromElement(event.currentTarget);
+      if (sharedDocument) {
+        const nextValue = event.currentTarget.value.replace(/\r\n?/g, "\n");
+        flushSourceEditsToYText(nextValue);
+      }
+    },
+    [flushSourceEditsToYText, sharedDocument, syncSourceSelectionFromElement],
+  );
 
   const flushScrollPosition = useCallback(() => {
     if (scrollPositionTimerRef.current) {
@@ -589,10 +1438,16 @@ export function MarkdownEditor({
       onLockedAction?.();
       return;
     }
+    if (editorModeRef.current === "source") {
+      flushPendingSourceSync();
+    } else {
+      flushTiptapSyncRef.current?.();
+    }
     collaboration?.flush();
     onSave();
   }, [
     collaboration,
+    flushPendingSourceSync,
     hasCollaborationError,
     isCollaborationReadOnly,
     isLocked,
@@ -609,11 +1464,252 @@ export function MarkdownEditor({
     { enableOnFormTags: true },
   );
 
+  useEffect(() => {
+    if (!controllerRef) return;
+    const controller: MarkdownEditorController = {
+      getMode: () => editorModeRef.current,
+      setMode: (nextMode) => handleEditorModeChange(nextMode),
+      getContent: () => {
+        if (editorModeRef.current === "source") {
+          return sourceMarkdownRef.current;
+        }
+        if (sharedDocument) {
+          flushTiptapSyncRef.current?.();
+          return sharedDocument.getText("markdown").toString();
+        }
+        return editorRef.current?.getMarkdown() ?? sourceMarkdownRef.current;
+      },
+      getSelection: () => {
+        if (editorModeRef.current === "source") {
+          const textarea = sourceTextareaRef.current;
+          const text = sourceMarkdownRef.current;
+          const from = textarea?.selectionStart ?? sourceSelection.start;
+          const to = textarea?.selectionEnd ?? sourceSelection.end;
+          return { from, to, text: text.slice(from, to) };
+        }
+        const currentEditor = editorRef.current;
+        if (!currentEditor || currentEditor.isDestroyed) {
+          return { from: 0, to: 0, text: "" };
+        }
+        const { from, to } = currentEditor.state.selection;
+        return {
+          from,
+          to,
+          text: currentEditor.state.doc.textBetween(from, to, "\n"),
+        };
+      },
+      setContent: (markdown: string) => {
+        if (isEditorLockedRef.current || editorModeRef.current === "read") return;
+        const normalized = markdown.replace(/\r\n?/g, "\n");
+        if (editorModeRef.current === "source") {
+          const textarea = sourceTextareaRef.current;
+          pushSourceUndoSnapshot(
+            sourceMarkdownRef.current,
+            textarea?.selectionStart ?? 0,
+            textarea?.selectionEnd ?? 0,
+          );
+          setSourceText(normalized);
+          sourceMarkdownRef.current = normalized;
+          tiptapDirtyFromSourceRef.current = true;
+          flushPendingSourceSync();
+          return;
+        }
+        const currentEditor = editorRef.current;
+        if (!currentEditor || currentEditor.isDestroyed) return;
+        currentEditor.commands.setContent(normalized, { contentType: "markdown" });
+        flushTiptapSyncRef.current?.();
+      },
+      insertText: (text: string) => {
+        if (isEditorLockedRef.current || editorModeRef.current === "read") return;
+        if (editorModeRef.current === "source") {
+          const textarea = sourceTextareaRef.current;
+          const currentText = sourceMarkdownRef.current;
+          const start = textarea?.selectionStart ?? currentText.length;
+          const end = textarea?.selectionEnd ?? currentText.length;
+          pushSourceUndoSnapshot(currentText, start, end);
+          const nextValue = currentText.slice(0, start) + text + currentText.slice(end);
+          setSourceText(nextValue);
+          sourceMarkdownRef.current = nextValue;
+          tiptapDirtyFromSourceRef.current = true;
+          flushPendingSourceSync();
+          restoreSourceSelection(start + text.length, start + text.length);
+          return;
+        }
+        const currentEditor = editorRef.current;
+        if (!currentEditor || currentEditor.isDestroyed) return;
+        const currentMarkdown =
+          (sharedDocument
+            ? sharedDocument.getText("markdown").toString()
+            : currentEditor.getMarkdown()) ?? sourceMarkdownRef.current;
+        currentEditor.commands.setContent(currentMarkdown + text, { contentType: "markdown" });
+        flushTiptapSyncRef.current?.();
+      },
+      flush: () => {
+        if (editorModeRef.current === "source") {
+          flushPendingSourceSync();
+        } else {
+          flushTiptapSyncRef.current?.();
+        }
+      },
+    };
+    controllerRef.current = controller;
+    return () => {
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+      }
+    };
+  }, [
+    controllerRef,
+    flushPendingSourceSync,
+    handleEditorModeChange,
+    pushSourceUndoSnapshot,
+    restoreSourceSelection,
+    sharedDocument,
+    sourceSelection.end,
+    sourceSelection.start,
+  ]);
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    const handleTiptapSelection = () => {
+      if (editorModeRef.current === "source" || editor.isDestroyed) return;
+      const { from, to } = editor.state.selection;
+      onSelectionChangeRef.current?.({
+        from,
+        to,
+        text: editor.state.doc.textBetween(from, to, "\n"),
+      });
+    };
+    editor.on("selectionUpdate", handleTiptapSelection);
+    return () => {
+      editor.off("selectionUpdate", handleTiptapSelection);
+    };
+  }, [editor]);
+
   const handleTitleBlur = useCallback(() => {
     if (hasChanges && !isEditorLocked && !isSaveBlocked) {
       onSave();
     }
   }, [hasChanges, isEditorLocked, isSaveBlocked, onSave]);
+
+  const updateLineNumbers = useCallback(() => {
+    if (!showEffectiveLineNumbers || !editorContentRef.current) {
+      setLineNumbers((prev) => (prev.length === 0 ? prev : []));
+      setLineNumberDigits(1);
+      return;
+    }
+
+    if (editorMode === "source") {
+      const mirror = sourceMirrorRef.current;
+      if (!mirror) {
+        setLineNumbers((prev) => (prev.length === 0 ? prev : []));
+        setLineNumberDigits(1);
+        return;
+      }
+      const containerRect = editorContentRef.current.getBoundingClientRect();
+      const lineElements = mirror.children;
+      const nextItems: MarkdownLineNumberItem[] = [];
+      for (let index = 0; index < lineElements.length; index += 1) {
+        const element = lineElements[index] as HTMLElement;
+        const rect = element.getBoundingClientRect();
+        nextItems.push({
+          lineNumber: index + 1,
+          top: rect.top - containerRect.top,
+          height: rect.height,
+        });
+      }
+      setLineNumberDigits(getMarkdownLineNumberDigits(Math.max(1, nextItems.length)));
+      setLineNumbers((prev) =>
+        areMarkdownLineNumberItemsEqual(prev, nextItems) ? prev : nextItems,
+      );
+      return;
+    }
+
+    if (!editor || editor.isDestroyed) {
+      setLineNumbers((prev) => (prev.length === 0 ? prev : []));
+      setLineNumberDigits(1);
+      return;
+    }
+
+    let sourceMarkdown = sourceMarkdownRef.current;
+    if (sharedDocument) {
+      let isComposing = false;
+      try {
+        isComposing = editor.view.composing;
+      } catch {
+        isComposing = false;
+      }
+      sourceMarkdown = isComposing
+        ? (editor.getMarkdown() ?? sharedDocument.getText("markdown").toString())
+        : sharedDocument.getText("markdown").toString();
+    }
+
+    const nextItems = measureMarkdownEditorLines(editor, editorContentRef.current, sourceMarkdown);
+    const maxLineNumber = Math.max(
+      nextItems[nextItems.length - 1]?.lineNumber ?? 1,
+      sourceMarkdown ? sourceMarkdown.replace(/\r\n?/g, "\n").split("\n").length : 1,
+    );
+    setLineNumberDigits(getMarkdownLineNumberDigits(maxLineNumber));
+    setLineNumbers((prev) => (areMarkdownLineNumberItemsEqual(prev, nextItems) ? prev : nextItems));
+  }, [editor, editorMode, sharedDocument, showEffectiveLineNumbers]);
+
+  useLayoutEffect(() => {
+    updateLineNumbers();
+  }, [updateLineNumbers, sourceText]);
+
+  useEffect(() => {
+    if (!showEffectiveLineNumbers) return;
+
+    let frameId: number | null = null;
+    const scheduleUpdate = () => {
+      if (frameId !== null) return;
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null;
+        updateLineNumbers();
+      });
+    };
+
+    const handleTransaction = ({ transaction }: { transaction: Transaction }) => {
+      if (transaction.docChanged) {
+        scheduleUpdate();
+      }
+    };
+
+    const shouldObserveTiptap = editorMode !== "source" && editor && !editor.isDestroyed;
+    if (shouldObserveTiptap) {
+      editor.on("transaction", handleTransaction);
+    }
+
+    let resizeObserver: ResizeObserver | null = null;
+    try {
+      const targetDom =
+        editorMode === "source"
+          ? sourceMirrorRef.current
+          : shouldObserveTiptap
+            ? editor.view.dom
+            : null;
+      if (targetDom && typeof ResizeObserver !== "undefined") {
+        resizeObserver = new ResizeObserver(scheduleUpdate);
+        resizeObserver.observe(targetDom);
+      }
+    } catch {
+      // View may not be mounted yet; layout effect covers initial mount.
+    }
+
+    const fontSet = typeof document !== "undefined" ? document.fonts : undefined;
+    fontSet?.addEventListener("loadingdone", scheduleUpdate);
+
+    return () => {
+      if (frameId !== null) {
+        window.cancelAnimationFrame(frameId);
+      }
+      if (shouldObserveTiptap) {
+        editor.off("transaction", handleTransaction);
+      }
+      resizeObserver?.disconnect();
+      fontSet?.removeEventListener("loadingdone", scheduleUpdate);
+    };
+  }, [editor, editorMode, showEffectiveLineNumbers, updateLineNumbers]);
 
   const saveStatus = isSaving ? "saving" : hasUnsavedChanges ? "unsaved" : "saved";
   let effectiveSaveStatusText = saveStatusText;
@@ -631,39 +1727,166 @@ export function MarkdownEditor({
       unsaved: saveMessage,
     };
   }
-  const wordCount = externalWordCount ?? editor?.storage.characterCount?.characters() ?? 0;
+  useEffect(() => {
+    if (!isSourceMode || isSourceHighlighterReady) return;
+    let active = true;
+    void ensureMarkdownSourceHighlighter().then(() => {
+      if (active && isMarkdownSourceHighlighterReady()) {
+        setIsSourceHighlighterReady(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isSourceHighlighterReady, isSourceMode]);
+
+  const deferredSourceText = useDeferredValue(sourceText);
+  const highlightSourceInput =
+    sourceText.length > SOURCE_HIGHLIGHT_DEFER_THRESHOLD ? deferredSourceText : sourceText;
+  const highlightedSourceLines = useMemo(
+    () => (isSourceMode ? highlightMarkdownSourceLines(highlightSourceInput) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [highlightSourceInput, isSourceHighlighterReady, isSourceMode],
+  );
+  const sourceSelectionState = useMemo(
+    () =>
+      isSourceMode
+        ? inspectSourceSelection(sourceText, sourceSelection.start, sourceSelection.end)
+        : null,
+    [isSourceMode, sourceSelection.end, sourceSelection.start, sourceText],
+  );
+  const sourceToolbarAdapter: MarkdownSourceToolbarAdapter | undefined =
+    isSourceMode && sourceSelectionState
+      ? {
+          headingValue: sourceSelectionState.headingValue,
+          activeMarks: sourceSelectionState.activeMarks,
+          canUndo: sourceUndoStackRef.current.length > 0,
+          canRedo: sourceRedoStackRef.current.length > 0,
+          setHeading: (value) =>
+            applySourceCommand((text, start, end) => setSourceHeading(text, start, end, value)),
+          toggleBold: () =>
+            applySourceCommand((text, start, end) =>
+              toggleSourceInlineWrap(text, start, end, "**"),
+            ),
+          toggleItalic: () =>
+            applySourceCommand((text, start, end) => toggleSourceInlineWrap(text, start, end, "*")),
+          toggleStrike: () =>
+            applySourceCommand((text, start, end) =>
+              toggleSourceInlineWrap(text, start, end, "~~"),
+            ),
+          toggleUnderline: () =>
+            applySourceCommand((text, start, end) =>
+              toggleSourceInlineWrap(text, start, end, "<u>", "</u>"),
+            ),
+          toggleCode: () =>
+            applySourceCommand((text, start, end) => toggleSourceInlineWrap(text, start, end, "`")),
+          toggleBlockquote: () =>
+            applySourceCommand((text, start, end) =>
+              toggleSourceLinePrefix(text, start, end, "blockquote"),
+            ),
+          toggleCodeBlock: () =>
+            applySourceCommand((text, start, end) => toggleSourceCodeBlock(text, start, end)),
+          getLinkContext: () => ({
+            initialHref: sourceSelectionState.linkMatch?.href ?? "",
+            hasSelection: sourceSelection.end > sourceSelection.start,
+            isLinkActive: sourceSelectionState.linkMatch !== null,
+          }),
+          applyLink: (href) =>
+            applySourceCommand((text, start, end) => applySourceLink(text, start, end, href)),
+          getFootnoteContext: () => {
+            const refMatch = sourceSelectionState.footnoteRefMatch;
+            const maxNumber = Math.max(
+              1,
+              getMaxFootnoteNumberFromSource(sourceMarkdownRef.current) + 1,
+            );
+            if (refMatch) {
+              return {
+                isEditing: true,
+                initialLabel: refMatch.label,
+                initialContent: findSourceFootnoteDefinitionContent(
+                  sourceMarkdownRef.current,
+                  refMatch.label,
+                ),
+                maxNumber,
+              };
+            }
+            return {
+              isEditing: false,
+              initialLabel: getNextFootnoteLabelFromSource(sourceMarkdownRef.current),
+              initialContent: "",
+              maxNumber,
+            };
+          },
+          insertFootnote: (label, footnoteContent) =>
+            applySourceCommand((text, start, end) =>
+              insertSourceFootnote(text, start, end, label, footnoteContent),
+            ),
+          toggleBulletList: () =>
+            applySourceCommand((text, start, end) =>
+              toggleSourceLinePrefix(text, start, end, "bulletList"),
+            ),
+          toggleOrderedList: () =>
+            applySourceCommand((text, start, end) =>
+              toggleSourceLinePrefix(text, start, end, "orderedList"),
+            ),
+          toggleTaskList: () =>
+            applySourceCommand((text, start, end) =>
+              toggleSourceLinePrefix(text, start, end, "taskList"),
+            ),
+          indent: () =>
+            applySourceCommand((text, start, end) => indentSourceLines(text, start, end)),
+          outdent: () =>
+            applySourceCommand((text, start, end) => outdentSourceLines(text, start, end)),
+          undo: handleSourceUndo,
+          redo: handleSourceRedo,
+        }
+      : undefined;
+  const wordCount =
+    externalWordCount ??
+    (isSourceMode ? sourceText.length : (editor?.storage.characterCount?.characters() ?? 0));
+  const lineNumberWidth = `max(1.5rem, calc(${lineNumberDigits}ch + 0.25rem))`;
+  const lineNumberWidthStyle = showEffectiveLineNumbers
+    ? ({ "--editor-line-number-width": lineNumberWidth } as React.CSSProperties)
+    : undefined;
 
   return (
-    <Box className="chapter-editor-shell">
+    <Box
+      className="chapter-editor-shell"
+      data-markdown-mode={editorMode}
+      data-link-modifier-pressed={isLinkModifierPressed ? "true" : undefined}
+    >
       <div
         style={{ display: "contents" }}
         inert={hasCollaborationError || undefined}
       >
         {lockedBanner}
 
-        <EditorToolbar
-          editor={editor}
-          onSave={triggerSave}
-          isSaving={isSaving}
-          hasChanges={hasUnsavedChanges}
-          isAgentLocked={isLocked || isCollaborationReadOnly}
-          onLockedAction={isLocked ? onLockedAction : undefined}
-          extraActions={extraToolbarActions}
-          toolbarPrefix={toolbarPrefix}
-          toolbarActions={toolbarActions}
-          showMarkdownTools
-        />
+        {!isReadMode && (
+          <EditorToolbar
+            editor={editor}
+            onSave={triggerSave}
+            isSaving={isSaving}
+            hasChanges={hasUnsavedChanges}
+            isAgentLocked={isLocked || isCollaborationReadOnly}
+            onLockedAction={isLocked ? onLockedAction : undefined}
+            extraActions={extraToolbarActions}
+            toolbarPrefix={toolbarPrefix}
+            toolbarActions={toolbarActions}
+            showMarkdownTools
+            sourceAdapter={sourceToolbarAdapter}
+          />
+        )}
 
         <Box
           ref={scrollContainerRef}
           style={{ flex: 1, minHeight: 0, overflow: "auto" }}
-          className="tiptap-editor-wrapper"
+          className={`tiptap-editor-wrapper${showEffectiveLineNumbers ? " tiptap-editor-wrapper--line-numbers" : ""}`}
           onScroll={handleEditorScroll}
         >
           <Box
             style={{
               maxWidth,
-              margin: "0 auto",
+              ...lineNumberWidthStyle,
             }}
             className="markdown-editor-content"
           >
@@ -672,6 +1895,7 @@ export function MarkdownEditor({
               onChange={onTitleChange}
               onBlur={handleTitleBlur}
               disabled={isLocked || isCollaborationReadOnly}
+              readOnly={isReadMode}
               onDisabledClick={isLocked ? onLockedAction : undefined}
               placeholder={titlePlaceholder}
             />
@@ -679,22 +1903,213 @@ export function MarkdownEditor({
             <Box
               py="5"
               ref={editorContentRef}
+              className="markdown-editor-body"
               data-plugin-selection-source={selectionSource?.kind}
               data-plugin-selection-id={selectionSource?.id}
               data-plugin-selection-project={selectionSource?.projectId}
-              data-plugin-editor-context-menu={!isLocked ? "true" : undefined}
-              onMouseOver={handleEditorLinkMouseOver}
-              onMouseOut={handleEditorLinkMouseOut}
+              data-plugin-editor-context-menu={
+                !isLocked && editorMode === "edit" ? "true" : undefined
+              }
+              onClick={!isSourceMode ? handleEditorBodyClick : undefined}
+              onMouseOver={!isSourceMode ? handleEditorLinkMouseOver : undefined}
+              onMouseOut={!isSourceMode ? handleEditorLinkMouseOut : undefined}
             >
-              <EditorContent
-                editor={editor}
-                className="tiptap-editor"
-              />
+              {showEffectiveLineNumbers && (
+                <div
+                  className="markdown-editor-line-numbers"
+                  aria-hidden="true"
+                >
+                  {lineNumbers.map((item, index) => (
+                    <span
+                      key={index}
+                      className="markdown-editor-line-number"
+                      style={{
+                        top: item.top,
+                        height: item.height,
+                      }}
+                    >
+                      {item.lineNumber}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {isSourceMode ? (
+                <div className="markdown-source-editor">
+                  <div
+                    ref={sourceMirrorRef}
+                    className="markdown-source-editor__highlight"
+                    aria-hidden="true"
+                  >
+                    {highlightedSourceLines.map((tokens, index) => (
+                      <div
+                        key={index}
+                        className="markdown-source-editor__mirror-line"
+                      >
+                        {tokens.length === 0
+                          ? "\u200b"
+                          : tokens.map((token, tokenIndex) => (
+                              <span
+                                key={tokenIndex}
+                                className="markdown-source-editor__token"
+                                data-bold={token.isBold ? "true" : undefined}
+                                data-italic={token.isItalic ? "true" : undefined}
+                                data-decoration={token.textDecoration}
+                                style={
+                                  {
+                                    "--shiki-light": token.lightColor,
+                                    "--shiki-dark": token.darkColor,
+                                  } as React.CSSProperties
+                                }
+                              >
+                                {token.text}
+                              </span>
+                            ))}
+                      </div>
+                    ))}
+                  </div>
+                  <textarea
+                    ref={sourceTextareaRef}
+                    className="markdown-source-editor__textarea"
+                    value={sourceText}
+                    onChange={handleSourceChange}
+                    onKeyDown={handleSourceKeyDown}
+                    onSelect={(event) => syncSourceSelectionFromElement(event.currentTarget)}
+                    onKeyUp={(event) => syncSourceSelectionFromElement(event.currentTarget)}
+                    onClick={(event) => syncSourceSelectionFromElement(event.currentTarget)}
+                    onFocus={(event) => syncSourceSelectionFromElement(event.currentTarget)}
+                    onBlur={flushPendingSourceSync}
+                    onCompositionStart={handleSourceCompositionStart}
+                    onCompositionEnd={handleSourceCompositionEnd}
+                    readOnly={isEditorLocked}
+                    placeholder={placeholder}
+                    spellCheck={false}
+                  />
+                </div>
+              ) : (
+                <>
+                  <EditorContent
+                    editor={editor}
+                    className={`tiptap-editor${showEffectiveLineNumbers ? " tiptap-editor--markdown-line-numbers" : ""}`}
+                  />
+                  {footnotes.length > 0 && (
+                    <section
+                      className="markdown-footnotes"
+                      aria-label={t("editor.footnotes")}
+                    >
+                      <hr className="markdown-footnotes__divider" />
+                      <ol className="markdown-footnotes__list">
+                        {footnotes.map((item) => {
+                          const backrefCount = Math.max(1, item.refCount);
+                          return (
+                            <li
+                              key={item.label}
+                              className="markdown-footnotes__item"
+                              data-footnote-def={item.label}
+                            >
+                              {editorMode === "edit" && !isEditorLocked ? (
+                                <div className="markdown-footnotes__item-row">
+                                  <EditableFootnoteField
+                                    value={item.text}
+                                    placeholder={t("editor.footnoteContentEditPlaceholder")}
+                                    ariaLabel={`${t("editor.footnotes")} ${item.label}`}
+                                    onCommit={(nextValue) =>
+                                      handleFootnoteContentUpdate(item.label, nextValue)
+                                    }
+                                  />
+                                  {item.refCount > 0 && (
+                                    <span className="markdown-footnotes__backrefs">
+                                      {Array.from({ length: backrefCount }, (_, occIndex) => (
+                                        <button
+                                          key={occIndex}
+                                          type="button"
+                                          className="markdown-footnotes__backref"
+                                          aria-label={
+                                            backrefCount > 1
+                                              ? `${t("editor.footnoteBackref")} ${occIndex + 1}`
+                                              : t("editor.footnoteBackref")
+                                          }
+                                          title={
+                                            backrefCount > 1
+                                              ? `${t("editor.footnoteBackref")} [${item.label}${occIndex > 0 ? `-${occIndex}` : ""}]`
+                                              : t("editor.footnoteBackref")
+                                          }
+                                          onClick={() =>
+                                            jumpToFootnoteReference(item.label, occIndex)
+                                          }
+                                        >
+                                          <CornerDownLeft
+                                            size={14}
+                                            aria-hidden="true"
+                                          />
+                                          {backrefCount > 1 && (
+                                            <sup className="markdown-footnotes__backref-index">
+                                              {occIndex + 1}
+                                            </sup>
+                                          )}
+                                        </button>
+                                      ))}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <>
+                                  <span className="markdown-footnotes__text">
+                                    {item.content.length > 0
+                                      ? renderFootnoteInlineNodes(
+                                          item.content,
+                                          handleFootnoteLinkClick,
+                                        )
+                                      : item.text}
+                                  </span>
+                                  {item.refCount > 0 && (
+                                    <span className="markdown-footnotes__backrefs">
+                                      {Array.from({ length: backrefCount }, (_, occIndex) => (
+                                        <button
+                                          key={occIndex}
+                                          type="button"
+                                          className="markdown-footnotes__backref"
+                                          aria-label={
+                                            backrefCount > 1
+                                              ? `${t("editor.footnoteBackref")} ${occIndex + 1}`
+                                              : t("editor.footnoteBackref")
+                                          }
+                                          title={
+                                            backrefCount > 1
+                                              ? `${t("editor.footnoteBackref")} [${item.label}${occIndex > 0 ? `-${occIndex}` : ""}]`
+                                              : t("editor.footnoteBackref")
+                                          }
+                                          onClick={() =>
+                                            jumpToFootnoteReference(item.label, occIndex)
+                                          }
+                                        >
+                                          <CornerDownLeft
+                                            size={14}
+                                            aria-hidden="true"
+                                          />
+                                          {backrefCount > 1 && (
+                                            <sup className="markdown-footnotes__backref-index">
+                                              {occIndex + 1}
+                                            </sup>
+                                          )}
+                                        </button>
+                                      ))}
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    </section>
+                  )}
+                </>
+              )}
             </Box>
           </Box>
         </Box>
 
-        {!isLocked && (
+        {!isLocked && editorMode === "edit" && (
           <ContextMenu
             editor={editor}
             containerRef={editorContentRef}
@@ -707,7 +2122,24 @@ export function MarkdownEditor({
           onClose={() => setPendingExternalLink(null)}
         />
 
-        <EditorLinkTooltip link={hoveredEditorLink} />
+        <EditorLinkTooltip
+          link={hoveredEditorLink}
+          hint={
+            editorMode === "edit"
+              ? t(isMacPlatform ? "editor.openLinkHintCmd" : "editor.openLinkHintCtrl")
+              : undefined
+          }
+        />
+
+        <FootnoteHoverPanel
+          hovered={hoveredFootnote}
+          footnote={
+            hoveredFootnote
+              ? footnotes.find((item) => item.label === hoveredFootnote.label)
+              : undefined
+          }
+          onLinkClick={handleFootnoteLinkClick}
+        />
 
         <EditorStatusBar
           scope={scope}
@@ -715,6 +2147,8 @@ export function MarkdownEditor({
           countLabel={wordCountLabel}
           saveStatus={saveStatus}
           saveStatusText={effectiveSaveStatusText}
+          markdownMode={editorMode}
+          onMarkdownModeChange={handleEditorModeChange}
         />
       </div>
 

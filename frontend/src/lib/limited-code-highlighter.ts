@@ -24,8 +24,8 @@ const LANGUAGE_LOADERS = {
 };
 
 const THEME_LOADERS = {
-  "github-dark": () => import("shiki/themes/github-dark"),
-  "github-light": () => import("shiki/themes/github-light"),
+  "one-dark-pro": () => import("shiki/themes/one-dark-pro"),
+  "one-light": () => import("shiki/themes/one-light"),
 };
 
 export const SUPPORTED_CODE_LANGUAGES = Object.keys(LANGUAGE_LOADERS) as Array<
@@ -42,7 +42,7 @@ const LANGUAGE_ALIASES: Record<string, keyof typeof LANGUAGE_LOADERS> = {
   yml: "yaml",
 };
 
-const DEFAULT_THEMES = ["github-light", "github-dark"] as const;
+const DEFAULT_THEMES = ["one-light", "one-dark-pro"] as const;
 type SupportedLanguage = (typeof SUPPORTED_CODE_LANGUAGES)[number];
 type SupportedTheme = (typeof DEFAULT_THEMES)[number];
 type CustomTheme = Exclude<ThemeInput, string>;

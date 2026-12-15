@@ -265,7 +265,7 @@ button[data-state="closed"] {
 }
 
 .rt-SelectItem {
-  padding-left: 12px !important;
+  padding-inline: 12px !important;
 }
 
 .rt-SelectItem > *:not(.rt-SelectItemIndicator) {

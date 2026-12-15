@@ -455,14 +455,21 @@
   background: var(--sdm-tbg, transparent);
 }
 
-[data-theme="dark"]
+:is(.dark, .radix-themes.dark, [data-theme="dark"])
+  .streaming-markdown
+  [data-streamdown="code-block-body"]
+  pre {
+  color: var(--shiki-dark, var(--sdm-fg, inherit));
+}
+
+:is(.dark, .radix-themes.dark, [data-theme="dark"])
   .streaming-markdown
   [data-streamdown="code-block-body"]
   span[style*="--shiki-dark"] {
   color: var(--shiki-dark, var(--sdm-c, inherit));
 }
 
-[data-theme="dark"]
+:is(.dark, .radix-themes.dark, [data-theme="dark"])
   .streaming-markdown
   [data-streamdown="code-block-body"]
   span[style*="--shiki-dark-bg"] {

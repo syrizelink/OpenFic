@@ -10,6 +10,7 @@ export interface TitleInputProps {
   onChange: (value: string) => void;
   onBlur?: () => void;
   disabled?: boolean;
+  readOnly?: boolean;
   onDisabledClick?: () => void;
   placeholder?: string;
 }
@@ -19,6 +20,7 @@ export function TitleInput({
   onChange,
   onBlur,
   disabled = false,
+  readOnly = false,
   onDisabledClick,
   placeholder,
 }: TitleInputProps) {
@@ -48,7 +50,7 @@ export function TitleInput({
 
   const handlePointerDown = useCallback(
     (event: React.PointerEvent<HTMLInputElement>) => {
-      if (event.pointerType === "mouse" || event.button !== 0 || disabled) return;
+      if (event.pointerType === "mouse" || event.button !== 0 || disabled || readOnly) return;
 
       clearPointer();
       pointerRef.current = {
@@ -64,7 +66,7 @@ export function TitleInput({
         inputRef.current?.blur();
       }, MOBILE_TITLE_LONG_PRESS_MS);
     },
-    [clearPointer, disabled],
+    [clearPointer, disabled, readOnly],
   );
 
   const handlePointerMove = useCallback(
@@ -135,7 +137,7 @@ export function TitleInput({
             : undefined
         }
         placeholder={placeholder ?? t("writing.titlePlaceholder")}
-        readOnly={disabled}
+        readOnly={disabled || readOnly}
         style={{
           width: "100%",
           border: "none",
@@ -146,7 +148,7 @@ export function TitleInput({
           lineHeight: 1.3,
           color: "var(--gray-12)",
           padding: 0,
-          cursor: disabled ? "not-allowed" : "text",
+          cursor: disabled ? "not-allowed" : readOnly ? "default" : "text",
         }}
       />
     </Box>

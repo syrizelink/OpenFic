@@ -23,6 +23,11 @@
   width: 100%;
 }
 
+.select-option-check {
+  flex-shrink: 0;
+  color: var(--gray-11);
+}
+
 [data-slot="select-option-with-actions"] {
   display: flex;
   align-items: center;

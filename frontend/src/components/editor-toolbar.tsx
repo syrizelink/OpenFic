@@ -6,6 +6,7 @@ import {
   IconButton,
   Separator,
   Text,
+  TextArea,
   TextField,
   Tooltip,
 } from "@radix-ui/themes";
@@ -34,6 +35,7 @@ import {
   Save,
   Search,
   Strikethrough,
+  Superscript,
   Terminal,
   Undo,
   Underline as UnderlineIcon,
@@ -48,8 +50,11 @@ import {
   getSmartQuoteInsertion,
   isParagraphIndented,
 } from "./editor-toolbar-actions";
+import { getMaxFootnoteNumberFromDoc, getNextFootnoteLabelFromDoc } from "./markdown-footnote";
+import type { MarkdownSourceToolbarAdapter } from "./markdown-source-commands";
 import { LabeledSelect, type SelectOption } from "./select";
 import { Spinner } from "./spinner";
+import { StepperNumberInput } from "./stepper-number-input";
 
 import "./editor-toolbar.css";
 
@@ -74,6 +79,8 @@ export interface EditorToolbarProps {
   toolbarActions?: EditorToolbarActions;
   showMarkdownTools?: boolean;
   showChapterTools?: boolean;
+  showHistoryActions?: boolean;
+  sourceAdapter?: MarkdownSourceToolbarAdapter;
 }
 
 export type EditorToolbarPlacement = "left-end" | "right-start" | "right-end";
@@ -245,6 +252,154 @@ function LinkInputDialog({ open, initialHref, onOpenChange, onSubmit }: LinkInpu
   );
 }
 
+interface FootnoteInputDialogProps {
+  open: boolean;
+  isEditing: boolean;
+  initialLabel: string;
+  initialContent: string;
+  maxNumber: number;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (label: string, content: string) => void;
+}
+
+function FootnoteInputDialog({
+  open,
+  isEditing,
+  initialLabel,
+  initialContent,
+  maxNumber,
+  onOpenChange,
+  onSubmit,
+}: FootnoteInputDialogProps) {
+  const { t } = useTranslation();
+  const labelInputId = useId();
+  const contentInputId = useId();
+  const safeMax = Math.max(1, maxNumber);
+  const parseInitialNumber = (raw: string) => {
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isInteger(parsed)) return 1;
+    return Math.min(safeMax, Math.max(1, parsed));
+  };
+  const [labelNumber, setLabelNumber] = useState<string>(() =>
+    String(parseInitialNumber(initialLabel)),
+  );
+  const [content, setContent] = useState(initialContent);
+
+  useEffect(() => {
+    if (open) {
+      setLabelNumber(String(parseInitialNumber(initialLabel)));
+      setContent(initialContent);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialContent, initialLabel, open, safeMax]);
+
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const parsed = Number.parseInt(labelNumber, 10);
+    const trimmedContent = content.trim();
+    if (!Number.isFinite(parsed) || !trimmedContent) return;
+    const clamped = Math.min(safeMax, Math.max(1, Math.round(parsed)));
+    onSubmit(String(clamped), trimmedContent);
+  };
+
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={onOpenChange}
+    >
+      <Dialog.Content maxWidth="420px">
+        <Dialog.Title>
+          {t(isEditing ? "editor.footnoteDialogEditTitle" : "editor.footnoteDialogTitle")}
+        </Dialog.Title>
+        <Dialog.Description
+          size="2"
+          color="gray"
+        >
+          {t(
+            isEditing ? "editor.footnoteDialogEditDescription" : "editor.footnoteDialogDescription",
+          )}
+        </Dialog.Description>
+
+        <form onSubmit={handleSubmit}>
+          <Flex
+            direction="column"
+            gap="3"
+            mt="4"
+          >
+            <Flex
+              direction="column"
+              gap="2"
+            >
+              <Text
+                as="label"
+                htmlFor={labelInputId}
+                size="2"
+                weight="medium"
+              >
+                {t("editor.footnoteLabelField")}
+              </Text>
+              <StepperNumberInput
+                id={labelInputId}
+                value={labelNumber}
+                min={1}
+                max={safeMax}
+                step={1}
+                width={96}
+                onChange={setLabelNumber}
+                onCommit={(nextVal) => setLabelNumber(String(nextVal))}
+                increaseAriaLabel={t("editor.footnoteLabelField")}
+                decreaseAriaLabel={t("editor.footnoteLabelField")}
+              />
+            </Flex>
+            <Flex
+              direction="column"
+              gap="2"
+            >
+              <Text
+                as="label"
+                htmlFor={contentInputId}
+                size="2"
+                weight="medium"
+              >
+                {t("editor.footnoteContentField")}
+              </Text>
+              <TextArea
+                id={contentInputId}
+                autoFocus
+                rows={3}
+                value={content}
+                placeholder={t("editor.footnoteContentPlaceholder")}
+                onChange={(event) => setContent(event.target.value)}
+              />
+            </Flex>
+          </Flex>
+
+          <Flex
+            justify="end"
+            gap="3"
+            mt="5"
+          >
+            <Button
+              type="button"
+              variant="soft"
+              color="gray"
+              onClick={() => onOpenChange(false)}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="submit"
+              disabled={!labelNumber.trim() || !content.trim()}
+            >
+              {t("common.confirm")}
+            </Button>
+          </Flex>
+        </form>
+      </Dialog.Content>
+    </Dialog.Root>
+  );
+}
+
 export function EditorToolbar({
   editor,
   onSave,
@@ -259,6 +414,8 @@ export function EditorToolbar({
   toolbarActions,
   showMarkdownTools = false,
   showChapterTools = false,
+  showHistoryActions = true,
+  sourceAdapter,
 }: EditorToolbarProps) {
   const { t } = useTranslation();
 
@@ -267,6 +424,16 @@ export function EditorToolbar({
   const [, forceToolbarUpdate] = useState(0);
   const [isLinkDialogOpen, setIsLinkDialogOpen] = useState(false);
   const [linkDialogHref, setLinkDialogHref] = useState("");
+  const [isFootnoteDialogOpen, setIsFootnoteDialogOpen] = useState(false);
+  const [isFootnoteDialogEditing, setIsFootnoteDialogEditing] = useState(false);
+  const [footnoteDialogLabel, setFootnoteDialogLabel] = useState("1");
+  const [footnoteDialogContent, setFootnoteDialogContent] = useState("");
+  const [footnoteDialogMaxNumber, setFootnoteDialogMaxNumber] = useState(1);
+  const pendingFootnotePosRef = useRef<{
+    from: number;
+    to: number;
+    oldLabel?: string;
+  } | null>(null);
   const [leftScrollState, setLeftScrollState] = useState({
     hasOverflow: false,
     canScrollLeft: false,
@@ -523,9 +690,11 @@ export function EditorToolbar({
     }),
   );
 
-  const headingValue = editor.isActive("heading")
-    ? String(editor.getAttributes("heading").level)
-    : "paragraph";
+  const headingValue = sourceAdapter
+    ? sourceAdapter.headingValue
+    : editor.isActive("heading")
+      ? String(editor.getAttributes("heading").level)
+      : "paragraph";
   const activeListItemType = showMarkdownTools
     ? editor.isActive("taskItem")
       ? "taskItem"
@@ -533,11 +702,53 @@ export function EditorToolbar({
     : "listItem";
   const taskItemDepth =
     showMarkdownTools && activeListItemType === "taskItem" ? getTaskItemDepth(editor) : 0;
-  const canIndentListItem =
-    showMarkdownTools &&
-    (activeListItemType !== "taskItem" || taskItemDepth < MAX_TASK_ITEM_DEPTH) &&
-    editor.can().sinkListItem(activeListItemType);
-  const canOutdentListItem = showMarkdownTools && editor.can().liftListItem(activeListItemType);
+  const canIndentListItem = sourceAdapter
+    ? showMarkdownTools
+    : showMarkdownTools &&
+      (activeListItemType !== "taskItem" || taskItemDepth < MAX_TASK_ITEM_DEPTH) &&
+      editor.can().sinkListItem(activeListItemType);
+  const canOutdentListItem = sourceAdapter
+    ? showMarkdownTools
+    : showMarkdownTools && editor.can().liftListItem(activeListItemType);
+  const effectiveCanUndo = sourceAdapter ? !isAgentLocked && sourceAdapter.canUndo : canUndo;
+  const effectiveCanRedo = sourceAdapter ? !isAgentLocked && sourceAdapter.canRedo : canRedo;
+  const isBoldActive = sourceAdapter ? sourceAdapter.activeMarks.bold : editor.isActive("bold");
+  const isItalicActive = sourceAdapter
+    ? sourceAdapter.activeMarks.italic
+    : editor.isActive("italic");
+  const isStrikeActive = sourceAdapter
+    ? sourceAdapter.activeMarks.strike
+    : editor.isActive("strike");
+  const isUnderlineActive = sourceAdapter
+    ? sourceAdapter.activeMarks.underline
+    : editor.isActive("underline");
+  const isCodeActive = sourceAdapter ? sourceAdapter.activeMarks.code : editor.isActive("code");
+  const isBlockquoteActive = sourceAdapter
+    ? sourceAdapter.activeMarks.blockquote
+    : editor.isActive("blockquote");
+  const isCodeBlockActive = sourceAdapter
+    ? sourceAdapter.activeMarks.codeBlock
+    : editor.isActive("codeBlock");
+  const isLinkActive = sourceAdapter ? sourceAdapter.activeMarks.link : editor.isActive("link");
+  const isFootnoteActive = sourceAdapter
+    ? sourceAdapter.activeMarks.footnote
+    : editor.isActive("footnoteReference");
+  const isBulletListActive = sourceAdapter
+    ? sourceAdapter.activeMarks.bulletList
+    : editor.isActive("bulletList");
+  const isOrderedListActive = sourceAdapter
+    ? sourceAdapter.activeMarks.orderedList
+    : editor.isActive("orderedList");
+  const isTaskListActive = sourceAdapter
+    ? sourceAdapter.activeMarks.taskList
+    : editor.isActive("taskList");
+  const sourceLinkContext = sourceAdapter?.getLinkContext();
+  const isLinkRemoveOnly = sourceAdapter
+    ? Boolean(sourceLinkContext?.isLinkActive && !sourceLinkContext.hasSelection)
+    : editor.isActive("link") && editor.state.selection.empty;
+  const isLinkDisabled = sourceAdapter
+    ? isAgentLocked
+    : isAgentLocked || (editor.state.selection.empty && !editor.isActive("link"));
   const currentParagraphStart = editor.state.selection.$from.start();
   const currentParagraphText = editor.state.doc.textBetween(
     currentParagraphStart,
@@ -548,6 +759,11 @@ export function EditorToolbar({
   const canOutdentParagraph = showChapterTools && isCurrentParagraphIndented;
   const handleHeadingChange = (value: string) => {
     runEditorAction(() => {
+      if (sourceAdapter) {
+        sourceAdapter.setHeading(value);
+        return true;
+      }
+
       if (value === "paragraph") {
         return editor.chain().focus().setParagraph().run();
       }
@@ -617,10 +833,21 @@ export function EditorToolbar({
       return;
     }
 
+    if (sourceAdapter) {
+      const linkContext = sourceAdapter.getLinkContext();
+      if (linkContext.isLinkActive && !linkContext.hasSelection) {
+        sourceAdapter.applyLink("");
+        return;
+      }
+      setLinkDialogHref(linkContext.initialHref);
+      setIsLinkDialogOpen(true);
+      return;
+    }
+
     const selection = editor.state.selection;
-    const isLinkActive = editor.isActive("link");
+    const isEditorLinkActive = editor.isActive("link");
     if (selection.empty) {
-      if (!isLinkActive) return;
+      if (!isEditorLinkActive) return;
       editor.chain().focus().extendMarkRange("link").unsetLink().run();
       return;
     }
@@ -628,7 +855,7 @@ export function EditorToolbar({
     pendingLinkSelectionRef.current = {
       from: selection.from,
       to: selection.to,
-      isLinkActive,
+      isLinkActive: isEditorLinkActive,
     };
     setLinkDialogHref((editor.getAttributes("link").href as string | undefined) ?? "");
     setIsLinkDialogOpen(true);
@@ -637,6 +864,12 @@ export function EditorToolbar({
   const handleLinkDialogSubmit = (value: string) => {
     if (isAgentLocked) {
       onLockedAction?.();
+      return;
+    }
+
+    if (sourceAdapter) {
+      sourceAdapter.applyLink(value);
+      setIsLinkDialogOpen(false);
       return;
     }
 
@@ -659,6 +892,157 @@ export function EditorToolbar({
   const handleLinkDialogOpenChange = (open: boolean) => {
     setIsLinkDialogOpen(open);
     if (!open) pendingLinkSelectionRef.current = null;
+  };
+
+  const handleFootnoteClick = () => {
+    if (isAgentLocked) {
+      onLockedAction?.();
+      return;
+    }
+
+    if (sourceAdapter) {
+      const ctx = sourceAdapter.getFootnoteContext();
+      setIsFootnoteDialogEditing(ctx.isEditing);
+      setFootnoteDialogLabel(ctx.initialLabel);
+      setFootnoteDialogContent(ctx.initialContent);
+      setFootnoteDialogMaxNumber(ctx.maxNumber);
+      setIsFootnoteDialogOpen(true);
+      return;
+    }
+
+    const { selection, doc } = editor.state;
+    const maxNumber = Math.max(1, getMaxFootnoteNumberFromDoc(doc) + 1);
+    const { $from } = selection;
+    let refDepth: number | null = null;
+    for (let depth = $from.depth; depth > 0; depth -= 1) {
+      if ($from.node(depth).type.name === "footnoteReference") {
+        refDepth = depth;
+        break;
+      }
+    }
+
+    if (refDepth !== null) {
+      const refNode = $from.node(refDepth);
+      const existingLabel =
+        (refNode.textContent || String(refNode.attrs.label ?? "1")).trim() || "1";
+      let existingContent = "";
+      doc.descendants((node) => {
+        if (
+          node.type.name === "footnoteDefinition" &&
+          String(node.attrs.label ?? "") === existingLabel
+        ) {
+          existingContent = node.textContent.trim();
+          return false;
+        }
+        return undefined;
+      });
+      pendingFootnotePosRef.current = {
+        from: $from.before(refDepth),
+        to: $from.after(refDepth),
+        oldLabel: existingLabel,
+      };
+      setIsFootnoteDialogEditing(true);
+      setFootnoteDialogLabel(existingLabel);
+      setFootnoteDialogContent(existingContent);
+      setFootnoteDialogMaxNumber(maxNumber);
+      setIsFootnoteDialogOpen(true);
+      return;
+    }
+
+    pendingFootnotePosRef.current = { from: selection.from, to: selection.to };
+    setIsFootnoteDialogEditing(false);
+    setFootnoteDialogLabel(getNextFootnoteLabelFromDoc(doc));
+    setFootnoteDialogContent("");
+    setFootnoteDialogMaxNumber(maxNumber);
+    setIsFootnoteDialogOpen(true);
+  };
+
+  const handleFootnoteDialogSubmit = (label: string, content: string) => {
+    if (isAgentLocked) {
+      onLockedAction?.();
+      return;
+    }
+
+    if (sourceAdapter) {
+      sourceAdapter.insertFootnote(label, content);
+      setIsFootnoteDialogOpen(false);
+      return;
+    }
+
+    const pendingPos = pendingFootnotePosRef.current;
+    const targetFrom = pendingPos?.from ?? editor.state.selection.from;
+    const targetTo = pendingPos?.to ?? editor.state.selection.to;
+    const oldLabel = pendingPos?.oldLabel;
+
+    const parsedDoc = content ? editor.markdown?.parse(content) : null;
+    const firstParagraph = parsedDoc?.content?.find((node) => node.type === "paragraph");
+    const inlineContent =
+      firstParagraph?.content && firstParagraph.content.length > 0
+        ? firstParagraph.content
+        : content
+          ? [{ type: "text", text: content }]
+          : [];
+
+    const refNode = editor.schema.nodeFromJSON({
+      type: "footnoteReference",
+      attrs: { label },
+      content: [{ type: "text", text: label }],
+    });
+    const nextDefNode = editor.schema.nodeFromJSON({
+      type: "footnoteDefinition",
+      attrs: { label },
+      ...(inlineContent.length > 0 ? { content: inlineContent } : {}),
+    });
+
+    const tr = editor.state.tr;
+    tr.replaceWith(targetFrom, targetTo, refNode);
+
+    let existingDefPos: number | null = null;
+    let existingDefSize = 0;
+    let oldDefPos: number | null = null;
+    let oldDefSize = 0;
+    let remainingOldRefs = 0;
+
+    tr.doc.descendants((node, pos) => {
+      if (node.type.name === "footnoteReference" && oldLabel && oldLabel !== label) {
+        const refLabel = (node.textContent || String(node.attrs.label ?? "")).trim();
+        if (refLabel === oldLabel) {
+          remainingOldRefs += 1;
+        }
+        return;
+      }
+      if (node.type.name === "footnoteDefinition") {
+        const defLabel = String(node.attrs.label ?? "");
+        if (defLabel === label && existingDefPos === null) {
+          existingDefPos = pos;
+          existingDefSize = node.nodeSize;
+        } else if (oldLabel && oldLabel !== label && defLabel === oldLabel && oldDefPos === null) {
+          oldDefPos = pos;
+          oldDefSize = node.nodeSize;
+        }
+      }
+    });
+
+    if (existingDefPos !== null) {
+      if (inlineContent.length > 0) {
+        tr.replaceWith(existingDefPos, existingDefPos + existingDefSize, nextDefNode);
+      }
+    } else if (oldDefPos !== null && remainingOldRefs === 0) {
+      tr.replaceWith(oldDefPos, oldDefPos + oldDefSize, nextDefNode);
+    } else {
+      tr.insert(tr.doc.content.size, nextDefNode);
+    }
+
+    editor.view.dispatch(tr);
+    editor.view.focus();
+
+    pendingFootnotePosRef.current = null;
+    setIsFootnoteDialogOpen(false);
+  };
+
+  const handleFootnoteDialogOpenChange = (open: boolean) => {
+    setIsFootnoteDialogOpen(open);
+    if (!open) pendingFootnotePosRef.current = null;
   };
 
   const toolbar = (
@@ -780,113 +1164,175 @@ export function EditorToolbar({
 
                   <ToolbarButton
                     icon={<Bold size={18} />}
-                    label={t(editor.isActive("bold") ? "editor.removeBold" : "editor.bold")}
-                    disabled={isAgentLocked || !editor.can().chain().focus().toggleBold().run()}
-                    active={editor.isActive("bold")}
-                    onClick={() => runEditorAction(() => editor.chain().focus().toggleBold().run())}
+                    label={t(isBoldActive ? "editor.removeBold" : "editor.bold")}
+                    disabled={
+                      isAgentLocked ||
+                      (!sourceAdapter && !editor.can().chain().focus().toggleBold().run())
+                    }
+                    active={isBoldActive}
+                    onClick={() =>
+                      runEditorAction(() =>
+                        sourceAdapter
+                          ? sourceAdapter.toggleBold()
+                          : editor.chain().focus().toggleBold().run(),
+                      )
+                    }
                   />
                   <ToolbarButton
                     icon={<Italic size={18} />}
-                    label={t(editor.isActive("italic") ? "editor.removeItalic" : "editor.italic")}
-                    disabled={isAgentLocked || !editor.can().chain().focus().toggleItalic().run()}
-                    active={editor.isActive("italic")}
+                    label={t(isItalicActive ? "editor.removeItalic" : "editor.italic")}
+                    disabled={
+                      isAgentLocked ||
+                      (!sourceAdapter && !editor.can().chain().focus().toggleItalic().run())
+                    }
+                    active={isItalicActive}
                     onClick={() =>
-                      runEditorAction(() => editor.chain().focus().toggleItalic().run())
+                      runEditorAction(() =>
+                        sourceAdapter
+                          ? sourceAdapter.toggleItalic()
+                          : editor.chain().focus().toggleItalic().run(),
+                      )
                     }
                   />
                   <ToolbarButton
                     icon={<Strikethrough size={18} />}
                     label={t("editor.strikethrough")}
-                    disabled={isAgentLocked || !editor.can().chain().focus().toggleStrike().run()}
-                    active={editor.isActive("strike")}
+                    disabled={
+                      isAgentLocked ||
+                      (!sourceAdapter && !editor.can().chain().focus().toggleStrike().run())
+                    }
+                    active={isStrikeActive}
                     onClick={() =>
-                      runEditorAction(() => editor.chain().focus().toggleStrike().run())
+                      runEditorAction(() =>
+                        sourceAdapter
+                          ? sourceAdapter.toggleStrike()
+                          : editor.chain().focus().toggleStrike().run(),
+                      )
                     }
                   />
                   <ToolbarButton
                     icon={<UnderlineIcon size={18} />}
-                    label={t(
-                      editor.isActive("underline") ? "editor.removeUnderline" : "editor.underline",
-                    )}
+                    label={t(isUnderlineActive ? "editor.removeUnderline" : "editor.underline")}
                     disabled={
-                      isAgentLocked || !editor.can().chain().focus().toggleUnderline().run()
+                      isAgentLocked ||
+                      (!sourceAdapter && !editor.can().chain().focus().toggleUnderline().run())
                     }
-                    active={editor.isActive("underline")}
+                    active={isUnderlineActive}
                     onClick={() =>
-                      runEditorAction(() => editor.chain().focus().toggleUnderline().run())
+                      runEditorAction(() =>
+                        sourceAdapter
+                          ? sourceAdapter.toggleUnderline()
+                          : editor.chain().focus().toggleUnderline().run(),
+                      )
                     }
                   />
                   <ToolbarButton
                     icon={<Code size={18} />}
                     label={t("editor.inlineCode")}
-                    disabled={isAgentLocked || !editor.can().chain().focus().toggleCode().run()}
-                    active={editor.isActive("code")}
-                    onClick={() => runEditorAction(() => editor.chain().focus().toggleCode().run())}
+                    disabled={
+                      isAgentLocked ||
+                      (!sourceAdapter && !editor.can().chain().focus().toggleCode().run())
+                    }
+                    active={isCodeActive}
+                    onClick={() =>
+                      runEditorAction(() =>
+                        sourceAdapter
+                          ? sourceAdapter.toggleCode()
+                          : editor.chain().focus().toggleCode().run(),
+                      )
+                    }
                   />
 
                   <ToolbarButton
                     icon={<Quote size={18} />}
                     label={t("editor.quote")}
-                    disabled={isAgentLocked || !editor.can().toggleBlockquote()}
-                    active={editor.isActive("blockquote")}
+                    disabled={isAgentLocked || (!sourceAdapter && !editor.can().toggleBlockquote())}
+                    active={isBlockquoteActive}
                     onClick={() =>
-                      runEditorAction(() => editor.chain().focus().toggleBlockquote().run())
+                      runEditorAction(() =>
+                        sourceAdapter
+                          ? sourceAdapter.toggleBlockquote()
+                          : editor.chain().focus().toggleBlockquote().run(),
+                      )
                     }
                   />
                   <ToolbarButton
                     icon={<Terminal size={18} />}
                     label={t("editor.codeBlock")}
                     disabled={
-                      isAgentLocked || !editor.can().chain().focus().toggleCodeBlock().run()
+                      isAgentLocked ||
+                      (!sourceAdapter && !editor.can().chain().focus().toggleCodeBlock().run())
                     }
-                    active={editor.isActive("codeBlock")}
+                    active={isCodeBlockActive}
                     onClick={() =>
-                      runEditorAction(() => editor.chain().focus().toggleCodeBlock().run())
+                      runEditorAction(() =>
+                        sourceAdapter
+                          ? sourceAdapter.toggleCodeBlock()
+                          : editor.chain().focus().toggleCodeBlock().run(),
+                      )
                     }
                   />
                   <ToolbarButton
                     icon={<Link size={18} />}
-                    label={t(
-                      editor.isActive("link") && editor.state.selection.empty
-                        ? "editor.removeLink"
-                        : "editor.link",
-                    )}
-                    disabled={
-                      isAgentLocked || (editor.state.selection.empty && !editor.isActive("link"))
-                    }
-                    active={editor.isActive("link")}
+                    label={t(isLinkRemoveOnly ? "editor.removeLink" : "editor.link")}
+                    disabled={isLinkDisabled}
+                    active={isLinkActive}
                     onClick={handleLinkClick}
+                  />
+                  <ToolbarButton
+                    icon={<Superscript size={18} />}
+                    label={t(isFootnoteActive ? "editor.editFootnote" : "editor.insertFootnote")}
+                    disabled={isAgentLocked}
+                    active={isFootnoteActive}
+                    onClick={handleFootnoteClick}
                   />
 
                   <ToolbarButton
                     icon={<List size={18} />}
                     label={t("editor.unorderedList")}
                     disabled={
-                      isAgentLocked || !editor.can().chain().focus().toggleBulletList().run()
+                      isAgentLocked ||
+                      (!sourceAdapter && !editor.can().chain().focus().toggleBulletList().run())
                     }
-                    active={editor.isActive("bulletList")}
+                    active={isBulletListActive}
                     onClick={() =>
-                      runEditorAction(() => editor.chain().focus().toggleBulletList().run())
+                      runEditorAction(() =>
+                        sourceAdapter
+                          ? sourceAdapter.toggleBulletList()
+                          : editor.chain().focus().toggleBulletList().run(),
+                      )
                     }
                   />
                   <ToolbarButton
                     icon={<ListOrdered size={18} />}
                     label={t("editor.orderedList")}
                     disabled={
-                      isAgentLocked || !editor.can().chain().focus().toggleOrderedList().run()
+                      isAgentLocked ||
+                      (!sourceAdapter && !editor.can().chain().focus().toggleOrderedList().run())
                     }
-                    active={editor.isActive("orderedList")}
+                    active={isOrderedListActive}
                     onClick={() =>
-                      runEditorAction(() => editor.chain().focus().toggleOrderedList().run())
+                      runEditorAction(() =>
+                        sourceAdapter
+                          ? sourceAdapter.toggleOrderedList()
+                          : editor.chain().focus().toggleOrderedList().run(),
+                      )
                     }
                   />
                   <ToolbarButton
                     icon={<ListChecks size={18} />}
                     label={t("editor.taskList")}
-                    disabled={isAgentLocked || !editor.can().chain().focus().toggleTaskList().run()}
-                    active={editor.isActive("taskList")}
+                    disabled={
+                      isAgentLocked ||
+                      (!sourceAdapter && !editor.can().chain().focus().toggleTaskList().run())
+                    }
+                    active={isTaskListActive}
                     onClick={() =>
-                      runEditorAction(() => editor.chain().focus().toggleTaskList().run())
+                      runEditorAction(() =>
+                        sourceAdapter
+                          ? sourceAdapter.toggleTaskList()
+                          : editor.chain().focus().toggleTaskList().run(),
+                      )
                     }
                   />
 
@@ -896,7 +1342,9 @@ export function EditorToolbar({
                     disabled={isAgentLocked || !canIndentListItem}
                     onClick={() =>
                       runEditorAction(() =>
-                        editor.chain().focus().sinkListItem(activeListItemType).run(),
+                        sourceAdapter
+                          ? sourceAdapter.indent()
+                          : editor.chain().focus().sinkListItem(activeListItemType).run(),
                       )
                     }
                   />
@@ -906,7 +1354,9 @@ export function EditorToolbar({
                     disabled={isAgentLocked || !canOutdentListItem}
                     onClick={() =>
                       runEditorAction(() =>
-                        editor.chain().focus().liftListItem(activeListItemType).run(),
+                        sourceAdapter
+                          ? sourceAdapter.outdent()
+                          : editor.chain().focus().liftListItem(activeListItemType).run(),
                       )
                     }
                   />
@@ -932,18 +1382,34 @@ export function EditorToolbar({
                   align="center"
                 >
                   {toolbarActions?.("right-start")}
-                  <ToolbarButton
-                    icon={<Undo size={18} />}
-                    label={t("editor.undo")}
-                    disabled={!canUndo}
-                    onClick={() => runEditorAction(() => editor.chain().focus().undo().run())}
-                  />
-                  <ToolbarButton
-                    icon={<Redo size={18} />}
-                    label={t("editor.redo")}
-                    disabled={!canRedo}
-                    onClick={() => runEditorAction(() => editor.chain().focus().redo().run())}
-                  />
+                  {showHistoryActions && (
+                    <>
+                      <ToolbarButton
+                        icon={<Undo size={18} />}
+                        label={t("editor.undo")}
+                        disabled={!effectiveCanUndo}
+                        onClick={() =>
+                          runEditorAction(() =>
+                            sourceAdapter
+                              ? sourceAdapter.undo()
+                              : editor.chain().focus().undo().run(),
+                          )
+                        }
+                      />
+                      <ToolbarButton
+                        icon={<Redo size={18} />}
+                        label={t("editor.redo")}
+                        disabled={!effectiveCanRedo}
+                        onClick={() =>
+                          runEditorAction(() =>
+                            sourceAdapter
+                              ? sourceAdapter.redo()
+                              : editor.chain().focus().redo().run(),
+                          )
+                        }
+                      />
+                    </>
+                  )}
 
                   <ToolbarButton
                     icon={isSaving ? <Spinner size={18} /> : <Save size={18} />}
@@ -963,6 +1429,16 @@ export function EditorToolbar({
           initialHref={linkDialogHref}
           onOpenChange={handleLinkDialogOpenChange}
           onSubmit={handleLinkDialogSubmit}
+        />
+
+        <FootnoteInputDialog
+          open={isFootnoteDialogOpen}
+          isEditing={isFootnoteDialogEditing}
+          initialLabel={footnoteDialogLabel}
+          initialContent={footnoteDialogContent}
+          maxNumber={footnoteDialogMaxNumber}
+          onOpenChange={handleFootnoteDialogOpenChange}
+          onSubmit={handleFootnoteDialogSubmit}
         />
       </Flex>
     </Box>

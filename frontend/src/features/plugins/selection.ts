@@ -9,26 +9,17 @@ export interface SelectionSnapshot {
   target?: { projectId: string; tabId: string; taskId: string | null };
 }
 
-export function readSelection(): SelectionSnapshot | null {
-  const selection = window.getSelection();
-  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
-  const range = selection.getRangeAt(0);
-  const start =
-    range.startContainer instanceof Element
-      ? range.startContainer
-      : range.startContainer.parentElement;
-  const end =
-    range.endContainer instanceof Element ? range.endContainer : range.endContainer.parentElement;
-  const source = start?.closest<HTMLElement>("[data-plugin-selection-source]");
-  if (!source || source !== end?.closest("[data-plugin-selection-source]")) return null;
+function buildSelectionSnapshot(
+  source: HTMLElement,
+  text: string,
+  bounds: { x: number; y: number; width: number; height: number },
+): SelectionSnapshot | null {
   const kind = source.dataset.pluginSelectionSource as SelectionSnapshot["source"]["kind"];
   if (
     !["chapter", "note", "character", "world-info", "agent-message", "agent-input"].includes(kind)
   )
     return null;
-  const text = selection.toString();
   if (!text.trim()) return null;
-  const bounds = range.getBoundingClientRect();
   const target =
     source.closest<HTMLElement>("[data-plugin-agent-tab]") ??
     document.querySelector<HTMLElement>('[data-plugin-agent-active="true"]');
@@ -43,7 +34,7 @@ export function readSelection(): SelectionSnapshot | null {
         ? { projectId: source.dataset.pluginSelectionProject }
         : {}),
     },
-    bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+    bounds,
     ...(targetProject &&
     targetTab &&
     (kind !== "world-info" || source.dataset.pluginSelectionProject) &&
@@ -59,4 +50,48 @@ export function readSelection(): SelectionSnapshot | null {
         }
       : {}),
   };
+}
+
+export function readSelection(): SelectionSnapshot | null {
+  const activeElement = document.activeElement;
+  if (
+    activeElement instanceof HTMLTextAreaElement ||
+    (activeElement instanceof HTMLInputElement &&
+      (activeElement.type === "text" || activeElement.type === "search"))
+  ) {
+    const start = activeElement.selectionStart;
+    const end = activeElement.selectionEnd;
+    if (start !== null && end !== null && end > start) {
+      const source = activeElement.closest<HTMLElement>("[data-plugin-selection-source]");
+      if (source) {
+        const text = activeElement.value.slice(start, end);
+        const rect = activeElement.getBoundingClientRect();
+        return buildSelectionSnapshot(source, text, {
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+        });
+      }
+    }
+  }
+
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
+  const range = selection.getRangeAt(0);
+  const start =
+    range.startContainer instanceof Element
+      ? range.startContainer
+      : range.startContainer.parentElement;
+  const end =
+    range.endContainer instanceof Element ? range.endContainer : range.endContainer.parentElement;
+  const source = start?.closest<HTMLElement>("[data-plugin-selection-source]");
+  if (!source || source !== end?.closest("[data-plugin-selection-source]")) return null;
+  const bounds = range.getBoundingClientRect();
+  return buildSelectionSnapshot(source, selection.toString(), {
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+  });
 }

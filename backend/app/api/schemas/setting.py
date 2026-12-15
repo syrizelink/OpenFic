@@ -200,6 +200,10 @@ class SettingsResponse(BaseModel):
         default=False,
         description="是否在章节编辑器中显示行号",
     )
+    editor_show_markdown_line_numbers: bool = Field(
+        default=False,
+        description="是否在 Markdown 编辑器中显示行号",
+    )
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -342,6 +346,10 @@ class SettingsUpdateRequest(BaseModel):
     editor_show_line_numbers: bool | None = Field(
         default=None,
         description="是否在章节编辑器中显示行号",
+    )
+    editor_show_markdown_line_numbers: bool | None = Field(
+        default=None,
+        description="是否在 Markdown 编辑器中显示行号",
     )
 
 

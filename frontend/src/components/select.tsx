@@ -147,7 +147,15 @@ function SelectOptionWithActions({
   );
 }
 
-function SelectOptionContent({ option, size }: { option: SelectOption; size: "1" | "2" | "3" }) {
+function SelectOptionContent({
+  option,
+  size,
+  showCheck = false,
+}: {
+  option: SelectOption;
+  size: "1" | "2" | "3";
+  showCheck?: boolean;
+}) {
   const main = option.description ? (
     <Flex
       direction="column"
@@ -209,7 +217,22 @@ function SelectOptionContent({ option, size }: { option: SelectOption; size: "1"
       className="select-option-row"
     >
       {main}
-      {option.suffix}
+      {option.suffix || showCheck ? (
+        <Flex
+          align="center"
+          gap="2"
+          flexShrink="0"
+        >
+          {option.suffix}
+          {showCheck ? (
+            <Check
+              size={size === "1" ? 14 : 16}
+              aria-hidden="true"
+              className="select-option-check"
+            />
+          ) : null}
+        </Flex>
+      ) : null}
     </Flex>
   );
 }
@@ -297,6 +320,7 @@ export interface LabeledSelectProps {
   preventContentFocus?: boolean;
   variant?: "default" | "icon";
   triggerAriaLabel?: string;
+  showSelectedCheck?: boolean;
 }
 
 export interface SearchableSelectProps extends LabeledSelectProps {
@@ -331,6 +355,7 @@ export function LabeledSelect({
   preventContentFocus = false,
   variant = "default",
   triggerAriaLabel,
+  showSelectedCheck = false,
 }: LabeledSelectProps) {
   const portalContainer = usePortalContainer();
   const { t } = useTranslation();
@@ -476,6 +501,7 @@ export function LabeledSelect({
                 <SelectOptionContent
                   option={option}
                   size={size}
+                  showCheck={showSelectedCheck && option.value === value}
                 />
               </Select.Item>
             </SelectOptionWithActions>
@@ -622,6 +648,7 @@ export function SimpleSelect({
   triggerLabelVisible = true,
   variant = "default",
   triggerAriaLabel,
+  showSelectedCheck = false,
 }: Omit<
   LabeledSelectProps,
   "label" | "labelSize" | "labelWeight" | "labelColor" | "layout" | "gap"
@@ -711,6 +738,7 @@ export function SimpleSelect({
                 <SelectOptionContent
                   option={option}
                   size={size}
+                  showCheck={showSelectedCheck && option.value === value}
                 />
               </Select.Item>
             </SelectOptionWithActions>
