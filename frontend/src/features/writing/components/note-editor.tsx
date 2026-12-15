@@ -5,7 +5,13 @@ import { Lock } from "lucide-react";
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import { CollaborationErrorOverlay, MarkdownEditor, Spinner } from "@/components";
+import {
+  CollaborationErrorOverlay,
+  MarkdownEditor,
+  Spinner,
+  type MarkdownEditorController,
+  type MarkdownEditorSelection,
+} from "@/components";
 import { toast } from "@/components/toast";
 import { EditorPluginActions } from "@/features/plugins/editor-plugin-actions";
 import {
@@ -26,6 +32,7 @@ import {
 } from "@/lib/editor-content-limits";
 import type { Note } from "@/lib/note.types";
 import { createToastThrottler } from "@/lib/ui-utils";
+import type { MarkdownEditorMode } from "@/stores";
 
 import { useAutoSave } from "../hooks/use-auto-save";
 import { useUpdateNote } from "../hooks/use-notes";
@@ -170,6 +177,7 @@ function NoteEditorContent({
   const savingTitleRef = useRef(false);
   const [editorContent, setEditorContent] = useState(initialContent);
   const [editor, setEditor] = useState<Editor | null>(null);
+  const controllerRef = useRef<MarkdownEditorController | null>(null);
   const savedContentRef = useRef(initialContent);
   const latestDraftRef = useRef<WritingDraft>({ title: initialTitle, content: initialContent });
   const latestDraftUpdatedAtRef = useRef(initialDraftUpdatedAt);
@@ -477,44 +485,69 @@ function NoteEditorContent({
     [note.id, onScrollPositionChange],
   );
 
+  const handlePluginSelectionChange = useCallback((selection: MarkdownEditorSelection) => {
+    if (hasEditorEventConsumers()) publishLocalEvent("editor.selection", selection);
+  }, []);
+
   useEffect(() => {
     if (!editor) return;
-    const read = () =>
-      ({
+    const read = () => {
+      const controller = controllerRef.current;
+      const mode = controller?.getMode() ?? "edit";
+      const selection = controller?.getSelection() ?? {
+        from: editor.state.selection.from,
+        to: editor.state.selection.to,
+        text: editor.state.doc.textBetween(
+          editor.state.selection.from,
+          editor.state.selection.to,
+          "\n",
+        ),
+      };
+      return {
         kind: "note",
         id: note.id,
         projectId: note.projectId,
         title: titleRef.current,
-        content: savedContentRef.current,
-        locked: isEditorLocked || note.isLocked,
-        selection: {
-          from: editor.state.selection.from,
-          to: editor.state.selection.to,
-          text: editor.state.doc.textBetween(
-            editor.state.selection.from,
-            editor.state.selection.to,
-            "\n",
-          ),
-        },
-      }) as const;
+        content: controller?.getContent() ?? savedContentRef.current,
+        locked: isEditorLocked || note.isLocked || mode === "read",
+        mode,
+        selection,
+      } as const;
+    };
     const dispose = registerPluginEditor({
       read,
       run: async (action, params) => {
-        if (isEditorLocked || note.isLocked) throw new Error("Note is locked");
+        if (action === "setMode") {
+          const nextMode = String(params.mode ?? "");
+          if (nextMode !== "edit" && nextMode !== "source" && nextMode !== "read") {
+            throw new Error(`Invalid markdown editor mode: ${nextMode}`);
+          }
+          controllerRef.current?.setMode(nextMode as MarkdownEditorMode);
+          return null;
+        }
+        const mode = controllerRef.current?.getMode() ?? "edit";
+        if (isEditorLocked || note.isLocked || mode === "read") {
+          throw new Error(mode === "read" ? "Note is in read-only mode" : "Note is locked");
+        }
         if (action === "save") {
+          controllerRef.current?.flush();
           await handleSave();
           return null;
         }
         if (action === "setContent") {
           const text = String(params.text ?? "");
-          if (isCollaborative) {
+          if (controllerRef.current) {
+            controllerRef.current.setContent(text);
+          } else if (isCollaborative) {
             editor.commands.setContent(text, { contentType: "markdown" });
           } else {
             handleContentChange(text);
           }
         } else if (action === "insert") {
           const text = String(params.text ?? "");
-          if (isCollaborative) {
+          if (controllerRef.current) {
+            controllerRef.current.insertText(text);
+          } else if (isCollaborative) {
             editor.commands.setContent(savedContentRef.current + text, {
               contentType: "markdown",
             });
@@ -527,12 +560,7 @@ function NoteEditorContent({
         return null;
       },
     });
-    const selectionChanged = () => {
-      if (hasEditorEventConsumers()) publishLocalEvent("editor.selection", read().selection);
-    };
-    editor.on("selectionUpdate", selectionChanged);
     return () => {
-      editor.off("selectionUpdate", selectionChanged);
       dispose();
     };
   }, [
@@ -587,7 +615,9 @@ function NoteEditorContent({
       onContentLimitExceeded={showContentLimitToast}
       placeholder={t("writing.noteContentPlaceholder")}
       lockedBanner={lockedBanner}
+      controllerRef={controllerRef}
       onEditorChange={setEditor}
+      onSelectionChange={handlePluginSelectionChange}
       selectionSource={{ kind: "note", id: note.id, projectId: note.projectId }}
       toolbarActions={(placement) => (
         <EditorPluginActions

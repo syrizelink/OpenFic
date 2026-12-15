@@ -8,7 +8,7 @@
 import { Box, Flex } from "@radix-ui/themes";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Editor } from "@tiptap/react";
-import { useMemo, useCallback, useRef, useEffect, useState } from "react";
+import { useMemo, useCallback, useDeferredValue, useRef, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { CollaborationErrorOverlay, MarkdownEditor, Spinner } from "@/components";
@@ -270,7 +270,8 @@ function StandardEntryEditor({
     onSave: saveDraft,
     onError: () => toast.error(t("worldInfo.updateFailed")),
   });
-  const tokenCount = useMemo(() => countTokens(content), [content]);
+  const deferredContent = useDeferredValue(content);
+  const tokenCount = useMemo(() => countTokens(deferredContent), [deferredContent]);
 
   useScrollToLineEffect(editorRef, entry.id, scrollToLine, onScrollComplete);
 
@@ -363,7 +364,8 @@ function CollaborativeEntryEditorContent({
   const [liveContent, setLiveContent] = useState(() =>
     collaboration.document.getText("markdown").toString(),
   );
-  const tokenCount = useMemo(() => countTokens(liveContent), [liveContent]);
+  const deferredLiveContent = useDeferredValue(liveContent);
+  const tokenCount = useMemo(() => countTokens(deferredLiveContent), [deferredLiveContent]);
 
   const showContentLimitToast = useCallback(
     (content: string) => {

@@ -2,10 +2,13 @@ import { Flex, TextField } from "@radix-ui/themes";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
+import "./stepper-number-input.css";
+
 const LONG_PRESS_DELAY_MS = 400;
 const LONG_PRESS_INTERVAL_MS = 80;
 
 export interface StepperNumberInputProps {
+  id?: string;
   value: number | string;
   onChange?: (value: string) => void;
   onCommit?: (value: number) => void;
@@ -30,6 +33,7 @@ function roundToStep(value: number, step: number): number {
 }
 
 export function StepperNumberInput({
+  id,
   value,
   onChange,
   onCommit,
@@ -149,6 +153,7 @@ export function StepperNumberInput({
 
   return (
     <TextField.Root
+      id={id}
       type="number"
       min={min}
       max={max}

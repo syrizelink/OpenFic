@@ -1,0 +1,431 @@
+import { mergeAttributes, Node, type JSONContent } from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
+
+export interface CollectedFootnoteItem {
+  label: string;
+  index: number;
+  text: string;
+  content: JSONContent[];
+  refCount: number;
+  defPos: number;
+}
+
+const footnoteRefDecorationKey = new PluginKey("markdownFootnoteRefDecorations");
+
+function buildFootnoteRefDecorations(doc: ProseMirrorNode): DecorationSet {
+  const counts = new Map<string, number>();
+  const decorations: Decoration[] = [];
+
+  doc.descendants((node, pos) => {
+    if (node.type.name !== "footnoteReference") return;
+    const label = (node.textContent || String(node.attrs.label ?? "1")).trim() || "1";
+    const occ = counts.get(label) ?? 0;
+    counts.set(label, occ + 1);
+
+    decorations.push(
+      Decoration.node(pos, pos + node.nodeSize, {
+        "data-footnote-ref": label,
+        "data-footnote-occ": String(occ),
+        "data-footnote-ref-key": `${label}:${occ}`,
+      }),
+    );
+  });
+
+  return DecorationSet.create(doc, decorations);
+}
+
+export function extractDocumentFootnotes(doc: ProseMirrorNode): CollectedFootnoteItem[] {
+  const refOrder: string[] = [];
+  const refCounts = new Map<string, number>();
+  const defMap = new Map<string, { text: string; content: JSONContent[]; defPos: number }>();
+  const defOrder: string[] = [];
+
+  doc.descendants((node, pos) => {
+    if (node.type.name === "footnoteReference") {
+      const label = (node.textContent || String(node.attrs.label ?? "")).trim();
+      if (label) {
+        if (!refCounts.has(label)) {
+          refOrder.push(label);
+        }
+        refCounts.set(label, (refCounts.get(label) ?? 0) + 1);
+      }
+      return;
+    }
+
+    if (node.type.name === "footnoteDefinition") {
+      const label = String(node.attrs.label ?? "").trim();
+      if (!label) return;
+      const json = node.toJSON() as JSONContent;
+      if (!defMap.has(label)) {
+        defOrder.push(label);
+      }
+      defMap.set(label, {
+        text: node.textContent.trim(),
+        content: json.content ?? [],
+        defPos: pos,
+      });
+    }
+  });
+
+  const orderedLabels: string[] = [];
+  const added = new Set<string>();
+
+  for (const label of refOrder) {
+    if (defMap.has(label) && !added.has(label)) {
+      orderedLabels.push(label);
+      added.add(label);
+    }
+  }
+  for (const label of defOrder) {
+    if (!added.has(label)) {
+      orderedLabels.push(label);
+      added.add(label);
+    }
+  }
+
+  return orderedLabels.map((label, idx) => {
+    const def = defMap.get(label)!;
+    return {
+      label,
+      index: idx + 1,
+      text: def.text,
+      content: def.content,
+      refCount: refCounts.get(label) ?? 0,
+      defPos: def.defPos,
+    };
+  });
+}
+
+export function getMaxFootnoteNumberFromDoc(doc: ProseMirrorNode): number {
+  let maxNum = 0;
+  doc.descendants((node) => {
+    if (node.type.name === "footnoteReference" || node.type.name === "footnoteDefinition") {
+      const label =
+        node.type.name === "footnoteReference"
+          ? (node.textContent || String(node.attrs.label ?? "")).trim()
+          : String(node.attrs.label ?? "").trim();
+      const num = Number.parseInt(label, 10);
+      if (Number.isInteger(num) && num > maxNum && String(num) === label) {
+        maxNum = num;
+      }
+    }
+  });
+  return maxNum;
+}
+
+export function getMaxFootnoteNumberFromSource(source: string): number {
+  let maxNum = 0;
+  const regex = /\[\^([^\]\s]+)\]/g;
+  let match = regex.exec(source);
+  while (match !== null) {
+    const label = match[1];
+    const num = Number.parseInt(label, 10);
+    if (Number.isInteger(num) && num > maxNum && String(num) === label) {
+      maxNum = num;
+    }
+    match = regex.exec(source);
+  }
+  return maxNum;
+}
+
+export function getNextFootnoteLabelFromDoc(doc: ProseMirrorNode): string {
+  const usedNumbers = new Set<number>();
+  doc.descendants((node) => {
+    if (node.type.name === "footnoteReference" || node.type.name === "footnoteDefinition") {
+      const label =
+        node.type.name === "footnoteReference"
+          ? (node.textContent || String(node.attrs.label ?? "")).trim()
+          : String(node.attrs.label ?? "").trim();
+      const num = Number.parseInt(label, 10);
+      if (Number.isInteger(num) && num > 0 && String(num) === label) {
+        usedNumbers.add(num);
+      }
+    }
+  });
+
+  let next = 1;
+  while (usedNumbers.has(next)) {
+    next += 1;
+  }
+  return String(next);
+}
+
+export function getNextFootnoteLabelFromSource(source: string): string {
+  const usedNumbers = new Set<number>();
+  const regex = /\[\^([^\]\s]+)\]/g;
+  let match = regex.exec(source);
+  while (match !== null) {
+    const label = match[1];
+    const num = Number.parseInt(label, 10);
+    if (Number.isInteger(num) && num > 0 && String(num) === label) {
+      usedNumbers.add(num);
+    }
+    match = regex.exec(source);
+  }
+
+  let next = 1;
+  while (usedNumbers.has(next)) {
+    next += 1;
+  }
+  return String(next);
+}
+
+export const FootnoteReference = Node.create({
+  name: "footnoteReference",
+  group: "inline",
+  inline: true,
+  content: "text*",
+  marks: "",
+  isolating: true,
+  selectable: true,
+
+  addAttributes() {
+    return {
+      label: {
+        default: "1",
+        parseHTML: (element) =>
+          element.getAttribute("data-footnote-ref") ??
+          element.textContent?.replace(/^\[|\]$/g, "").trim() ??
+          "1",
+        renderHTML: (attributes) => ({
+          "data-footnote-ref": String(attributes.label ?? "1"),
+        }),
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: "sup[data-footnote-ref]" }];
+  },
+
+  renderHTML({ node, HTMLAttributes }) {
+    const label = (node.textContent || String(node.attrs.label ?? "1")).trim() || "1";
+    return [
+      "sup",
+      mergeAttributes(HTMLAttributes, {
+        class: "markdown-footnote-ref",
+        "data-footnote-ref": label,
+      }),
+      0,
+    ];
+  },
+
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: footnoteRefDecorationKey,
+        state: {
+          init(_, state) {
+            return buildFootnoteRefDecorations(state.doc);
+          },
+          apply(tr, oldSet, _oldState, newState) {
+            if (!tr.docChanged) return oldSet;
+            return buildFootnoteRefDecorations(newState.doc);
+          },
+        },
+        props: {
+          decorations(state) {
+            return footnoteRefDecorationKey.getState(state) as DecorationSet | undefined;
+          },
+        },
+      }),
+    ];
+  },
+
+  markdownTokenName: "footnoteReference",
+
+  markdownTokenizer: {
+    name: "footnoteReference",
+    level: "inline",
+    start(src: string) {
+      return src.indexOf("[^");
+    },
+    tokenize(src: string) {
+      const match = /^\[\^([^\]\s]+)\](?!:)/.exec(src);
+      if (!match) return undefined;
+      return {
+        type: "footnoteReference",
+        raw: match[0],
+        label: match[1],
+      };
+    },
+  },
+
+  parseMarkdown(token) {
+    const label = String((token as { label?: string }).label ?? "1");
+    return {
+      type: "footnoteReference",
+      attrs: { label },
+      content: label ? [{ type: "text", text: label }] : undefined,
+    };
+  },
+
+  renderMarkdown(node, helpers) {
+    const text = helpers.renderChildren(node.content ?? []).trim();
+    const label = text || String(node.attrs?.label ?? "1");
+    return `[^${label}]`;
+  },
+});
+
+export const FootnoteDefinition = Node.create({
+  name: "footnoteDefinition",
+  group: "block",
+  content: "inline*",
+  defining: true,
+  selectable: false,
+
+  addAttributes() {
+    return {
+      label: {
+        default: "1",
+        parseHTML: (element) =>
+          element.getAttribute("data-footnote-def-source") ??
+          element.getAttribute("data-footnote-def") ??
+          "1",
+        renderHTML: (attributes) => ({
+          "data-footnote-def-source": String(attributes.label ?? "1"),
+        }),
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: "div[data-footnote-def-source]" }, { tag: "div[data-footnote-def]" }];
+  },
+
+  addKeyboardShortcuts() {
+    return {
+      Backspace: () => {
+        const { state, view } = this.editor;
+        const { selection, doc } = state;
+        if (!selection.empty) return false;
+
+        const { $from } = selection;
+        if ($from.depth !== 1 || $from.parentOffset !== 0) return false;
+
+        const currentIndex = $from.index(0);
+        if (currentIndex === 0) return false;
+
+        const prevSibling = doc.child(currentIndex - 1);
+        if (prevSibling.type.name !== "footnoteDefinition") return false;
+
+        const currentNode = $from.parent;
+        const currentFrom = $from.before(1);
+        const currentTo = $from.after(1);
+
+        let prevVisibleIndex = currentIndex - 1;
+        while (
+          prevVisibleIndex >= 0 &&
+          doc.child(prevVisibleIndex).type.name === "footnoteDefinition"
+        ) {
+          prevVisibleIndex -= 1;
+        }
+
+        if (currentNode.type.name === "paragraph" && currentNode.content.size === 0) {
+          let hasOtherVisibleBlock = prevVisibleIndex >= 0;
+          if (!hasOtherVisibleBlock) {
+            for (let i = currentIndex + 1; i < doc.childCount; i += 1) {
+              if (doc.child(i).type.name !== "footnoteDefinition") {
+                hasOtherVisibleBlock = true;
+                break;
+              }
+            }
+          }
+          if (!hasOtherVisibleBlock) return false;
+
+          const tr = state.tr.delete(currentFrom, currentTo);
+          if (prevVisibleIndex >= 0) {
+            let targetPos = 0;
+            for (let i = 0; i <= prevVisibleIndex; i += 1) {
+              targetPos += tr.doc.child(i).nodeSize;
+            }
+            tr.setSelection(TextSelection.near(tr.doc.resolve(Math.max(0, targetPos - 1)), -1));
+          } else {
+            tr.setSelection(
+              TextSelection.near(tr.doc.resolve(Math.min(currentFrom, tr.doc.content.size)), 1),
+            );
+          }
+          view.dispatch(tr.scrollIntoView());
+          return true;
+        }
+
+        if (prevVisibleIndex >= 0) {
+          const prevVisibleNode = doc.child(prevVisibleIndex);
+          if (prevVisibleNode.isTextblock && currentNode.isTextblock) {
+            let prevEndPos = 0;
+            for (let i = 0; i <= prevVisibleIndex; i += 1) {
+              prevEndPos += doc.child(i).nodeSize;
+            }
+            const insertPos = prevEndPos - 1;
+            const tr = state.tr;
+            tr.delete(currentFrom, currentTo);
+            if (currentNode.content.size > 0) {
+              tr.insert(insertPos, currentNode.content);
+            }
+            tr.setSelection(TextSelection.near(tr.doc.resolve(insertPos), 1));
+            view.dispatch(tr.scrollIntoView());
+            return true;
+          }
+        }
+
+        return false;
+      },
+    };
+  },
+
+  renderHTML({ node, HTMLAttributes }) {
+    const label = String(node.attrs.label ?? "1");
+    return [
+      "div",
+      mergeAttributes(HTMLAttributes, {
+        class: "markdown-footnote-def-source",
+        "data-footnote-def-source": label,
+        contenteditable: "false",
+      }),
+      0,
+    ];
+  },
+
+  markdownTokenName: "footnoteDefinition",
+
+  markdownTokenizer: {
+    name: "footnoteDefinition",
+    level: "block",
+    start(src: string) {
+      const match = /^\[\^[^\]\s]+\]:/m.exec(src);
+      return match?.index ?? -1;
+    },
+    tokenize(src: string, _tokens, lexer) {
+      const match = /^\[\^([^\]\s]+)\]:[ \t]*([^\n]*(?:\n(?: {2,}|\t)[^\n]*)*)(?:\n+|$)/.exec(src);
+      if (!match) return undefined;
+      const label = match[1];
+      const text = match[2].replace(/\n(?: {2,}|\t)/g, "\n").trim();
+      return {
+        type: "footnoteDefinition",
+        raw: match[0],
+        label,
+        text,
+        tokens: lexer.inlineTokens(text),
+      };
+    },
+  },
+
+  parseMarkdown(token, helpers) {
+    const typed = token as { label?: string; tokens?: Parameters<typeof helpers.parseInline>[0] };
+    return {
+      type: "footnoteDefinition",
+      attrs: {
+        label: String(typed.label ?? "1"),
+      },
+      content: helpers.parseInline(typed.tokens ?? []),
+    };
+  },
+
+  renderMarkdown(node, helpers) {
+    const label = String(node.attrs?.label ?? "1");
+    const body = helpers.renderChildren(node.content ?? []);
+    return `[^${label}]: ${body}`;
+  },
+});

@@ -1,5 +1,6 @@
 import { buildSelectionMentionTag } from "@/features/assistant/lib/mention-text";
 import { apiClient } from "@/lib/api-client";
+import type { MarkdownEditorMode } from "@/stores";
 
 import type { SelectionSnapshot } from "./selection";
 
@@ -11,6 +12,7 @@ export interface EditorSnapshot {
   content: string;
   selection: { from: number; to: number; text: string };
   locked: boolean;
+  mode?: MarkdownEditorMode;
 }
 export interface PluginEditor {
   read: () => EditorSnapshot;
@@ -134,7 +136,8 @@ export async function frontendCall(
       }
       return snapshot;
     }
-    if (activeEditor.read().locked) throw new Error("Editor is locked by an Agent");
+    if (method !== "editor.setMode" && activeEditor.read().locked)
+      throw new Error("Editor is locked by an Agent");
     return activeEditor.run(method.slice(7), params);
   }
   if (method === "ui.navigate") {

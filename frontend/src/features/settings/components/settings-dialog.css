@@ -637,56 +637,6 @@
   border: 0;
 }
 
-.settings-number-field .settings-number-stepper {
-  visibility: hidden;
-}
-
-.settings-number-field:hover .settings-number-stepper,
-.settings-number-field:focus-within .settings-number-stepper {
-  visibility: visible;
-}
-
-@media (hover: none) {
-  .settings-number-field .settings-number-stepper {
-    visibility: visible;
-  }
-}
-
-.settings-number-stepper-slot {
-  padding-right: 0 !important;
-}
-
-.settings-number-stepper-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 14px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--gray-9);
-  cursor: pointer;
-  touch-action: none;
-  user-select: none;
-}
-
-.settings-number-stepper-btn:hover:not(:disabled) {
-  background: var(--gray-a3);
-  color: var(--gray-12);
-}
-
-.settings-number-stepper-btn:focus-visible {
-  outline: 2px solid var(--accent-8);
-  outline-offset: -2px;
-}
-
-.settings-number-stepper-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
 @media (max-width: 1023px) {
   .settings-dialog-surface {
     width: min(100vw - 32px, 980px);

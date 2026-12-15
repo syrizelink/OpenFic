@@ -18,6 +18,7 @@ import {
 
 import { serializeClipboardMarkdown } from "./editor-clipboard";
 import { createEditorShortcuts, type EditorShortcutCallbacks } from "./editor-shortcuts";
+import { FootnoteDefinition, FootnoteReference } from "./markdown-footnote";
 
 export type { EditorShortcutCallbacks } from "./editor-shortcuts";
 export const MARKDOWN_COLLABORATION_SYNC_META = "openfic-markdown-y-sync";
@@ -123,7 +124,7 @@ function sanitizeBlockNode(node: JSONContent, schema: Schema): JSONContent | nul
   const nodeType = schema.nodes[node.type];
   if (!nodeType) return null;
 
-  if (node.type === "paragraph" || node.type === "heading") {
+  if (node.type === "paragraph" || node.type === "heading" || node.type === "footnoteDefinition") {
     const content = sanitizeInlineNodes(node.content, schema);
     const sanitized: JSONContent = { type: node.type };
     if (node.attrs) sanitized.attrs = node.attrs;
@@ -445,8 +446,13 @@ export function createMarkdownEditorExtensions(options: MarkdownEditorExtensions
       link: {
         openOnClick: false,
       },
+      trailingNode: {
+        notAfter: ["paragraph", "footnoteDefinition"],
+      },
     }),
     MarkdownOrderedList,
+    FootnoteReference,
+    FootnoteDefinition,
     TableKit,
     TaskList,
     TaskItem.configure({ nested: true }),

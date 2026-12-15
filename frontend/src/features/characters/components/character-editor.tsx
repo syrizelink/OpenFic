@@ -1,7 +1,7 @@
 import { Box, Flex, Skeleton, Text } from "@radix-ui/themes";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Editor } from "@tiptap/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { CollaborationErrorOverlay, MarkdownEditor, Spinner } from "@/components";
@@ -233,7 +233,8 @@ function StandardCharacterEditor({
     canSave,
     onSave: saveDraft,
   });
-  const tokenCount = useMemo(() => countTokens(description), [description]);
+  const deferredDescription = useDeferredValue(description);
+  const tokenCount = useMemo(() => countTokens(deferredDescription), [deferredDescription]);
 
   return (
     <MarkdownEditor
@@ -337,7 +338,8 @@ function CollaborativeCharacterEditorContent({
   const [liveDescription, setLiveDescription] = useState(() =>
     collaboration.document.getText("markdown").toString(),
   );
-  const tokenCount = useMemo(() => countTokens(liveDescription), [liveDescription]);
+  const deferredLiveDescription = useDeferredValue(liveDescription);
+  const tokenCount = useMemo(() => countTokens(deferredLiveDescription), [deferredLiveDescription]);
 
   const showContentLimitToast = useCallback(
     (content: string) => {
