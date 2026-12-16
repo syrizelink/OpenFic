@@ -23,7 +23,7 @@ interface TabsActions {
   setCurrentProject: (projectId: string) => Promise<void>;
   openTab: (refId: string, title: string, type?: "chapter" | "note") => void;
   openSingleTab: (refId: string, title: string, type?: "chapter" | "note") => void;
-  replaceActiveChapterTab: (chapterId: string, title: string, scrollTop: number) => void;
+  replaceActiveChapterTab: (chapterId: string, title: string, scrollTop: number) => boolean;
   closeTab: (tabId: string) => void;
   closeOtherTabs: (tabId: string) => void;
   closeAllTabs: () => void;
@@ -201,7 +201,7 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
       );
       set({ tabs: newTabs, activeTabId: targetTabId });
       persistTabs(currentProjectId, newTabs, targetTabId);
-      return;
+      return true;
     }
 
     const activeIndex = tabs.findIndex((t) => t.id === activeTabId);
@@ -222,14 +222,14 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
       newTabs[activeIndex] = replacementTab;
       set({ tabs: newTabs, activeTabId: targetTabId });
       persistTabs(currentProjectId, newTabs, targetTabId);
-      return;
+      return true;
     }
 
     // Fallback (e.g. active tab is locked or none): open a new tab with the target scroll position.
     let newTabs = [...tabs];
     if (tabs.length >= MAX_TABS) {
       const unlockIndex = tabs.findIndex((t) => !t.isLocked);
-      if (unlockIndex === -1) return;
+      if (unlockIndex === -1) return false;
       const tabToRemove = tabs[unlockIndex];
       newTabs = tabs.filter((t) => t.id !== tabToRemove.id);
     }
@@ -245,6 +245,7 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
     newTabs.push(newTab);
     set({ tabs: newTabs, activeTabId: targetTabId });
     persistTabs(currentProjectId, newTabs, targetTabId);
+    return true;
   },
 
   closeTab: (tabId) => {

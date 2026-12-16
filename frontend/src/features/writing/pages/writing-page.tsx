@@ -259,6 +259,13 @@ export function WritingPage() {
     hasInitialized.current = true;
   }, [activeTabId, isTabsLoaded, projectId]);
 
+  // Consume one-shot read->edit seed data right after ChapterEditor mounts with it
+  // so subsequent tab switches never reuse a stale snapshot.
+  useEffect(() => {
+    if (!editModeSeedData || isChapterReadMode) return;
+    setEditModeSeedData(null);
+  }, [editModeSeedData, isChapterReadMode]);
+
   useEffect(() => {
     if (isChapterReadMode) return;
     setCurrentChapter(currentChapterId);
@@ -358,18 +365,22 @@ export function WritingPage() {
       scrollTop: number;
       chapter?: Chapter | null;
     }) => {
-      const authoritativeEntity =
-        readModeEntry?.chapterId === chapterId && readModeEntry.serverChapter
-          ? readModeEntry.serverChapter
-          : chapter;
-      const resolvedSeed = authoritativeEntity
-        ? await resolveWritingEditorEntityFromSnapshot("chapter", authoritativeEntity, {
-            allowDeleteWorkingCopy: false,
-          })
-        : null;
-      setEditModeSeedData(resolvedSeed);
-      replaceActiveChapterTab(chapterId, title, scrollTop);
-      setCurrentChapter(chapterId);
+      const tabActivated = replaceActiveChapterTab(chapterId, title, scrollTop);
+      if (tabActivated) {
+        const authoritativeEntity =
+          readModeEntry?.chapterId === chapterId && readModeEntry.serverChapter
+            ? readModeEntry.serverChapter
+            : chapter;
+        const resolvedSeed = authoritativeEntity
+          ? await resolveWritingEditorEntityFromSnapshot("chapter", authoritativeEntity, {
+              allowDeleteWorkingCopy: false,
+            })
+          : null;
+        setEditModeSeedData(resolvedSeed);
+        setCurrentChapter(chapterId);
+      } else {
+        setEditModeSeedData(null);
+      }
       setReadModeEntry(null);
       pendingReadModeEntryRef.current = null;
       setPendingReadModeEntry(null);
