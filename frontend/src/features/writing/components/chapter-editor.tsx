@@ -125,7 +125,11 @@ interface ChapterEditorProps {
   scrollTop?: number;
   onChapterUpdate?: (chapter: Chapter) => void;
   onScrollPositionChange?: (chapterId: string, scrollTop: number) => void;
-  onEnterReadMode?: (snapshot: { chapter: Chapter; scrollTop: number }) => void;
+  onEnterReadMode?: (snapshot: {
+    chapter: Chapter;
+    serverChapter?: Chapter;
+    scrollTop: number;
+  }) => void;
   isEnteringReadMode?: boolean;
   onAddToConversation?: (markup: string) => void;
   isAgentLocked?: boolean;
@@ -143,7 +147,11 @@ interface ChapterEditorContentProps {
   onCloseTab?: () => void;
   onChapterUpdate?: (chapter: Chapter) => void;
   onScrollPositionChange?: (chapterId: string, scrollTop: number) => void;
-  onEnterReadMode?: (snapshot: { chapter: Chapter; scrollTop: number }) => void;
+  onEnterReadMode?: (snapshot: {
+    chapter: Chapter;
+    serverChapter?: Chapter;
+    scrollTop: number;
+  }) => void;
   isEnteringReadMode?: boolean;
   onAddToConversation?: (markup: string) => void;
   isAgentLocked?: boolean;
@@ -1012,6 +1020,11 @@ function ChapterEditorContent({
       const liveContent = editor
         ? htmlToNewlines(editor.getHTML())
         : latestDraftRef.current.content;
+      const serverChapter: Chapter = {
+        ...chapter,
+        title: lastSavedDraftRef.current.title,
+        content: lastSavedDraftRef.current.content,
+      };
       onEnterReadMode({
         chapter: {
           ...chapter,
@@ -1019,6 +1032,7 @@ function ChapterEditorContent({
           content: liveContent,
           wordCount,
         },
+        serverChapter,
         scrollTop: currentScrollTop,
       });
     },
@@ -1364,7 +1378,11 @@ function ChapterEditorConnectingPreview({
 }: {
   chapter: Chapter;
   scrollTop: number;
-  onEnterReadMode?: (snapshot: { chapter: Chapter; scrollTop: number }) => void;
+  onEnterReadMode?: (snapshot: {
+    chapter: Chapter;
+    serverChapter?: Chapter;
+    scrollTop: number;
+  }) => void;
   isEnteringReadMode?: boolean;
 }) {
   const { t } = useTranslation();

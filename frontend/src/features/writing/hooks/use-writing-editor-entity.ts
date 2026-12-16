@@ -12,11 +12,12 @@ import type { WritingDraft } from "./use-writing-working-copy";
 export async function resolveWritingEditorEntityFromSnapshot<TEntity extends WritingEditorEntity>(
   type: WritingWorkingCopyType,
   entity: TEntity,
+  options?: { allowDeleteWorkingCopy?: boolean },
 ): Promise<WritingEditorEntityResult<TEntity>> {
   const workingCopy = await getWritingWorkingCopy(type, entity.id);
   const resolved = resolveWritingWorkingCopy(entity, workingCopy);
 
-  if (resolved.shouldDelete) {
+  if (resolved.shouldDelete && options?.allowDeleteWorkingCopy) {
     await deleteWritingWorkingCopyIfUpdatedAt(type, entity.id, workingCopy!.updatedAt);
   }
 
@@ -37,7 +38,7 @@ export async function loadWritingEditorEntity<TEntity extends WritingEditorEntit
   fetchEntity: (entityId: string) => Promise<TEntity>,
 ): Promise<WritingEditorEntityResult<TEntity>> {
   const entity = await fetchEntity(entityId);
-  return resolveWritingEditorEntityFromSnapshot(type, entity);
+  return resolveWritingEditorEntityFromSnapshot(type, entity, { allowDeleteWorkingCopy: true });
 }
 
 interface WritingEditorEntity {

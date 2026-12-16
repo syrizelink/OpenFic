@@ -127,16 +127,19 @@ export function WritingPage() {
     chapterId: string;
     scrollTop: number;
     snapshot: Chapter | null;
+    serverChapter: Chapter | null;
   } | null>(null);
   const [pendingReadModeEntry, setPendingReadModeEntry] = useState<{
     chapterId: string;
     scrollTop: number;
     snapshot: Chapter | null;
+    serverChapter: Chapter | null;
   } | null>(null);
   const pendingReadModeEntryRef = useRef<{
     chapterId: string;
     scrollTop: number;
     snapshot: Chapter | null;
+    serverChapter: Chapter | null;
   } | null>(null);
   const [editModeSeedData, setEditModeSeedData] =
     useState<WritingEditorEntityResult<Chapter> | null>(null);
@@ -305,10 +308,23 @@ export function WritingPage() {
   );
 
   const handleEnterReadMode = useCallback(
-    ({ chapter, scrollTop }: { chapter: Chapter; scrollTop: number }) => {
+    ({
+      chapter,
+      serverChapter,
+      scrollTop,
+    }: {
+      chapter: Chapter;
+      serverChapter?: Chapter;
+      scrollTop: number;
+    }) => {
       setHasEditorSelection(false);
       setEditModeSeedData(null);
-      const nextPending = { chapterId: chapter.id, scrollTop, snapshot: chapter };
+      const nextPending = {
+        chapterId: chapter.id,
+        scrollTop,
+        snapshot: chapter,
+        serverChapter: serverChapter ?? null,
+      };
       pendingReadModeEntryRef.current = nextPending;
       setPendingReadModeEntry(nextPending);
       setReaderJumpRequest(null);
@@ -342,8 +358,14 @@ export function WritingPage() {
       scrollTop: number;
       chapter?: Chapter | null;
     }) => {
-      const resolvedSeed = chapter
-        ? await resolveWritingEditorEntityFromSnapshot("chapter", chapter)
+      const authoritativeEntity =
+        readModeEntry?.chapterId === chapterId && readModeEntry.serverChapter
+          ? readModeEntry.serverChapter
+          : chapter;
+      const resolvedSeed = authoritativeEntity
+        ? await resolveWritingEditorEntityFromSnapshot("chapter", authoritativeEntity, {
+            allowDeleteWorkingCopy: false,
+          })
         : null;
       setEditModeSeedData(resolvedSeed);
       replaceActiveChapterTab(chapterId, title, scrollTop);
@@ -354,7 +376,7 @@ export function WritingPage() {
       setReaderJumpRequest(null);
       setChapterEditorMode("edit");
     },
-    [replaceActiveChapterTab, setChapterEditorMode, setCurrentChapter],
+    [readModeEntry, replaceActiveChapterTab, setChapterEditorMode, setCurrentChapter],
   );
 
   const handleReaderActiveChapterChange = useCallback(
