@@ -1,0 +1,142 @@
+.chapter-reader-shell {
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-background);
+}
+
+.chapter-reader-viewport {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.chapter-reader-scroller {
+  overscroll-behavior-y: contain;
+}
+
+.chapter-reader-shell--mobile .chapter-reader-scroller {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.chapter-reader-shell--mobile .chapter-reader-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+.chapter-reader-article {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 0 24px;
+  box-sizing: border-box;
+  contain: layout style;
+}
+
+.chapter-reader-title {
+  margin: 0;
+  padding-block: var(--space-5);
+  font-size: calc(var(--font-size-editor) * 2);
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--gray-12);
+  word-break: break-word;
+}
+
+.chapter-reader-body {
+  padding-block: var(--space-5);
+  color: var(--gray-12);
+  font-size: var(--font-size-editor);
+  line-height: 1.8;
+  min-height: 120px;
+}
+
+.chapter-reader-body p {
+  margin: 0 0 1em;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+.chapter-reader-body p:last-child {
+  margin-bottom: 0;
+}
+
+.chapter-reader-empty {
+  color: var(--gray-9);
+  font-style: italic;
+}
+
+.chapter-reader-separator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 28px 0 40px;
+  user-select: none;
+}
+
+.chapter-reader-separator__line {
+  flex: 1;
+  max-width: 140px;
+  height: 1px;
+  background: var(--gray-a4);
+}
+
+.chapter-reader-separator__dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--gray-a6);
+}
+
+.chapter-reader-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-block: var(--space-5);
+}
+
+.chapter-reader-skeleton__line {
+  height: 1em;
+  border-radius: var(--radius-2);
+  background: var(--gray-a3);
+  animation: chapterReaderPulse 1.5s ease-in-out infinite;
+}
+
+.chapter-reader-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 40px 0;
+}
+
+.chapter-reader-footer {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 32px 24px 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gray-9);
+  font-size: var(--font-size-2);
+  user-select: none;
+}
+
+@keyframes chapterReaderPulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}

@@ -478,6 +478,9 @@
     "selectChapter": "Select a chapter to start editing",
     "chapterNotFound": "This chapter does not exist or has been deleted",
     "chapterLoadFailed": "Failed to load the chapter. Please try again.",
+    "readingModeProgress": "Chapter {{current}} / {{total}}",
+    "readingModeEnd": "End of all chapters",
+    "readingModeEmptyChapter": "This chapter has no content yet",
     "retryChapterLoad": "Reload",
     "aiSidebar": {
       "thinking": "AI is thinking...",
@@ -718,6 +721,10 @@
       "edit": "Edit Mode",
       "source": "Source Mode",
       "read": "Reading Mode"
+    },
+    "chapterMode": {
+      "switchToRead": "Switch to reading mode",
+      "switchToEdit": "Switch to edit mode"
     }
   },
   "worldInfo": {

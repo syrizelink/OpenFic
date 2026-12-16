@@ -53,6 +53,7 @@ interface UseWritingEditorEntityOptions<TEntity extends WritingEditorEntity> {
   type: WritingWorkingCopyType;
   entityId: string | null;
   fetchEntity: (entityId: string) => Promise<TEntity>;
+  initialEntity?: TEntity | null;
   retry?: UseQueryOptions<WritingEditorEntityResult<TEntity>>["retry"];
 }
 
@@ -76,8 +77,12 @@ export function useWritingEditorEntity<TEntity extends WritingEditorEntity>({
   type,
   entityId,
   fetchEntity,
+  initialEntity,
   retry,
 }: UseWritingEditorEntityOptions<TEntity>) {
+  const matchedInitialEntity =
+    initialEntity && entityId && initialEntity.id === entityId ? initialEntity : null;
+
   return useQuery<WritingEditorEntityResult<TEntity>>({
     queryKey: ["writing-editor", type, entityId],
     queryFn: () => loadWritingEditorEntity(type, entityId!, fetchEntity),
@@ -85,6 +90,20 @@ export function useWritingEditorEntity<TEntity extends WritingEditorEntity>({
     staleTime: 0,
     gcTime: 0,
     refetchOnMount: "always",
+    ...(matchedInitialEntity
+      ? {
+          initialData: {
+            entity: matchedInitialEntity,
+            draft: {
+              title: matchedInitialEntity.title,
+              content: matchedInitialEntity.content,
+            },
+            draftUpdatedAt: new Date(matchedInitialEntity.updatedAt),
+            isWorkingCopyRecovered: false,
+          },
+          initialDataUpdatedAt: 0,
+        }
+      : {}),
     ...(retry === undefined ? {} : { retry }),
   });
 }

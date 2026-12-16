@@ -340,6 +340,27 @@ async def test_delete_chapter_updates_orders_and_stats(client: AsyncClient) -> N
 
 
 @pytest.mark.asyncio
+async def test_batch_get_chapters_preserves_order_and_scopes_to_project(
+    client: AsyncClient,
+) -> None:
+    project_a, volume_a = await _create_project(client)
+    project_b, volume_b = await _create_project(client)
+    ch1 = await _create_chapter(client, project_a, volume_a, title="第一章", content="内容一")
+    ch2 = await _create_chapter(client, project_a, volume_a, title="第二章", content="内容二")
+    ch_other = await _create_chapter(client, project_b, volume_b, title="他项目", content="他内容")
+
+    response = await client.post(
+        f"/api/v1/projects/{project_a}/chapters/batch-get",
+        json={"chapter_ids": [ch2["id"], "missing-id", ch_other["id"], ch1["id"], ch2["id"]]},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert [item["id"] for item in data] == [ch2["id"], ch1["id"]]
+    assert [item["content"] for item in data] == ["内容二", "内容一"]
+
+
+@pytest.mark.asyncio
 async def test_batch_delete_is_atomic_and_updates_orders_and_stats(client: AsyncClient) -> None:
     project_id, volume_id = await _create_project(client)
     chapters = [

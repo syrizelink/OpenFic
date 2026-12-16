@@ -82,6 +82,7 @@ export function ChapterSidebar({
     exitDragMode,
     currentChapterId,
     setCurrentChapter,
+    sidebarSyncRequest,
     expandedVolumeIds,
     hasHydratedExpandedVolumeIds,
     hasStoredExpandedVolumeIdsPreference,
@@ -95,6 +96,7 @@ export function ChapterSidebar({
       exitDragMode: state.exitDragMode,
       currentChapterId: state.currentChapterId,
       setCurrentChapter: state.setCurrentChapter,
+      sidebarSyncRequest: state.sidebarSyncRequest,
       expandedVolumeIds: state.expandedVolumeIds,
       hasHydratedExpandedVolumeIds: state.hasHydratedExpandedVolumeIds,
       hasStoredExpandedVolumeIdsPreference: state.hasStoredExpandedVolumeIdsPreference,
@@ -128,6 +130,7 @@ export function ChapterSidebar({
   const defaultExpansionAppliedProjectRef = useRef<string | null>(null);
   const scrollRequestSequenceRef = useRef(0);
   const lastHandledInitialCurrentChapterNavigationKeyRef = useRef<string | null>(null);
+  const lastHandledSidebarSyncKeyRef = useRef<string | null>(null);
 
   const showLockedToast = useMemo(
     () => createToastThrottler(t("writing.agentLockedChapterEdit")),
@@ -208,6 +211,27 @@ export function ChapterSidebar({
     setVolumeExpanded,
     volumes,
   ]);
+
+  useEffect(() => {
+    if (!sidebarSyncRequest) return;
+    if (lastHandledSidebarSyncKeyRef.current === sidebarSyncRequest.key) return;
+
+    const volumeId = findVolumeIdForChapter(volumes, sidebarSyncRequest.chapterId);
+    if (!volumeId) return;
+
+    lastHandledSidebarSyncKeyRef.current = sidebarSyncRequest.key;
+    if (!expandedVolumeIds.has(volumeId)) {
+      setVolumeExpanded(volumeId, true);
+    }
+
+    setScrollRequest({
+      key: sidebarSyncRequest.key,
+      type: "chapter",
+      chapterId: sidebarSyncRequest.chapterId,
+      align: "center",
+      onlyIfNeeded: true,
+    });
+  }, [expandedVolumeIds, setVolumeExpanded, sidebarSyncRequest, volumes]);
 
   const allChapters = useMemo(() => volumes.flatMap((volume) => volume.chapters), [volumes]);
   const selectedChapters = useMemo(

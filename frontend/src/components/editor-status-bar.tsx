@@ -7,9 +7,11 @@ import type { MarkdownEditorMode } from "@/stores";
 
 import { useEditorSidebarControlsContext } from "./editor-sidebar-controls";
 import { SimpleSelect, type SelectOption } from "./select";
+import { Spinner } from "./spinner";
 
 export type EditorStatusBarScope = "chapter" | "note" | "world-info" | "character";
 export type EditorSaveStatus = "saving" | "saved" | "unsaved";
+export type ChapterEditorMode = "edit" | "read";
 
 interface EditorStatusBlock {
   id: string;
@@ -24,6 +26,10 @@ interface EditorStatusBarProps {
   countLabel?: string;
   saveStatus?: EditorSaveStatus;
   saveStatusText?: Record<EditorSaveStatus, string>;
+  rightStatusText?: string;
+  chapterMode?: ChapterEditorMode;
+  chapterModeLoading?: boolean;
+  onChapterModeChange?: (mode: ChapterEditorMode) => void;
   markdownMode?: MarkdownEditorMode;
   onMarkdownModeChange?: (mode: MarkdownEditorMode) => void;
 }
@@ -34,6 +40,10 @@ export function EditorStatusBar({
   countLabel,
   saveStatus,
   saveStatusText,
+  rightStatusText,
+  chapterMode,
+  chapterModeLoading = false,
+  onChapterModeChange,
   markdownMode,
   onMarkdownModeChange,
 }: EditorStatusBarProps) {
@@ -107,6 +117,54 @@ export function EditorStatusBar({
           },
         ]
       : []),
+    ...(chapterMode !== undefined && onChapterModeChange !== undefined
+      ? [
+          {
+            id: "chapter-mode",
+            side: "left" as const,
+            content: (
+              <Tooltip
+                content={t(
+                  chapterMode === "edit"
+                    ? "editor.chapterMode.switchToRead"
+                    : "editor.chapterMode.switchToEdit",
+                )}
+              >
+                <button
+                  type="button"
+                  className="editor-status-bar__button"
+                  aria-label={t(
+                    chapterMode === "edit"
+                      ? "editor.chapterMode.switchToRead"
+                      : "editor.chapterMode.switchToEdit",
+                  )}
+                  aria-pressed={chapterMode === "read"}
+                  aria-busy={chapterModeLoading || undefined}
+                  disabled={chapterModeLoading}
+                  onClick={() => {
+                    if (chapterModeLoading) return;
+                    onChapterModeChange(chapterMode === "edit" ? "read" : "edit");
+                  }}
+                >
+                  {chapterModeLoading ? (
+                    <Spinner size={12} />
+                  ) : chapterMode === "edit" ? (
+                    <BookOpen
+                      size={15}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <PenLine
+                      size={15}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              </Tooltip>
+            ),
+          },
+        ]
+      : []),
     ...(markdownMode !== undefined && onMarkdownModeChange !== undefined
       ? [
           {
@@ -141,6 +199,22 @@ export function EditorStatusBar({
             side: "left" as const,
             scopes: ["world-info", "character"] as EditorStatusBarScope[],
             content: countContent,
+          },
+        ]),
+    ...(rightStatusText === undefined
+      ? []
+      : [
+          {
+            id: "right-status",
+            side: "right" as const,
+            content: (
+              <Text
+                size="1"
+                color="gray"
+              >
+                {rightStatusText}
+              </Text>
+            ),
           },
         ]),
     ...(saveStatus === undefined
@@ -211,6 +285,7 @@ export function EditorStatusBar({
                 data-button={
                   block.id === "left-sidebar" ||
                   block.id === "right-sidebar" ||
+                  block.id === "chapter-mode" ||
                   block.id === "markdown-mode" ||
                   undefined
                 }

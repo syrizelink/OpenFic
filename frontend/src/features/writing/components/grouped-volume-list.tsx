@@ -280,7 +280,7 @@ const GroupedVolumeListScroller = forwardRef<HTMLDivElement, ScrollerProps>(
         if (mutations.every((mutation) => mutation.target === thumb)) {
           return;
         }
-        handleScrollbarRefresh();
+        scheduleThumbUpdate();
       });
       mutationObserver.observe(scroller, {
         attributes: true,
@@ -547,6 +547,21 @@ export function GroupedVolumeList({
   const applyScrollTarget = useCallback(
     (target: GroupedVolumeListScrollTarget | BottomAnchoredScrollAdjustment) => {
       if (target.type === "chapter") {
+        if ("onlyIfNeeded" in target && target.onlyIfNeeded && scrollerElementRef.current) {
+          const scroller = scrollerElementRef.current;
+          const rowEl = scroller.querySelector<HTMLElement>(
+            `[data-testid="virtuoso-item-list"] [data-item-index="${target.index}"][data-item-group-index]`,
+          );
+          if (rowEl) {
+            const scrollerRect = scroller.getBoundingClientRect();
+            const rowRect = rowEl.getBoundingClientRect();
+            const topSafe = scrollerRect.top + 48;
+            const bottomSafe = scrollerRect.bottom - 24;
+            if (rowRect.top >= topSafe && rowRect.bottom <= bottomSafe) {
+              return;
+            }
+          }
+        }
         const align = "align" in target ? target.align : "end";
         const behavior = "behavior" in target ? target.behavior : "auto";
         virtuosoRef.current?.scrollToIndex({
@@ -721,8 +736,10 @@ export function GroupedVolumeList({
     frameIds.push(
       window.requestAnimationFrame(() => {
         applyScrollTarget(target);
-        refreshScrollbar();
-        frameIds.push(window.requestAnimationFrame(refreshScrollbar));
+        if (!scrollRequest.onlyIfNeeded) {
+          refreshScrollbar();
+          frameIds.push(window.requestAnimationFrame(refreshScrollbar));
+        }
         lastHandledScrollRequestKeyRef.current = scrollRequest.key;
         if (scrollRequest.type === "chapter" && currentChapterScrollKey) {
           lastAutoScrolledChapterKeyRef.current = currentChapterScrollKey;

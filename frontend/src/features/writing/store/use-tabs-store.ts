@@ -23,6 +23,7 @@ interface TabsActions {
   setCurrentProject: (projectId: string) => Promise<void>;
   openTab: (refId: string, title: string, type?: "chapter" | "note") => void;
   openSingleTab: (refId: string, title: string, type?: "chapter" | "note") => void;
+  replaceActiveChapterTab: (chapterId: string, title: string, scrollTop: number) => void;
   closeTab: (tabId: string) => void;
   closeOtherTabs: (tabId: string) => void;
   closeAllTabs: () => void;
@@ -185,6 +186,65 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
       activeTabId: newTab.id,
     });
     persistTabs(currentProjectId, [newTab], newTab.id);
+  },
+
+  replaceActiveChapterTab: (chapterId, title, scrollTop) => {
+    const { tabs, activeTabId, currentProjectId } = get();
+    const nextScrollTop = Number.isFinite(scrollTop) ? Math.max(0, scrollTop) : 0;
+    const targetTabId = `chapter:${chapterId}`;
+
+    // If the target chapter is already open in a tab, activate it and update its scroll position.
+    const existingTab = tabs.find((t) => t.id === targetTabId);
+    if (existingTab) {
+      const newTabs = tabs.map((t) =>
+        t.id === targetTabId ? { ...t, title, scrollTop: nextScrollTop } : t,
+      );
+      set({ tabs: newTabs, activeTabId: targetTabId });
+      persistTabs(currentProjectId, newTabs, targetTabId);
+      return;
+    }
+
+    const activeIndex = tabs.findIndex((t) => t.id === activeTabId);
+    const activeTab = activeIndex >= 0 ? tabs[activeIndex] : undefined;
+
+    // Replace the active unlocked chapter tab in-place so returning from reading mode
+    // turns the current tab into the chapter the user is now viewing.
+    if (activeTab && activeTab.type === "chapter" && !activeTab.isLocked) {
+      const replacementTab: EditorTab = {
+        id: targetTabId,
+        type: "chapter",
+        refId: chapterId,
+        title,
+        isLocked: false,
+        scrollTop: nextScrollTop,
+      };
+      const newTabs = [...tabs];
+      newTabs[activeIndex] = replacementTab;
+      set({ tabs: newTabs, activeTabId: targetTabId });
+      persistTabs(currentProjectId, newTabs, targetTabId);
+      return;
+    }
+
+    // Fallback (e.g. active tab is locked or none): open a new tab with the target scroll position.
+    let newTabs = [...tabs];
+    if (tabs.length >= MAX_TABS) {
+      const unlockIndex = tabs.findIndex((t) => !t.isLocked);
+      if (unlockIndex === -1) return;
+      const tabToRemove = tabs[unlockIndex];
+      newTabs = tabs.filter((t) => t.id !== tabToRemove.id);
+    }
+
+    const newTab: EditorTab = {
+      id: targetTabId,
+      type: "chapter",
+      refId: chapterId,
+      title,
+      isLocked: false,
+      scrollTop: nextScrollTop,
+    };
+    newTabs.push(newTab);
+    set({ tabs: newTabs, activeTabId: targetTabId });
+    persistTabs(currentProjectId, newTabs, targetTabId);
   },
 
   closeTab: (tabId) => {

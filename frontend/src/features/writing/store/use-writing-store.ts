@@ -6,16 +6,25 @@
 
 import { create } from "zustand";
 
+import type { ChapterEditorMode } from "@/components/editor-status-bar";
 import { getPreference, setPreference } from "@/lib/local-db";
 
 import { reorderChapterIds } from "../lib/chapter-list-drag";
 
 const EXPANDED_VOLUME_IDS_KEY = "writing.expandedVolumeIds";
 const SIDEBAR_VIEW_KEY = "writing.sidebarView";
+let sidebarSyncSequence = 0;
+
+interface SidebarSyncRequest {
+  key: string;
+  chapterId: string;
+}
 
 interface WritingStore {
   // 当前状态
   currentChapterId: string | null;
+  chapterEditorMode: ChapterEditorMode;
+  sidebarSyncRequest: SidebarSyncRequest | null;
   isDragMode: boolean;
   hasUnsavedDragChanges: boolean;
   sidebarOpen: boolean;
@@ -30,6 +39,8 @@ interface WritingStore {
 
   // Actions
   setCurrentChapter: (id: string | null) => void;
+  setChapterEditorMode: (mode: ChapterEditorMode) => void;
+  requestSidebarSyncToChapter: (chapterId: string) => void;
   enterDragMode: (chapters: Array<{ id: string; order: number }>) => void;
   exitDragMode: () => void;
   setDragOrder: (id: string, order: number) => void;
@@ -46,6 +57,8 @@ interface WritingStore {
 
 export const useWritingStore = create<WritingStore>((set, get) => ({
   currentChapterId: null,
+  chapterEditorMode: "edit",
+  sidebarSyncRequest: null,
   isDragMode: false,
   hasUnsavedDragChanges: false,
   sidebarOpen: false,
@@ -57,6 +70,18 @@ export const useWritingStore = create<WritingStore>((set, get) => ({
   originalOrder: {},
 
   setCurrentChapter: (id) => set({ currentChapterId: id }),
+
+  setChapterEditorMode: (mode) => set({ chapterEditorMode: mode }),
+
+  requestSidebarSyncToChapter: (chapterId) => {
+    sidebarSyncSequence += 1;
+    set({
+      sidebarSyncRequest: {
+        key: `reading-sync:${chapterId}:${sidebarSyncSequence}`,
+        chapterId,
+      },
+    });
+  },
 
   enterDragMode: (chapters) => {
     const orderMap: Record<string, number> = {};

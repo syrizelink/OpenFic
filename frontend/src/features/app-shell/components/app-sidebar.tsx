@@ -314,7 +314,7 @@ export function AppSidebar({ appearance, themeMode, onToggleTheme }: AppSidebarP
             backdropFilter: "blur(12px)",
             zIndex: 100,
             overflow: "hidden",
-            boxShadow: isMobile ? "var(--shadow-5)" : undefined,
+            boxShadow: isMobile && isSidebarOpen ? "var(--shadow-5)" : undefined,
             clipPath: isMobile ? "inset(0 -64px 0 0)" : undefined,
           }}
         >
