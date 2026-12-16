@@ -359,6 +359,12 @@ async def test_batch_get_chapters_preserves_order_and_scopes_to_project(
     assert [item["id"] for item in data] == [ch2["id"], ch1["id"]]
     assert [item["content"] for item in data] == ["内容二", "内容一"]
 
+    missing_project_response = await client.post(
+        "/api/v1/projects/nonexistent-project/chapters/batch-get",
+        json={"chapter_ids": [ch1["id"]]},
+    )
+    assert missing_project_response.status_code == 404
+
 
 @pytest.mark.asyncio
 async def test_batch_delete_is_atomic_and_updates_orders_and_stats(client: AsyncClient) -> None:

@@ -51,6 +51,7 @@ import { useUpdateChapter } from "../hooks/use-chapters";
 import {
   shouldShowWritingEditorLoading,
   useWritingEditorEntity,
+  type WritingEditorEntityResult,
 } from "../hooks/use-writing-editor-entity";
 import {
   useWritingWorkingCopy,
@@ -119,7 +120,7 @@ function getLineNumberDigits(lineCount: number): number {
 
 interface ChapterEditorProps {
   chapterId: string | null;
-  initialChapter?: Chapter | null;
+  initialChapterData?: WritingEditorEntityResult<Chapter> | null;
   onCloseTab?: () => void;
   scrollTop?: number;
   onChapterUpdate?: (chapter: Chapter) => void;
@@ -1008,7 +1009,9 @@ function ChapterEditorContent({
         void handleSave(false);
       }
 
-      const liveContent = editor ? htmlToNewlines(editor.getHTML()) : latestDraftRef.current.content;
+      const liveContent = editor
+        ? htmlToNewlines(editor.getHTML())
+        : latestDraftRef.current.content;
       onEnterReadMode({
         chapter: {
           ...chapter,
@@ -1166,7 +1169,7 @@ function ChapterEditorLoading() {
 
 export function ChapterEditor({
   chapterId,
-  initialChapter = null,
+  initialChapterData = null,
   onCloseTab,
   scrollTop = 0,
   onChapterUpdate,
@@ -1183,7 +1186,7 @@ export function ChapterEditor({
     type: "chapter",
     entityId: chapterId,
     fetchEntity: fetchChapter,
-    initialEntity: initialChapter,
+    initialData: initialChapterData,
     retry: (failureCount, error) =>
       !(isAxiosError(error) && error.response?.status === 404) && failureCount < 1,
   });
@@ -1366,7 +1369,10 @@ function ChapterEditorConnectingPreview({
 }) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const paragraphs = useMemo(() => (chapter.content ? chapter.content.split("\n") : []), [chapter.content]);
+  const paragraphs = useMemo(
+    () => (chapter.content ? chapter.content.split("\n") : []),
+    [chapter.content],
+  );
 
   useLayoutEffect(() => {
     const container = scrollRef.current;

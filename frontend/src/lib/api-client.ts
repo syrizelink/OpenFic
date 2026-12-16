@@ -1009,13 +1009,19 @@ export async function fetchChaptersBatch(
     );
     return (response.data ?? []).map(transformChapter);
   } catch (error) {
-    if (axios.isAxiosError(error) && (error.response?.status === 404 || error.response?.status === 405)) {
+    if (
+      axios.isAxiosError(error) &&
+      (error.response?.status === 404 || error.response?.status === 405)
+    ) {
       const results = await Promise.all(
         chapterIds.map(async (id) => {
           try {
             const res = await apiClient.get(`/chapters/${id}`, { signal });
             return transformChapter(res.data);
-          } catch {
+          } catch (err) {
+            if (signal?.aborted || axios.isCancel(err)) {
+              throw err;
+            }
             return null;
           }
         }),

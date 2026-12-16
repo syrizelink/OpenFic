@@ -9,15 +9,11 @@ import {
 import { resolveWritingWorkingCopy } from "../lib/writing-working-copy";
 import type { WritingDraft } from "./use-writing-working-copy";
 
-export async function loadWritingEditorEntity<TEntity extends WritingEditorEntity>(
+export async function resolveWritingEditorEntityFromSnapshot<TEntity extends WritingEditorEntity>(
   type: WritingWorkingCopyType,
-  entityId: string,
-  fetchEntity: (entityId: string) => Promise<TEntity>,
+  entity: TEntity,
 ): Promise<WritingEditorEntityResult<TEntity>> {
-  const [entity, workingCopy] = await Promise.all([
-    fetchEntity(entityId),
-    getWritingWorkingCopy(type, entityId),
-  ]);
+  const workingCopy = await getWritingWorkingCopy(type, entity.id);
   const resolved = resolveWritingWorkingCopy(entity, workingCopy);
 
   if (resolved.shouldDelete) {
@@ -35,6 +31,15 @@ export async function loadWritingEditorEntity<TEntity extends WritingEditorEntit
   };
 }
 
+export async function loadWritingEditorEntity<TEntity extends WritingEditorEntity>(
+  type: WritingWorkingCopyType,
+  entityId: string,
+  fetchEntity: (entityId: string) => Promise<TEntity>,
+): Promise<WritingEditorEntityResult<TEntity>> {
+  const entity = await fetchEntity(entityId);
+  return resolveWritingEditorEntityFromSnapshot(type, entity);
+}
+
 interface WritingEditorEntity {
   id: string;
   title: string;
@@ -42,7 +47,7 @@ interface WritingEditorEntity {
   updatedAt: string;
 }
 
-interface WritingEditorEntityResult<TEntity> {
+export interface WritingEditorEntityResult<TEntity> {
   entity: TEntity;
   draft: WritingDraft;
   draftUpdatedAt: Date;
@@ -53,7 +58,7 @@ interface UseWritingEditorEntityOptions<TEntity extends WritingEditorEntity> {
   type: WritingWorkingCopyType;
   entityId: string | null;
   fetchEntity: (entityId: string) => Promise<TEntity>;
-  initialEntity?: TEntity | null;
+  initialData?: WritingEditorEntityResult<TEntity> | null;
   retry?: UseQueryOptions<WritingEditorEntityResult<TEntity>>["retry"];
 }
 
@@ -77,11 +82,11 @@ export function useWritingEditorEntity<TEntity extends WritingEditorEntity>({
   type,
   entityId,
   fetchEntity,
-  initialEntity,
+  initialData,
   retry,
 }: UseWritingEditorEntityOptions<TEntity>) {
-  const matchedInitialEntity =
-    initialEntity && entityId && initialEntity.id === entityId ? initialEntity : null;
+  const matchedInitialData =
+    initialData && entityId && initialData.entity.id === entityId ? initialData : null;
 
   return useQuery<WritingEditorEntityResult<TEntity>>({
     queryKey: ["writing-editor", type, entityId],
@@ -90,17 +95,9 @@ export function useWritingEditorEntity<TEntity extends WritingEditorEntity>({
     staleTime: 0,
     gcTime: 0,
     refetchOnMount: "always",
-    ...(matchedInitialEntity
+    ...(matchedInitialData
       ? {
-          initialData: {
-            entity: matchedInitialEntity,
-            draft: {
-              title: matchedInitialEntity.title,
-              content: matchedInitialEntity.content,
-            },
-            draftUpdatedAt: new Date(matchedInitialEntity.updatedAt),
-            isWorkingCopyRecovered: false,
-          },
+          initialData: matchedInitialData,
           initialDataUpdatedAt: 0,
         }
       : {}),

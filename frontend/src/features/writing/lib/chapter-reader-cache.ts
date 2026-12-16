@@ -4,6 +4,7 @@ import { fetchChaptersBatch } from "@/lib/api-client";
 import type { Chapter, ChapterListItem } from "@/lib/chapter.types";
 
 const MAX_CACHED_CHAPTERS = 80;
+const QUERY_HYDRATE_MAX_AGE_MS = 2 * 60 * 1000;
 const PRELOAD_BEHIND = 2;
 const PRELOAD_AHEAD = 4;
 const BATCH_CHUNK_SIZE = 12;
@@ -85,8 +86,7 @@ export function resolveViewportChapter(
   if (!chapterId) return null;
 
   const chapterMeta = chaptersById.get(chapterId);
-  const title =
-    targetElement.dataset.readerChapterTitle || chapterMeta?.title || "";
+  const title = targetElement.dataset.readerChapterTitle || chapterMeta?.title || "";
   const offsetInChapter = Math.max(0, Math.round(viewportTop - targetRect.top));
 
   return {
@@ -183,13 +183,22 @@ export class ChapterReaderCache {
     }
   }
 
-  private hydrateFromQueryCache(chapterIds: string[], queryClient?: QueryClient): void {
+  private hydrateFromQueryCache(
+    chapterIds: string[],
+    protectedIds: Set<string>,
+    queryClient?: QueryClient,
+  ): void {
     if (!queryClient) return;
+    const now = Date.now();
     for (const id of chapterIds) {
       if (this.entries.get(id)?.status === "loaded") continue;
-      const cached = queryClient.getQueryData<Chapter>(["chapter", id]);
-      if (cached) {
-        this.setLoaded(cached);
+      const state = queryClient.getQueryState<Chapter>(["chapter", id]);
+      if (
+        state?.data &&
+        state.dataUpdatedAt > 0 &&
+        now - state.dataUpdatedAt <= QUERY_HYDRATE_MAX_AGE_MS
+      ) {
+        this.setLoaded(state.data, protectedIds);
       }
     }
   }
@@ -212,7 +221,7 @@ export class ChapterReaderCache {
     const windowIds = orderedChapterIds.slice(preloadStart, preloadEnd + 1);
     const windowSet = new Set(windowIds);
 
-    this.hydrateFromQueryCache(windowIds, options?.queryClient);
+    this.hydrateFromQueryCache(windowIds, windowSet, options?.queryClient);
 
     // Touch LRU for already-loaded chapters in the active window.
     for (const id of windowIds) {
@@ -221,8 +230,9 @@ export class ChapterReaderCache {
       }
     }
 
-    // Abort stale in-flight batches that no longer overlap the active window at all.
-    for (const [controller, batchIds] of this.activeControllers.entries()) {
+    // Abort stale in-flight batches that no longer overlap the active window at all,
+    // and immediately release their IDs so a quick scroll-back can re-fetch them.
+    for (const [controller, batchIds] of [...this.activeControllers.entries()]) {
       let overlaps = false;
       for (const id of batchIds) {
         if (windowSet.has(id)) {
@@ -231,6 +241,13 @@ export class ChapterReaderCache {
         }
       }
       if (!overlaps) {
+        this.activeControllers.delete(controller);
+        for (const id of batchIds) {
+          this.inFlight.delete(id);
+          if (this.entries.get(id)?.status === "loading") {
+            this.entries.set(id, IDLE_ENTRY);
+          }
+        }
         controller.abort();
       }
     }
@@ -315,13 +332,34 @@ export class ChapterReaderCache {
 
     try {
       const chapters = await fetchChaptersBatch(projectId, chapterIds, controller.signal);
-      if (this.disposed || this.generation !== requestGeneration) return;
+      if (
+        this.disposed ||
+        this.generation !== requestGeneration ||
+        !this.activeControllers.has(controller)
+      ) {
+        return;
+      }
 
       const returnedIds = new Set<string>();
       for (const chapter of chapters) {
         returnedIds.add(chapter.id);
-        this.setLoaded(chapter, protectedIds);
-        queryClient?.setQueryData(["chapter", chapter.id], chapter);
+        const existingLocal = this.entries.get(chapter.id)?.chapter;
+        const existingQuery = queryClient?.getQueryData<Chapter>(["chapter", chapter.id]);
+        const incomingTime = Date.parse(chapter.updatedAt);
+        const localTime = existingLocal ? Date.parse(existingLocal.updatedAt) : Number.NaN;
+        const queryTime = existingQuery ? Date.parse(existingQuery.updatedAt) : Number.NaN;
+
+        const isOlderThanLocal =
+          Number.isFinite(incomingTime) && Number.isFinite(localTime) && incomingTime < localTime;
+        const isOlderThanQuery =
+          Number.isFinite(incomingTime) && Number.isFinite(queryTime) && incomingTime < queryTime;
+
+        if (!isOlderThanLocal) {
+          this.setLoaded(chapter, protectedIds);
+        }
+        if (!isOlderThanQuery) {
+          queryClient?.setQueryData(["chapter", chapter.id], chapter);
+        }
       }
 
       for (const id of chapterIds) {
@@ -331,7 +369,13 @@ export class ChapterReaderCache {
         }
       }
     } catch {
-      if (this.disposed || this.generation !== requestGeneration) return;
+      if (
+        this.disposed ||
+        this.generation !== requestGeneration ||
+        !this.activeControllers.has(controller)
+      ) {
+        return;
+      }
       const wasAborted = controller.signal.aborted;
       for (const id of chapterIds) {
         if (this.entries.get(id)?.status !== "loaded") {
@@ -340,7 +384,7 @@ export class ChapterReaderCache {
         }
       }
     } finally {
-      if (this.generation === requestGeneration) {
+      if (this.generation === requestGeneration && this.activeControllers.has(controller)) {
         this.activeControllers.delete(controller);
         for (const id of chapterIds) {
           this.inFlight.delete(id);

@@ -12,12 +12,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Virtuoso,
-  type ListRange,
-  type ScrollerProps,
-  type VirtuosoHandle,
-} from "react-virtuoso";
+import { Virtuoso, type ListRange, type ScrollerProps, type VirtuosoHandle } from "react-virtuoso";
 
 import { EditorStatusBar } from "@/components/editor-status-bar";
 import { useScrollbarAutoHide } from "@/hooks/use-scrollbar-auto-hide";
@@ -30,6 +25,7 @@ import {
   type ViewportChapterMatch,
 } from "../lib/chapter-reader-cache";
 import { useWritingStore } from "../store/use-writing-store";
+
 import "./chapter-reader.css";
 
 const SIDEBAR_SCROLL_SETTLE_MS = 180;
@@ -129,10 +125,7 @@ const ChapterReaderItem = memo(function ChapterReaderItem({
 }: ChapterReaderItemProps) {
   const { t } = useTranslation();
   const entry = useSyncExternalStore(
-    useCallback(
-      (listener) => cache.subscribe(chapterMeta.id, listener),
-      [cache, chapterMeta.id],
-    ),
+    useCallback((listener) => cache.subscribe(chapterMeta.id, listener), [cache, chapterMeta.id]),
     useCallback(() => cache.getSnapshot(chapterMeta.id), [cache, chapterMeta.id]),
   );
 
@@ -148,9 +141,7 @@ const ChapterReaderItem = memo(function ChapterReaderItem({
       data-reader-chapter-id={chapterMeta.id}
       data-reader-chapter-title={displayTitle}
     >
-      <h1 className="chapter-reader-title">
-        {displayTitle || t("writing.untitledChapter")}
-      </h1>
+      <h1 className="chapter-reader-title">{displayTitle || t("writing.untitledChapter")}</h1>
 
       {entry.status === "loaded" && entry.chapter ? (
         <div className="chapter-reader-body">
@@ -268,10 +259,7 @@ export function ChapterReader({
   const lastHandledJumpSeqRef = useRef<number>(jumpRequest?.sequence ?? 0);
 
   const chapterIds = useMemo(() => chapters.map((c) => c.id), [chapters]);
-  const chaptersById = useMemo(
-    () => new Map(chapters.map((c) => [c.id, c])),
-    [chapters],
-  );
+  const chaptersById = useMemo(() => new Map(chapters.map((c) => [c.id, c])), [chapters]);
   const chapterIndexById = useMemo(
     () => new Map(chapters.map((c, index) => [c.id, index])),
     [chapters],
@@ -388,7 +376,15 @@ export function ChapterReader({
     };
 
     readyPollRafRef.current = window.requestAnimationFrame(verifyAligned);
-  }, [cancelReadyPoll, chapters, initialChapterId, initialIndex, initialOffsetInChapter, isPreloading, onReady]);
+  }, [
+    cancelReadyPoll,
+    chapters,
+    initialChapterId,
+    initialIndex,
+    initialOffsetInChapter,
+    isPreloading,
+    onReady,
+  ]);
 
   useEffect(() => {
     if (chapterIds.length === 0) return;
@@ -530,10 +526,10 @@ export function ChapterReader({
   // Handle sidebar click jump requests while staying in reading mode.
   useEffect(() => {
     if (!jumpRequest || jumpRequest.sequence === lastHandledJumpSeqRef.current) return;
-    lastHandledJumpSeqRef.current = jumpRequest.sequence;
 
     const targetIndex = chapterIndexById.get(jumpRequest.chapterId);
     if (targetIndex === undefined) return;
+    lastHandledJumpSeqRef.current = jumpRequest.sequence;
 
     suppressScrollSpyUntilRef.current = performance.now() + PROGRAMMATIC_SCROLL_SUPPRESS_MS;
     if (sidebarSyncTimerRef.current !== null) {
@@ -555,7 +551,15 @@ export function ChapterReader({
       align: "start",
       behavior: "auto",
     });
-  }, [cache, chapterIds, chapterIndexById, jumpRequest, onActiveChapterChange, projectId, queryClient]);
+  }, [
+    cache,
+    chapterIds,
+    chapterIndexById,
+    jumpRequest,
+    onActiveChapterChange,
+    projectId,
+    queryClient,
+  ]);
 
   const handleRetryChapter = useCallback(
     (chapterId: string) => {
@@ -592,11 +596,7 @@ export function ChapterReader({
   }, [cache, chapters, chaptersById, onExitReadMode, queryClient]);
 
   const renderFooter = useCallback(
-    () => (
-      <div className="chapter-reader-footer">
-        {t("writing.readingModeEnd")}
-      </div>
-    ),
+    () => <div className="chapter-reader-footer">{t("writing.readingModeEnd")}</div>,
     [t],
   );
 
@@ -622,9 +622,7 @@ export function ChapterReader({
   );
 
   return (
-    <div
-      className={`chapter-reader-shell${isMobile ? " chapter-reader-shell--mobile" : ""}`}
-    >
+    <div className={`chapter-reader-shell${isMobile ? " chapter-reader-shell--mobile" : ""}`}>
       <div className="chapter-reader-viewport">
         <Virtuoso
           ref={virtuosoRef}

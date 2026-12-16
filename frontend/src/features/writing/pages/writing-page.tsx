@@ -22,7 +22,6 @@ import { RightSidebarPanel } from "@/features/app-shell/components/right-sidebar
 import type { AssistantSidebarState } from "@/features/assistant";
 import { useMobileSidebarSwipe } from "@/hooks/use-mobile-sidebar-swipe";
 import { usePersistedPanelLayout } from "@/hooks/use-persisted-panel-layout";
-
 import type { Chapter } from "@/lib/chapter.types";
 
 import { ChapterEditor } from "../components/chapter-editor";
@@ -33,6 +32,10 @@ import { PageLoadingOverlay } from "../components/page-loading-overlay";
 import { WritingSidebar } from "../components/writing-sidebar";
 import { useNoteTree } from "../hooks/use-notes";
 import { useVolumeTree } from "../hooks/use-volumes";
+import {
+  resolveWritingEditorEntityFromSnapshot,
+  type WritingEditorEntityResult,
+} from "../hooks/use-writing-editor-entity";
 import { useTabsStore, useActiveTabId, useTabs, useTabsLoaded } from "../store/use-tabs-store";
 import { useWritingStore } from "../store/use-writing-store";
 
@@ -135,7 +138,12 @@ export function WritingPage() {
     scrollTop: number;
     snapshot: Chapter | null;
   } | null>(null);
-  const [editModeSeedChapter, setEditModeSeedChapter] = useState<Chapter | null>(null);
+  const [editModeSeedData, setEditModeSeedData] =
+    useState<WritingEditorEntityResult<Chapter> | null>(null);
+  const activeRefIdRef = useRef<string | null>(activeRefId);
+  activeRefIdRef.current = activeRefId;
+  const activeTypeRef = useRef<"chapter" | "note">(activeType);
+  activeTypeRef.current = activeType;
   const [readerJumpRequest, setReaderJumpRequest] = useState<ChapterReaderJumpRequest | null>(null);
   const readerJumpSequenceRef = useRef(0);
   const [assistantState, setAssistantState] = useState<AssistantSidebarState>({
@@ -205,7 +213,7 @@ export function WritingPage() {
       setReadModeEntry(null);
       pendingReadModeEntryRef.current = null;
       setPendingReadModeEntry(null);
-      setEditModeSeedChapter(null);
+      setEditModeSeedData(null);
       setReaderJumpRequest(null);
       initialChapterNavigationSequenceRef.current += 1;
       setInitialCurrentChapterNavigationKey(
@@ -287,6 +295,10 @@ export function WritingPage() {
         }
         return;
       }
+      if (pendingReadModeEntryRef.current) {
+        pendingReadModeEntryRef.current = null;
+        setPendingReadModeEntry(null);
+      }
       handleSelectItem(chapterId, chapterTitle, "chapter");
     },
     [handleSelectItem, isChapterReadMode, isMobile],
@@ -295,7 +307,7 @@ export function WritingPage() {
   const handleEnterReadMode = useCallback(
     ({ chapter, scrollTop }: { chapter: Chapter; scrollTop: number }) => {
       setHasEditorSelection(false);
-      setEditModeSeedChapter(null);
+      setEditModeSeedData(null);
       const nextPending = { chapterId: chapter.id, scrollTop, snapshot: chapter };
       pendingReadModeEntryRef.current = nextPending;
       setPendingReadModeEntry(nextPending);
@@ -309,13 +321,17 @@ export function WritingPage() {
     if (!pending) return;
     pendingReadModeEntryRef.current = null;
     setPendingReadModeEntry(null);
+    // Abort if the user navigated to a different chapter or note while preloading.
+    if (activeTypeRef.current !== "chapter" || activeRefIdRef.current !== pending.chapterId) {
+      return;
+    }
     setReadModeEntry(pending);
     setCurrentChapter(pending.chapterId);
     setChapterEditorMode("read");
   }, [setChapterEditorMode, setCurrentChapter]);
 
   const handleExitReadMode = useCallback(
-    ({
+    async ({
       chapterId,
       title,
       scrollTop,
@@ -326,7 +342,10 @@ export function WritingPage() {
       scrollTop: number;
       chapter?: Chapter | null;
     }) => {
-      setEditModeSeedChapter(chapter ?? null);
+      const resolvedSeed = chapter
+        ? await resolveWritingEditorEntityFromSnapshot("chapter", chapter)
+        : null;
+      setEditModeSeedData(resolvedSeed);
       replaceActiveChapterTab(chapterId, title, scrollTop);
       setCurrentChapter(chapterId);
       setReadModeEntry(null);
@@ -371,6 +390,10 @@ export function WritingPage() {
 
   const handleNoteSelect = useCallback(
     (noteId: string, noteTitle: string) => {
+      if (pendingReadModeEntryRef.current) {
+        pendingReadModeEntryRef.current = null;
+        setPendingReadModeEntry(null);
+      }
       if (isChapterReadMode) {
         setChapterEditorMode("edit");
         setReadModeEntry(null);
@@ -522,8 +545,8 @@ export function WritingPage() {
                         ) : (
                           <ChapterEditor
                             chapterId={activeRefId}
-                            initialChapter={
-                              editModeSeedChapter?.id === activeRefId ? editModeSeedChapter : null
+                            initialChapterData={
+                              editModeSeedData?.entity.id === activeRefId ? editModeSeedData : null
                             }
                             onCloseTab={
                               activeTabId && !activeTab?.isLocked
@@ -641,9 +664,7 @@ export function WritingPage() {
                       initialChapterId={
                         activeReaderEntry?.chapterId ?? activeRefId ?? allChapters[0].id
                       }
-                      initialOffsetInChapter={
-                        activeReaderEntry?.scrollTop ?? activeEditorScrollTop
-                      }
+                      initialOffsetInChapter={activeReaderEntry?.scrollTop ?? activeEditorScrollTop}
                       initialChapterSnapshot={activeReaderEntry?.snapshot}
                       jumpRequest={readerJumpRequest}
                       isMobile
@@ -672,8 +693,8 @@ export function WritingPage() {
                     ) : (
                       <ChapterEditor
                         chapterId={activeRefId}
-                        initialChapter={
-                          editModeSeedChapter?.id === activeRefId ? editModeSeedChapter : null
+                        initialChapterData={
+                          editModeSeedData?.entity.id === activeRefId ? editModeSeedData : null
                         }
                         onCloseTab={
                           activeTabId && !activeTab?.isLocked
@@ -683,11 +704,11 @@ export function WritingPage() {
                         scrollTop={activeEditorScrollTop}
                         isAgentLocked={isAgentLocked}
                         onScrollPositionChange={handleChapterScrollPositionChange}
-                        onEnterReadMode={
-                          allChapters.length > 0 ? handleEnterReadMode : undefined
-                        }
+                        onEnterReadMode={allChapters.length > 0 ? handleEnterReadMode : undefined}
                         isEnteringReadMode={isEnteringReadMode}
-                        onAddToConversation={isViewingSubagent ? undefined : handleAddToConversation}
+                        onAddToConversation={
+                          isViewingSubagent ? undefined : handleAddToConversation
+                        }
                         onSelectionChange={setHasEditorSelection}
                         addSelectionToConversationRef={addSelectionToConversationRef}
                       />

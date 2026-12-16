@@ -43,8 +43,11 @@ async def batch_get_chapters(
     data: ChapterBatchGet,
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> list[ChapterResponse]:
-    chapters = await chapter_service.get_chapters_by_ids(session, project_id, data.chapter_ids)
-    return [ChapterResponse.model_validate(chapter) for chapter in chapters]
+    try:
+        chapters = await chapter_service.get_chapters_by_ids(session, project_id, data.chapter_ids)
+        return [ChapterResponse.model_validate(chapter) for chapter in chapters]
+    except NotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
 @router.post("/projects/{project_id}/chapters/batch-delete", status_code=204, summary="批量删除章节")
