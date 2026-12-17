@@ -69,7 +69,7 @@ export const RightSidebar = memo(
     const [agentStates, setAgentStates] = useState<Record<string, AssistantSidebarState>>({});
     const [isHydrated, setIsHydrated] = useState(false);
     const agentRefs = useRef(new Map<string, AssistantSidebarHandle>());
-    const pendingMarkup = useRef<string[]>([]);
+    const pendingMarkup = useRef<{ markup: string; position?: "end" | "last-caret" }[]>([]);
     const lastAgentId = useRef(INITIAL_TAB.id);
     const tabsRef = useRef(tabs);
     tabsRef.current = tabs;
@@ -231,7 +231,7 @@ export const RightSidebar = memo(
         if (!isMobile) activateTab(id);
         const agent = agentRefs.current.get(id);
         if (agent) agent.appendToComposer(markup);
-        else pendingMarkup.current.push(markup);
+        else pendingMarkup.current.push({ markup });
       },
       [activateTab, isMobile, openAssistantSidebar, tabs],
     );
@@ -245,6 +245,7 @@ export const RightSidebar = memo(
             tabId: string;
             taskId: string | null;
             markup: string;
+            position?: "end" | "last-caret";
             handled: boolean;
           }>
         ).detail;
@@ -260,7 +261,7 @@ export const RightSidebar = memo(
           return;
         const agent = agentRefs.current.get(detail.tabId);
         if (!agent) return;
-        agent.appendToComposer(detail.markup);
+        agent.appendToComposer(detail.markup, { position: detail.position });
         detail.handled = true;
         lastAgentId.current = detail.tabId;
         if (!isMobile) activateTab(detail.tabId);
@@ -273,7 +274,9 @@ export const RightSidebar = memo(
     useEffect(() => {
       const agent = agentRefs.current.get(visibleTabId);
       if (!agent || pendingMarkup.current.length === 0) return;
-      pendingMarkup.current.splice(0).forEach((markup) => agent.appendToComposer(markup));
+      pendingMarkup.current
+        .splice(0)
+        .forEach(({ markup, position }) => agent.appendToComposer(markup, { position }));
     }, [visibleTabId]);
 
     useEffect(() => {

@@ -62,6 +62,7 @@ import { AgentPendingMessageCard } from "./pending-message-card";
 
 interface AgentInputProps {
   projectId: string;
+  sessionKey?: string;
   value: string;
   attachments: PendingAgentAttachment[];
   modelId: string;
@@ -98,11 +99,13 @@ interface AgentInputProps {
   readOnly?: boolean;
   readOnlyMessage?: ReactNode;
   onUploadAttachments: (files: File[]) => Promise<void>;
+  onComposerActionsReady?: (actions: AgentComposerActions | null) => void;
   [ignoredModeSelectorProp: string]: unknown;
 }
 
 export function AgentInput({
   projectId,
+  sessionKey,
   value,
   attachments,
   modelId,
@@ -138,6 +141,7 @@ export function AgentInput({
   readOnly = false,
   readOnlyMessage,
   onUploadAttachments,
+  onComposerActionsReady,
   voiceScope = projectId,
 }: AgentInputProps) {
   const { t } = useTranslation();
@@ -182,6 +186,10 @@ export function AgentInput({
     null,
   );
   const [composerActions, setComposerActions] = useState<AgentComposerActions | null>(null);
+  useEffect(() => {
+    onComposerActionsReady?.(composerActions);
+    return () => onComposerActionsReady?.(null);
+  }, [composerActions, onComposerActionsReady]);
   const [isAddMenuOpen, setIsAddMenuOpen] = useState(false);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const previousToolbarContentKeyRef = useRef<string | null>(null);
@@ -817,6 +825,7 @@ export function AgentInput({
                   ) : null}
                   <AgentComposerEditor
                     projectId={projectId}
+                    sessionKey={sessionKey}
                     placeholder={getPlaceholder()}
                     value={value}
                     disabled={isComposerLocked}

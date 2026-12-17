@@ -82,6 +82,7 @@ import { buildAgentMessagesFromTaskMessages } from "../lib/task-message-agent-ma
 import { AgentInput, AgentMessages, useAgentSidebar } from "./agent";
 import { ActiveSubagentList } from "./agent/active-subagent-list";
 import { AgentSessionChangesDialog } from "./agent/agent-changes";
+import type { AgentComposerActions } from "./agent/agent-composer-editor";
 import { AgentMessagesLoading } from "./agent/agent-messages";
 import { AgentSpecialPanels } from "./agent/agent-special-panels";
 import { getAgentSpecialPanels } from "./agent/agent-special-panels-state";
@@ -97,8 +98,10 @@ interface AssistantSidebarProps {
   isMobileOverlay?: boolean;
 }
 
+export type AssistantQuotePosition = "end" | "last-caret";
+
 export interface AssistantSidebarHandle {
-  appendToComposer: (markup: string) => void;
+  appendToComposer: (markup: string, options?: { position?: AssistantQuotePosition }) => void;
 }
 
 const ASSISTANT_MODEL_STORAGE_KEY = "openfic.agent.selectedModelId";
@@ -504,13 +507,22 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
     const isToolApprovalBypassEnabled = settings?.agentBypassToolApproval ?? false;
     const agentSidebarRef = useRef<ReturnType<typeof useAgentSidebar> | null>(null);
     const taskLoadGenerationRef = useRef(0);
+    const composerActionsRef = useRef<AgentComposerActions | null>(null);
+    const isViewingSubagentRef = useRef(false);
 
     useImperativeHandle(
       ref,
       () => ({
-        appendToComposer(markup: string) {
+        appendToComposer(markup: string, options?: { position?: AssistantQuotePosition }) {
           if (!markup.trim()) return;
           setView("tasks");
+          if (
+            options?.position === "last-caret" &&
+            !isViewingSubagentRef.current &&
+            composerActionsRef.current?.insertMarkup(markup, "last-caret")
+          ) {
+            return;
+          }
           setInputValue((current) => appendMentionMarkup(current, markup));
         },
       }),
@@ -726,6 +738,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
       [conversationState],
     );
     const isViewingSubagent = currentConversation?.kind === "subagent";
+    isViewingSubagentRef.current = isViewingSubagent;
     const projectedSubagentSpecialPanels = useMemo(() => {
       if (isViewingSubagent) return [];
       const approvalMessages = activeSubagents.reduce<AgentMessage[]>((result, subagent) => {
@@ -1877,6 +1890,10 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
 
             <AgentInput
               voiceScope={`${projectId}:${currentTaskId ?? "new"}:${agentSidebar.sessionId ?? "new"}`}
+              sessionKey={currentTaskId ?? "draft"}
+              onComposerActionsReady={(actions) => {
+                composerActionsRef.current = actions;
+              }}
               specialPanels={
                 isViewingSubagent ? (
                   <AgentSpecialPanels

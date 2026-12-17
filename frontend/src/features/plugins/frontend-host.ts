@@ -109,6 +109,9 @@ export async function frontendCall(
     if (!selectionContext?.target) throw new Error("No matching Agent conversation is available");
     const prompt = params.prompt;
     if (typeof prompt !== "string" || prompt.length > 4000) throw new Error("Invalid quote prompt");
+    const position = params.position;
+    if (position !== undefined && position !== "end" && position !== "last-caret")
+      throw new Error("Invalid quote position");
     const data = {
       pluginId,
       prompt,
@@ -117,7 +120,12 @@ export async function frontendCall(
     };
     const markup = buildSelectionMentionTag(selectionContext.text, data);
     if (markup.length > 48_000) throw new Error("Selection is too large to quote");
-    const detail = { ...selectionContext.target, markup, handled: false };
+    const detail = {
+      ...selectionContext.target,
+      markup,
+      position: position ?? "end",
+      handled: false,
+    };
     window.dispatchEvent(new CustomEvent("openfic:assistant-quote", { detail }));
     if (!detail.handled) throw new Error("The selected Agent conversation is no longer available");
     return null;

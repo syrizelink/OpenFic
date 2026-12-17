@@ -2356,6 +2356,7 @@ export interface Store {
 }
 export interface SelectionPosition { line: number; column: number; }
 export interface SelectionRange { start: SelectionPosition; end: SelectionPosition; characterCount: number; }
+export interface AssistantQuoteParams { prompt: string; position?: "end" | "last-caret"; }
 export interface EditorSnapshot {
   kind: "chapter" | "note"; id: string; projectId: string; title: string; content: string;
   selection: { from: number; to: number; text: string; start: SelectionPosition; end: SelectionPosition; characterCount: number }; locked: boolean;
