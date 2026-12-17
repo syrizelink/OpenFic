@@ -1,3 +1,11 @@
+import {
+  computePlainTextSelectionRange,
+  type EditorSelectionRange,
+  type SelectionPosition,
+} from "@/lib/editor-selection-range";
+
+export type { EditorSelectionRange, SelectionPosition };
+
 export type SelectionAgentMessageRole = "user" | "assistant" | "tool" | "system";
 
 export interface SelectionAgentSubagentInfo {
@@ -19,7 +27,24 @@ export interface SelectionSnapshot {
     subagent?: SelectionAgentSubagentInfo;
   };
   bounds: { x: number; y: number; width: number; height: number };
+  range?: EditorSelectionRange;
   target?: { projectId: string; tabId: string; taskId: string | null };
+}
+
+type SelectionRangeProvider = (domRange: Range) => EditorSelectionRange | null;
+
+const selectionRangeProviders = new WeakMap<HTMLElement, SelectionRangeProvider>();
+
+export function registerSelectionRangeProvider(
+  element: HTMLElement,
+  provider: SelectionRangeProvider,
+): () => void {
+  selectionRangeProviders.set(element, provider);
+  return () => {
+    if (selectionRangeProviders.get(element) === provider) {
+      selectionRangeProviders.delete(element);
+    }
+  };
 }
 
 const VALID_AGENT_ROLES = new Set<SelectionAgentMessageRole>([
@@ -63,6 +88,7 @@ function buildSelectionSnapshot(
   source: HTMLElement,
   text: string,
   bounds: { x: number; y: number; width: number; height: number },
+  range?: EditorSelectionRange | null,
 ): SelectionSnapshot | null {
   const kind = source.dataset.pluginSelectionSource as SelectionSnapshot["source"]["kind"];
   if (
@@ -86,6 +112,7 @@ function buildSelectionSnapshot(
       ...(kind === "agent-message" ? readAgentMessageMetadata(source) : {}),
     },
     bounds,
+    ...(range ? { range } : {}),
     ...(targetProject &&
     targetTab &&
     (kind !== "world-info" || source.dataset.pluginSelectionProject) &&
@@ -117,12 +144,18 @@ export function readSelection(): SelectionSnapshot | null {
       if (source) {
         const text = activeElement.value.slice(start, end);
         const rect = activeElement.getBoundingClientRect();
-        return buildSelectionSnapshot(source, text, {
-          x: rect.x,
-          y: rect.y,
-          width: rect.width,
-          height: rect.height,
-        });
+        const selectionRange = computePlainTextSelectionRange(activeElement.value, start, end);
+        return buildSelectionSnapshot(
+          source,
+          text,
+          {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+          },
+          selectionRange,
+        );
       }
     }
   }
@@ -139,10 +172,16 @@ export function readSelection(): SelectionSnapshot | null {
   const source = start?.closest<HTMLElement>("[data-plugin-selection-source]");
   if (!source || source !== end?.closest("[data-plugin-selection-source]")) return null;
   const bounds = range.getBoundingClientRect();
-  return buildSelectionSnapshot(source, selection.toString(), {
-    x: bounds.x,
-    y: bounds.y,
-    width: bounds.width,
-    height: bounds.height,
-  });
+  const selectionRange = selectionRangeProviders.get(source)?.(range) ?? null;
+  return buildSelectionSnapshot(
+    source,
+    selection.toString(),
+    {
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+    },
+    selectionRange,
+  );
 }

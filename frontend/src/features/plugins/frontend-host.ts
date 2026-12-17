@@ -1,5 +1,6 @@
 import { buildSelectionMentionTag } from "@/features/assistant/lib/mention-text";
 import { apiClient } from "@/lib/api-client";
+import type { EditorSelectionRange } from "@/lib/editor-selection-range";
 import type { MarkdownEditorMode } from "@/stores";
 
 import type { SelectionSnapshot } from "./selection";
@@ -10,7 +11,11 @@ export interface EditorSnapshot {
   projectId: string;
   title: string;
   content: string;
-  selection: { from: number; to: number; text: string };
+  selection: {
+    from: number;
+    to: number;
+    text: string;
+  } & EditorSelectionRange;
   locked: boolean;
   mode?: MarkdownEditorMode;
 }

@@ -28,8 +28,13 @@ import {
   mentionTextToHtml,
   parseAssistantMarkup,
 } from "@/features/assistant/lib/mention-text";
+import { registerSelectionRangeProvider } from "@/features/plugins/selection";
 import { fetchQuickPrompts, searchCommands, searchMentionCandidates } from "@/lib/api-client";
 import type { AssistantCommandCandidate } from "@/lib/command.types";
+import {
+  computeProseMirrorTextSelectionRange,
+  resolveEditorPositionsFromDomRange,
+} from "@/lib/editor-selection-range";
 
 import type { AgentInputHistoryDirection } from "../../lib/agent-input-history-state";
 import { CommandNode } from "./extensions/command-node";
@@ -206,6 +211,7 @@ export function AgentComposerEditor({
   onSubmit,
   onHistoryNavigate,
 }: AgentComposerEditorProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const isApplyingExternalValueRef = useRef(false);
   const lastEditorValueRef = useRef(value);
   const [initialContent] = useState(() => mentionTextToHtml(value));
@@ -590,8 +596,29 @@ export function AgentComposerEditor({
     [onMentionSuggestionsChange],
   );
 
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || !editor) return;
+    return registerSelectionRangeProvider(container, (domRange) => {
+      if (editor.isDestroyed) return null;
+      const { from, to } = resolveEditorPositionsFromDomRange(editor, domRange);
+      return computeProseMirrorTextSelectionRange(editor.state.doc, from, to, (node) => {
+        if (node.type.name === "assistantMention") {
+          return String(node.attrs.mentionLabel || node.attrs.mentionRaw || "");
+        }
+        if (node.type.name === "assistantCommand") {
+          return String(
+            node.attrs.commandLabel || node.attrs.commandName || node.attrs.commandRaw || "",
+          );
+        }
+        return node.textContent ?? "";
+      });
+    });
+  }, [editor]);
+
   return (
     <div
+      ref={containerRef}
       className="agent-composer-editor"
       data-plugin-selection-source="agent-input"
       data-plugin-selection-project={projectId}

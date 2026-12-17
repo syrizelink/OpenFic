@@ -29,6 +29,7 @@ import {
   publishLocalEvent,
   hasEditorEventConsumers,
 } from "@/features/plugins/frontend-host";
+import { registerSelectionRangeProvider } from "@/features/plugins/selection";
 import { fetchSettings } from "@/features/settings/lib/settings-api";
 import { useCollaborationScrollAnchor } from "@/hooks/use-collaboration-scroll-anchor";
 import { useScrollbarAutoHide } from "@/hooks/use-scrollbar-auto-hide";
@@ -39,6 +40,10 @@ import {
   MAX_EDITOR_CONTENT_CHARACTERS,
   MAX_EDITOR_CONTENT_LINES,
 } from "@/lib/editor-content-limits";
+import {
+  computeProseMirrorTextSelectionRange,
+  resolveEditorPositionsFromDomRange,
+} from "@/lib/editor-selection-range";
 import { htmlToNewlines, newlinesToHtml } from "@/lib/html-utils";
 import { createToastThrottler } from "@/lib/ui-utils";
 
@@ -614,24 +619,35 @@ function ChapterEditorContent({
   }, [title]);
 
   useEffect(() => {
-    if (!editor) return;
-    const read = () => ({
-      kind: "chapter" as const,
-      id: chapter.id,
-      projectId: chapter.projectId,
-      title: titleRef.current,
-      content: editor.getText({ blockSeparator: "\n" }),
-      locked: isEditorLocked,
-      selection: {
-        from: editor.state.selection.from,
-        to: editor.state.selection.to,
-        text: editor.state.doc.textBetween(
-          editor.state.selection.from,
-          editor.state.selection.to,
-          "\n",
-        ),
-      },
+    const container = editorContentRef.current;
+    if (!container || !editor) return;
+    return registerSelectionRangeProvider(container, (domRange) => {
+      if (editor.isDestroyed) return null;
+      const { from, to } = resolveEditorPositionsFromDomRange(editor, domRange);
+      return computeProseMirrorTextSelectionRange(editor.state.doc, from, to);
     });
+  }, [editor]);
+
+  useEffect(() => {
+    if (!editor) return;
+    const read = () => {
+      const { from, to } = editor.state.selection;
+      const range = computeProseMirrorTextSelectionRange(editor.state.doc, from, to);
+      return {
+        kind: "chapter" as const,
+        id: chapter.id,
+        projectId: chapter.projectId,
+        title: titleRef.current,
+        content: editor.getText({ blockSeparator: "\n" }),
+        locked: isEditorLocked,
+        selection: {
+          from,
+          to,
+          text: editor.state.doc.textBetween(from, to, "\n"),
+          ...range,
+        },
+      };
+    };
     const dispose = registerPluginEditor({
       read,
       run: async (action, params) => {

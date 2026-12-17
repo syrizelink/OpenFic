@@ -1,0 +1,1196 @@
+import type { MarkdownManager } from "@tiptap/markdown";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import type { Editor } from "@tiptap/react";
+
+import { resolveMarkdownDocLineNumbers } from "@/components/markdown-line-numbers";
+
+export interface SelectionPosition {
+  line: number;
+  column: number;
+}
+
+export interface EditorSelectionRange {
+  start: SelectionPosition;
+  end: SelectionPosition;
+  characterCount: number;
+}
+
+interface MarkdownLexerToken {
+  type: string;
+  raw?: string;
+  text?: string;
+  tokens?: MarkdownLexerToken[];
+}
+
+interface InlineWrapper {
+  openStart: number;
+  innerStart: number;
+  innerEnd: number;
+  closeEnd: number;
+  visStart: number;
+  visEnd: number;
+  children: InlineSpan[];
+}
+
+interface InlineLeaf {
+  srcStart: number;
+  srcEnd: number;
+  visStart: number;
+  visEnd: number;
+}
+
+type InlineSpan = { kind: "wrapper"; wrapper: InlineWrapper } | { kind: "leaf"; leaf: InlineLeaf };
+
+interface BlockAncestryContext {
+  blockquoteDepth: number;
+  listDepth: number;
+  isFirstLineOfListItem: boolean;
+  isTaskItem: boolean;
+  isHeading: boolean;
+  isFootnoteDef: boolean;
+}
+
+interface LocatedMarkdownPos {
+  logicalLineIndex: number;
+  kind: "textblock" | "code" | "hr" | "table";
+  plainOffset: number;
+  cellIndex?: number;
+  isAfterNode?: boolean;
+  isIndentedCodeLine?: boolean;
+  isFirstLineOfBlock: boolean;
+  ancestry: BlockAncestryContext;
+  marksAtPos: readonly string[];
+}
+
+export function resolveEditorPositionsFromDomRange(
+  editor: Editor,
+  domRange: Range,
+): { from: number; to: number } {
+  try {
+    const view = editor.view;
+    if (view.dom.contains(domRange.startContainer) && view.dom.contains(domRange.endContainer)) {
+      const startPos = view.posAtDOM(domRange.startContainer, domRange.startOffset);
+      const endPos = view.posAtDOM(domRange.endContainer, domRange.endOffset);
+      return {
+        from: Math.min(startPos, endPos),
+        to: Math.max(startPos, endPos),
+      };
+    }
+  } catch {
+    // Fall back to editor selection state when DOM nodes cannot map directly.
+  }
+  const { from, to } = editor.state.selection;
+  return { from: Math.min(from, to), to: Math.max(from, to) };
+}
+
+export function countCharacters(text: string): number {
+  return Array.from(text).length;
+}
+
+export function computePositionAtTextOffset(text: string, offset: number): SelectionPosition {
+  const clamped = Math.max(0, Math.min(offset, text.length));
+  const before = text.slice(0, clamped).replace(/\r\n?/g, "\n");
+  const lastNewline = before.lastIndexOf("\n");
+  if (lastNewline === -1) {
+    return {
+      line: 1,
+      column: countCharacters(before) + 1,
+    };
+  }
+  let line = 1;
+  for (let index = 0; index <= lastNewline; index += 1) {
+    if (before.charCodeAt(index) === 10) line += 1;
+  }
+  return {
+    line,
+    column: countCharacters(before.slice(lastNewline + 1)) + 1,
+  };
+}
+
+export function computePlainTextSelectionRange(
+  content: string,
+  from: number,
+  to: number,
+): EditorSelectionRange {
+  const startOffset = Math.max(0, Math.min(from, to, content.length));
+  const endOffset = Math.max(startOffset, Math.min(Math.max(from, to), content.length));
+  const selected = content.slice(startOffset, endOffset).replace(/\r\n?/g, "\n");
+
+  return {
+    start: computePositionAtTextOffset(content, startOffset),
+    end: computePositionAtTextOffset(content, endOffset),
+    characterCount: countCharacters(selected),
+  };
+}
+
+function getInlineNodeText(
+  node: ProseMirrorNode,
+  resolveLeafText?: (node: ProseMirrorNode) => string,
+): string {
+  if (node.type.name === "hardBreak") return "\n";
+  if (resolveLeafText) return resolveLeafText(node);
+  if (node.type.name === "footnoteReference") {
+    return (node.textContent || String(node.attrs?.label ?? "1")).trim() || "1";
+  }
+  return node.textContent ?? "";
+}
+
+function getProseMirrorTextBeforePos(
+  doc: ProseMirrorNode,
+  pos: number,
+  resolveLeafText?: (node: ProseMirrorNode) => string,
+): string {
+  const clampedPos = Math.max(0, Math.min(pos, doc.content.size));
+  let result = "";
+  let blockOffset = 0;
+
+  for (let blockIndex = 0; blockIndex < doc.childCount; blockIndex += 1) {
+    const block = doc.child(blockIndex);
+    const blockStart = blockOffset;
+    const blockEnd = blockStart + block.nodeSize;
+
+    if (clampedPos <= blockStart) break;
+    if (blockIndex > 0 && clampedPos >= blockStart + 1) {
+      result += "\n";
+    }
+
+    if (block.isLeaf) {
+      if (clampedPos >= blockEnd) {
+        result += getInlineNodeText(block, resolveLeafText);
+      }
+      blockOffset = blockEnd;
+      continue;
+    }
+
+    const contentStart = blockStart + 1;
+    const contentLimit = Math.min(clampedPos, blockEnd - 1);
+    if (contentLimit > contentStart) {
+      let inlineOffset = contentStart;
+      block.forEach((child) => {
+        if (inlineOffset >= contentLimit) return;
+        const childStart = inlineOffset;
+        const childEnd = childStart + child.nodeSize;
+
+        if (child.isText) {
+          const text = child.text ?? "";
+          result += text.slice(0, Math.max(0, Math.min(contentLimit, childEnd) - childStart));
+        } else if (child.type.name === "hardBreak") {
+          if (contentLimit >= childEnd) result += "\n";
+        } else if (child.isLeaf) {
+          if (contentLimit >= childEnd) {
+            result += getInlineNodeText(child, resolveLeafText);
+          }
+        } else if (contentLimit > childStart) {
+          result += child.textBetween(
+            0,
+            Math.min(contentLimit - childStart - 1, child.content.size),
+            "\n",
+            (leaf) => getInlineNodeText(leaf, resolveLeafText),
+          );
+        }
+
+        inlineOffset = childEnd;
+      });
+    }
+
+    if (clampedPos < blockEnd) break;
+    blockOffset = blockEnd;
+  }
+
+  return result;
+}
+
+export function computeProseMirrorTextSelectionRange(
+  doc: ProseMirrorNode,
+  from: number,
+  to: number,
+  resolveLeafText?: (node: ProseMirrorNode) => string,
+): EditorSelectionRange {
+  const startPos = Math.max(0, Math.min(from, to, doc.content.size));
+  const endPos = Math.max(startPos, Math.min(Math.max(from, to), doc.content.size));
+  const textBeforeStart = getProseMirrorTextBeforePos(doc, startPos, resolveLeafText);
+  const textBeforeEnd = getProseMirrorTextBeforePos(doc, endPos, resolveLeafText);
+  const selectedText = textBeforeEnd.slice(textBeforeStart.length);
+
+  return {
+    start: computePositionAtTextOffset(textBeforeStart, textBeforeStart.length),
+    end: computePositionAtTextOffset(textBeforeEnd, textBeforeEnd.length),
+    characterCount: countCharacters(selectedText),
+  };
+}
+
+function countHardBreaks(node: ProseMirrorNode): number {
+  let count = 0;
+  node.forEach((child) => {
+    if (child.type.name === "hardBreak") count += 1;
+  });
+  return count;
+}
+
+function locateTextblockPos(
+  node: ProseMirrorNode,
+  nodePos: number,
+  pos: number,
+  startLogicalLine: number,
+  ancestry: BlockAncestryContext,
+): LocatedMarkdownPos {
+  let subLine = 0;
+  let plainOffset = 0;
+  let inlinePos = nodePos + 1;
+
+  for (let index = 0; index < node.childCount; index += 1) {
+    const child = node.child(index);
+    const childStart = inlinePos;
+    const childEnd = childStart + child.nodeSize;
+
+    if (child.type.name === "hardBreak") {
+      if (pos <= childStart) {
+        return {
+          logicalLineIndex: startLogicalLine + subLine,
+          kind: "textblock",
+          plainOffset,
+          isFirstLineOfBlock: subLine === 0,
+          ancestry,
+          marksAtPos: child.marks.map((m) => m.type.name),
+        };
+      }
+      subLine += 1;
+      plainOffset = 0;
+      if (pos <= childEnd) {
+        return {
+          logicalLineIndex: startLogicalLine + subLine,
+          kind: "textblock",
+          plainOffset: 0,
+          isFirstLineOfBlock: false,
+          ancestry,
+          marksAtPos: [],
+        };
+      }
+      inlinePos = childEnd;
+      continue;
+    }
+
+    if (child.isText) {
+      const text = child.text ?? "";
+      if (pos <= childEnd) {
+        const localChars = countCharacters(text.slice(0, Math.max(0, pos - childStart)));
+        return {
+          logicalLineIndex: startLogicalLine + subLine,
+          kind: "textblock",
+          plainOffset: plainOffset + localChars,
+          isFirstLineOfBlock: subLine === 0,
+          ancestry,
+          marksAtPos: child.marks.map((m) => m.type.name),
+        };
+      }
+      plainOffset += countCharacters(text);
+      inlinePos = childEnd;
+      continue;
+    }
+
+    const atomText = getInlineNodeText(child);
+    const atomChars = countCharacters(atomText);
+    if (pos <= childStart) {
+      return {
+        logicalLineIndex: startLogicalLine + subLine,
+        kind: "textblock",
+        plainOffset,
+        isFirstLineOfBlock: subLine === 0,
+        ancestry,
+        marksAtPos: child.marks.map((m) => m.type.name),
+      };
+    }
+    plainOffset += atomChars;
+    if (pos <= childEnd) {
+      return {
+        logicalLineIndex: startLogicalLine + subLine,
+        kind: "textblock",
+        plainOffset,
+        isFirstLineOfBlock: subLine === 0,
+        ancestry,
+        marksAtPos: child.marks.map((m) => m.type.name),
+      };
+    }
+    inlinePos = childEnd;
+  }
+
+  return {
+    logicalLineIndex: startLogicalLine + subLine,
+    kind: "textblock",
+    plainOffset,
+    isFirstLineOfBlock: subLine === 0,
+    ancestry,
+    marksAtPos: [],
+  };
+}
+
+function locatePosInNode(
+  node: ProseMirrorNode,
+  nodePos: number,
+  pos: number,
+  logicalLineCursor: { value: number },
+  ancestry: BlockAncestryContext,
+  isFirstBlockInListItem = false,
+): LocatedMarkdownPos | null {
+  const { name } = node.type;
+  const nodeEnd = nodePos + node.nodeSize;
+
+  if (name === "paragraph" || name === "heading" || name === "footnoteDefinition") {
+    const startLogicalLine = logicalLineCursor.value;
+    const breakCount = countHardBreaks(node);
+    logicalLineCursor.value += 1 + breakCount;
+
+    if (pos >= nodePos && pos <= nodeEnd) {
+      return locateTextblockPos(node, nodePos, pos, startLogicalLine, {
+        ...ancestry,
+        isHeading: name === "heading",
+        isFootnoteDef: name === "footnoteDefinition",
+        isFirstLineOfListItem: ancestry.listDepth > 0 && isFirstBlockInListItem,
+      });
+    }
+    return null;
+  }
+
+  if (name === "horizontalRule") {
+    const startLogicalLine = logicalLineCursor.value;
+    logicalLineCursor.value += 1;
+    if (pos >= nodePos && pos <= nodeEnd) {
+      return {
+        logicalLineIndex: startLogicalLine,
+        kind: "hr",
+        plainOffset: 0,
+        isAfterNode: pos >= nodeEnd,
+        isFirstLineOfBlock: true,
+        ancestry,
+        marksAtPos: [],
+      };
+    }
+    return null;
+  }
+
+  if (name === "codeBlock") {
+    const startLogicalLine = logicalLineCursor.value;
+    const lines = node.textContent.split("\n");
+    const lineCount = Math.max(1, lines.length);
+    logicalLineCursor.value += lineCount;
+
+    if (pos >= nodePos && pos <= nodeEnd) {
+      const innerOffset = Math.max(0, Math.min(pos - (nodePos + 1), node.content.size));
+      const textBefore = node.textBetween(0, innerOffset, "\n", "\n");
+      const parts = textBefore.split("\n");
+      const subLine = Math.min(lineCount - 1, parts.length - 1);
+      return {
+        logicalLineIndex: startLogicalLine + subLine,
+        kind: "code",
+        plainOffset: countCharacters(parts[subLine] ?? ""),
+        isFirstLineOfBlock: subLine === 0,
+        ancestry,
+        marksAtPos: [],
+      };
+    }
+    return null;
+  }
+
+  if (name === "blockquote") {
+    const nextAncestry: BlockAncestryContext = {
+      ...ancestry,
+      blockquoteDepth: ancestry.blockquoteDepth + 1,
+    };
+    let found: LocatedMarkdownPos | null = null;
+    let childOffset = nodePos + 1;
+    for (let index = 0; index < node.childCount; index += 1) {
+      const child = node.child(index);
+      const result = locatePosInNode(child, childOffset, pos, logicalLineCursor, nextAncestry);
+      if (!found && result) found = result;
+      childOffset += child.nodeSize;
+    }
+    return found;
+  }
+
+  if (name === "bulletList" || name === "orderedList" || name === "taskList") {
+    let found: LocatedMarkdownPos | null = null;
+    let itemOffset = nodePos + 1;
+    for (let itemIndex = 0; itemIndex < node.childCount; itemIndex += 1) {
+      const itemNode = node.child(itemIndex);
+      const itemAncestry: BlockAncestryContext = {
+        ...ancestry,
+        listDepth: ancestry.listDepth + 1,
+        isTaskItem: itemNode.type.name === "taskItem",
+      };
+      let childOffset = itemOffset + 1;
+      for (let childIndex = 0; childIndex < itemNode.childCount; childIndex += 1) {
+        const child = itemNode.child(childIndex);
+        const result = locatePosInNode(
+          child,
+          childOffset,
+          pos,
+          logicalLineCursor,
+          itemAncestry,
+          childIndex === 0,
+        );
+        if (!found && result) found = result;
+        childOffset += child.nodeSize;
+      }
+      itemOffset += itemNode.nodeSize;
+    }
+    return found;
+  }
+
+  if (name === "table") {
+    let found: LocatedMarkdownPos | null = null;
+    let rowOffset = nodePos + 1;
+    for (let rowIndex = 0; rowIndex < node.childCount; rowIndex += 1) {
+      const rowNode = node.child(rowIndex);
+      const rowLogicalLine = logicalLineCursor.value;
+      logicalLineCursor.value += 1;
+      if (!found && pos >= rowOffset && pos <= rowOffset + rowNode.nodeSize) {
+        let cellOffset = rowOffset + 1;
+        let matchedCellIndex = Math.max(0, rowNode.childCount - 1);
+        let plainOffset = 0;
+        let marksAtPos: readonly string[] = [];
+
+        for (let cellIndex = 0; cellIndex < rowNode.childCount; cellIndex += 1) {
+          const cellNode = rowNode.child(cellIndex);
+          const cellEnd = cellOffset + cellNode.nodeSize;
+          if (pos <= cellEnd || cellIndex === rowNode.childCount - 1) {
+            matchedCellIndex = cellIndex;
+            const innerLimit = Math.max(0, Math.min(pos - (cellOffset + 1), cellNode.content.size));
+            const textBefore = cellNode.textBetween(0, innerLimit, " ");
+            plainOffset = countCharacters(textBefore);
+            const resolved = pos <= cellEnd ? cellNode.resolve(innerLimit) : null;
+            marksAtPos = resolved?.marks().map((m) => m.type.name) ?? [];
+            break;
+          }
+          cellOffset = cellEnd;
+        }
+
+        found = {
+          logicalLineIndex: rowLogicalLine,
+          kind: "table",
+          plainOffset,
+          cellIndex: matchedCellIndex,
+          isFirstLineOfBlock: true,
+          ancestry,
+          marksAtPos,
+        };
+      }
+      rowOffset += rowNode.nodeSize;
+    }
+    return found;
+  }
+
+  if (node.isLeaf) {
+    const startLogicalLine = logicalLineCursor.value;
+    logicalLineCursor.value += 1;
+    if (pos >= nodePos && pos <= nodeEnd) {
+      return {
+        logicalLineIndex: startLogicalLine,
+        kind: "hr",
+        plainOffset: 0,
+        isAfterNode: pos >= nodeEnd,
+        isFirstLineOfBlock: true,
+        ancestry,
+        marksAtPos: [],
+      };
+    }
+    return null;
+  }
+
+  if (node.inlineContent) {
+    const startLogicalLine = logicalLineCursor.value;
+    logicalLineCursor.value += 1 + countHardBreaks(node);
+    if (pos >= nodePos && pos <= nodeEnd) {
+      return locateTextblockPos(node, nodePos, pos, startLogicalLine, ancestry);
+    }
+    return null;
+  }
+
+  let found: LocatedMarkdownPos | null = null;
+  let childOffset = nodePos + 1;
+  for (let index = 0; index < node.childCount; index += 1) {
+    const child = node.child(index);
+    const result = locatePosInNode(child, childOffset, pos, logicalLineCursor, ancestry);
+    if (!found && result) found = result;
+    childOffset += child.nodeSize;
+  }
+  return found;
+}
+
+function locatePosInMarkdownDoc(doc: ProseMirrorNode, pos: number): LocatedMarkdownPos | null {
+  const clampedPos = Math.max(0, Math.min(pos, doc.content.size));
+  const cursor = { value: 0 };
+  const baseAncestry: BlockAncestryContext = {
+    blockquoteDepth: 0,
+    listDepth: 0,
+    isFirstLineOfListItem: false,
+    isTaskItem: false,
+    isHeading: false,
+    isFootnoteDef: false,
+  };
+
+  let offset = 0;
+  let lastResult: LocatedMarkdownPos | null = null;
+
+  for (let index = 0; index < doc.childCount; index += 1) {
+    const child = doc.child(index);
+    const result = locatePosInNode(child, offset, clampedPos, cursor, baseAncestry);
+    if (result) return result;
+    offset += child.nodeSize;
+  }
+
+  if (doc.childCount > 0 && clampedPos >= doc.content.size) {
+    const fallbackCursor = { value: 0 };
+    let fallbackOffset = 0;
+    for (let index = 0; index < doc.childCount; index += 1) {
+      const child = doc.child(index);
+      const res = locatePosInNode(
+        child,
+        fallbackOffset,
+        Math.max(0, doc.content.size - 1),
+        fallbackCursor,
+        baseAncestry,
+      );
+      if (res) lastResult = res;
+      fallbackOffset += child.nodeSize;
+    }
+  }
+
+  return lastResult;
+}
+
+function stripBlockquotePrefixes(
+  line: string,
+  depth: number,
+): { prefixChars: number; rest: string } {
+  let rest = line;
+  let prefixChars = 0;
+  for (let i = 0; i < depth; i += 1) {
+    const match = /^\s*>\s?/.exec(rest);
+    if (!match) break;
+    prefixChars += countCharacters(match[0]);
+    rest = rest.slice(match[0].length);
+  }
+  return { prefixChars, rest };
+}
+
+function stripTextblockLinePrefix(
+  sourceLine: string,
+  loc: LocatedMarkdownPos,
+): { prefixChars: number; inlineSource: string } {
+  let rest = sourceLine;
+  let prefixChars = 0;
+
+  if (loc.ancestry.blockquoteDepth > 0) {
+    const stripped = stripBlockquotePrefixes(rest, loc.ancestry.blockquoteDepth);
+    prefixChars += stripped.prefixChars;
+    rest = stripped.rest;
+  }
+
+  if (loc.ancestry.listDepth > 0) {
+    if (loc.ancestry.isFirstLineOfListItem && loc.isFirstLineOfBlock) {
+      const markerMatch = /^\s*(?:[-*+]|\d+[.)]|[a-zA-Z]+[.)])\s+/.exec(rest);
+      if (markerMatch) {
+        prefixChars += countCharacters(markerMatch[0]);
+        rest = rest.slice(markerMatch[0].length);
+      }
+      if (loc.ancestry.isTaskItem) {
+        const taskMatch = /^\[[ xX]\]\s+/.exec(rest);
+        if (taskMatch) {
+          prefixChars += countCharacters(taskMatch[0]);
+          rest = rest.slice(taskMatch[0].length);
+        }
+      }
+    } else {
+      const indentMatch = /^\s+/.exec(rest);
+      if (indentMatch) {
+        prefixChars += countCharacters(indentMatch[0]);
+        rest = rest.slice(indentMatch[0].length);
+      }
+    }
+  }
+
+  if (loc.ancestry.isFootnoteDef) {
+    if (loc.isFirstLineOfBlock) {
+      const fnMatch = /^\s*\[\^[^\]\s]+\]:\s*/.exec(rest);
+      if (fnMatch) {
+        prefixChars += countCharacters(fnMatch[0]);
+        rest = rest.slice(fnMatch[0].length);
+      }
+    } else {
+      const indentMatch = /^\s+/.exec(rest);
+      if (indentMatch) {
+        prefixChars += countCharacters(indentMatch[0]);
+        rest = rest.slice(indentMatch[0].length);
+      }
+    }
+  }
+
+  if (loc.ancestry.isHeading && loc.isFirstLineOfBlock) {
+    const headingMatch = /^\s*#{1,6}\s+/.exec(rest);
+    if (headingMatch) {
+      prefixChars += countCharacters(headingMatch[0]);
+      rest = rest.slice(headingMatch[0].length);
+    }
+  } else if (!loc.isFirstLineOfBlock) {
+    const contIndent = /^\s+/.exec(rest);
+    if (contIndent) {
+      prefixChars += countCharacters(contIndent[0]);
+      rest = rest.slice(contIndent[0].length);
+    }
+  }
+
+  return { prefixChars, inlineSource: rest };
+}
+
+function buildTextLeafSegments(
+  raw: string,
+  text: string,
+  srcOffset: number,
+  visOffset: number,
+): InlineSpan[] {
+  const rawChars = Array.from(raw);
+  const visChars = Array.from(text);
+
+  if (rawChars.length === visChars.length) {
+    return [
+      {
+        kind: "leaf",
+        leaf: {
+          srcStart: srcOffset,
+          srcEnd: srcOffset + rawChars.length,
+          visStart: visOffset,
+          visEnd: visOffset + visChars.length,
+        },
+      },
+    ];
+  }
+
+  const spans: InlineSpan[] = [];
+  const entityRegex = /&(?:#\d+|#x[\da-fA-F]+|[a-zA-Z]+);/g;
+  let lastRawIndex = 0;
+  let srcCursor = srcOffset;
+  let visCursor = visOffset;
+  let match = entityRegex.exec(raw);
+
+  while (match !== null) {
+    if (match.index > lastRawIndex) {
+      const plainSegment = raw.slice(lastRawIndex, match.index);
+      const len = countCharacters(plainSegment);
+      spans.push({
+        kind: "leaf",
+        leaf: {
+          srcStart: srcCursor,
+          srcEnd: srcCursor + len,
+          visStart: visCursor,
+          visEnd: visCursor + len,
+        },
+      });
+      srcCursor += len;
+      visCursor += len;
+    }
+
+    const entityLen = countCharacters(match[0]);
+    spans.push({
+      kind: "leaf",
+      leaf: {
+        srcStart: srcCursor,
+        srcEnd: srcCursor + entityLen,
+        visStart: visCursor,
+        visEnd: visCursor + 1,
+      },
+    });
+    srcCursor += entityLen;
+    visCursor += 1;
+    lastRawIndex = match.index + match[0].length;
+    match = entityRegex.exec(raw);
+  }
+
+  if (lastRawIndex < raw.length) {
+    const tail = raw.slice(lastRawIndex);
+    const tailSrcLen = countCharacters(tail);
+    const remainingVis = Math.max(0, visOffset + visChars.length - visCursor);
+    spans.push({
+      kind: "leaf",
+      leaf: {
+        srcStart: srcCursor,
+        srcEnd: srcCursor + tailSrcLen,
+        visStart: visCursor,
+        visEnd: visCursor + remainingVis,
+      },
+    });
+  }
+
+  return spans;
+}
+
+function buildInlineSpans(
+  tokens: readonly MarkdownLexerToken[],
+  srcBase: number,
+  visBase: number,
+): { spans: InlineSpan[]; srcLen: number; visLen: number } {
+  const spans: InlineSpan[] = [];
+  let srcCursor = srcBase;
+  let visCursor = visBase;
+
+  for (const token of tokens) {
+    const raw = token.raw ?? "";
+    const rawLen = countCharacters(raw);
+
+    if (
+      token.type === "strong" ||
+      token.type === "em" ||
+      token.type === "del" ||
+      token.type === "link"
+    ) {
+      const childTokens = token.tokens ?? [];
+      const combinedChildRaw = childTokens.map((t) => t.raw ?? "").join("");
+      const innerIdx = combinedChildRaw ? raw.indexOf(combinedChildRaw) : -1;
+
+      if (innerIdx >= 0 && childTokens.length > 0) {
+        const openChars = countCharacters(raw.slice(0, innerIdx));
+        const innerResult = buildInlineSpans(childTokens, srcCursor + openChars, visCursor);
+        spans.push({
+          kind: "wrapper",
+          wrapper: {
+            openStart: srcCursor,
+            innerStart: srcCursor + openChars,
+            innerEnd: srcCursor + openChars + innerResult.srcLen,
+            closeEnd: srcCursor + rawLen,
+            visStart: visCursor,
+            visEnd: visCursor + innerResult.visLen,
+            children: innerResult.spans,
+          },
+        });
+        srcCursor += rawLen;
+        visCursor += innerResult.visLen;
+        continue;
+      }
+    }
+
+    if (token.type === "codespan") {
+      const codeText = token.text ?? "";
+      const textIdx = codeText ? raw.indexOf(codeText) : -1;
+      if (textIdx >= 0) {
+        const openChars = countCharacters(raw.slice(0, textIdx));
+        const codeChars = countCharacters(codeText);
+        spans.push({
+          kind: "wrapper",
+          wrapper: {
+            openStart: srcCursor,
+            innerStart: srcCursor + openChars,
+            innerEnd: srcCursor + openChars + codeChars,
+            closeEnd: srcCursor + rawLen,
+            visStart: visCursor,
+            visEnd: visCursor + codeChars,
+            children: [
+              {
+                kind: "leaf",
+                leaf: {
+                  srcStart: srcCursor + openChars,
+                  srcEnd: srcCursor + openChars + codeChars,
+                  visStart: visCursor,
+                  visEnd: visCursor + codeChars,
+                },
+              },
+            ],
+          },
+        });
+        srcCursor += rawLen;
+        visCursor += codeChars;
+        continue;
+      }
+    }
+
+    if (token.type === "text" && token.tokens?.length) {
+      const innerResult = buildInlineSpans(token.tokens, srcCursor, visCursor);
+      spans.push(...innerResult.spans);
+      srcCursor += rawLen;
+      visCursor += innerResult.visLen;
+      continue;
+    }
+
+    if (token.type === "html" || token.type === "br") {
+      spans.push({
+        kind: "leaf",
+        leaf: {
+          srcStart: srcCursor,
+          srcEnd: srcCursor + rawLen,
+          visStart: visCursor,
+          visEnd: visCursor,
+        },
+      });
+      srcCursor += rawLen;
+      continue;
+    }
+
+    if (token.type === "escape") {
+      const visChars = countCharacters(token.text ?? "");
+      spans.push({
+        kind: "leaf",
+        leaf: {
+          srcStart: srcCursor,
+          srcEnd: srcCursor + rawLen,
+          visStart: visCursor,
+          visEnd: visCursor + visChars,
+        },
+      });
+      srcCursor += rawLen;
+      visCursor += visChars;
+      continue;
+    }
+
+    if (token.type === "footnoteReference") {
+      const fnMatch = /^\[\^([^\]]+)\]$/.exec(raw);
+      const label = fnMatch?.[1] ?? token.text ?? "";
+      const visChars = countCharacters(label);
+      spans.push({
+        kind: "leaf",
+        leaf: {
+          srcStart: srcCursor,
+          srcEnd: srcCursor + rawLen,
+          visStart: visCursor,
+          visEnd: visCursor + visChars,
+        },
+      });
+      srcCursor += rawLen;
+      visCursor += visChars;
+      continue;
+    }
+
+    const visText = token.text ?? raw;
+    const leafSpans = buildTextLeafSegments(raw, visText, srcCursor, visCursor);
+    spans.push(...leafSpans);
+    srcCursor += rawLen;
+    visCursor += countCharacters(visText);
+  }
+
+  return {
+    spans,
+    srcLen: srcCursor - srcBase,
+    visLen: visCursor - visBase,
+  };
+}
+
+function resolveVisOffsetInSpans(
+  spans: readonly InlineSpan[],
+  targetVis: number,
+  rangeFromVis: number,
+  rangeToVis: number,
+  isEndEndpoint: boolean,
+  isCollapsedInsideMark: boolean,
+): number | null {
+  for (let index = 0; index < spans.length; index += 1) {
+    const span = spans[index];
+    const isLast = index === spans.length - 1;
+
+    if (span.kind === "leaf") {
+      const { leaf } = span;
+      if (targetVis < leaf.visStart) return leaf.srcStart;
+      const matchesHere = isEndEndpoint
+        ? targetVis <= leaf.visEnd
+        : targetVis < leaf.visEnd || (isLast && targetVis <= leaf.visEnd);
+      if (matchesHere) {
+        const spanVisLen = leaf.visEnd - leaf.visStart;
+        const spanSrcLen = leaf.srcEnd - leaf.srcStart;
+        if (spanVisLen === 0) return isEndEndpoint ? leaf.srcEnd : leaf.srcStart;
+        if (spanVisLen === spanSrcLen) {
+          return leaf.srcStart + (targetVis - leaf.visStart);
+        }
+        if (targetVis === leaf.visStart) return leaf.srcStart;
+        return leaf.srcEnd;
+      }
+      continue;
+    }
+
+    const { wrapper } = span;
+    if (targetVis < wrapper.visStart) return wrapper.openStart;
+    const matchesHere = isEndEndpoint
+      ? targetVis <= wrapper.visEnd
+      : targetVis < wrapper.visEnd || (isLast && targetVis <= wrapper.visEnd);
+    if (!matchesHere) continue;
+
+    const bothInsideWrapper =
+      rangeFromVis >= wrapper.visStart &&
+      rangeToVis <= wrapper.visEnd &&
+      (rangeFromVis < rangeToVis || isCollapsedInsideMark);
+
+    if (targetVis === wrapper.visStart) {
+      return bothInsideWrapper ||
+        (!isEndEndpoint && rangeFromVis > 0 && rangeToVis > wrapper.visEnd)
+        ? wrapper.innerStart
+        : wrapper.openStart;
+    }
+    if (targetVis === wrapper.visEnd) {
+      return bothInsideWrapper ? wrapper.innerEnd : wrapper.closeEnd;
+    }
+
+    const nested = resolveVisOffsetInSpans(
+      wrapper.children,
+      targetVis,
+      rangeFromVis,
+      rangeToVis,
+      isEndEndpoint,
+      isCollapsedInsideMark,
+    );
+    if (nested !== null) return nested;
+    return isEndEndpoint ? wrapper.innerEnd : wrapper.innerStart;
+  }
+
+  return null;
+}
+
+function mapPlainOffsetsInInlineSource(
+  inlineSource: string,
+  prefixChars: number,
+  plainFrom: number,
+  plainTo: number,
+  editor: Editor,
+  isCollapsedInsideMark: boolean,
+): { startCol: number; endCol: number } {
+  const manager = editor.markdown as MarkdownManager | undefined;
+  const markedInstance = manager?.instance;
+  const cleanInline = inlineSource.replace(/\\$/, "");
+
+  if (!markedInstance?.Lexer) {
+    return {
+      startCol: prefixChars + plainFrom + 1,
+      endCol: prefixChars + plainTo + 1,
+    };
+  }
+
+  try {
+    const lexer = new markedInstance.Lexer(markedInstance.defaults);
+    const tokens = lexer.inlineTokens(cleanInline) as unknown as MarkdownLexerToken[];
+    const { spans, srcLen } = buildInlineSpans(tokens, 0, 0);
+
+    const startSrc =
+      resolveVisOffsetInSpans(spans, plainFrom, plainFrom, plainTo, false, isCollapsedInsideMark) ??
+      srcLen;
+    const endSrc =
+      resolveVisOffsetInSpans(spans, plainTo, plainFrom, plainTo, true, isCollapsedInsideMark) ??
+      srcLen;
+
+    return {
+      startCol: prefixChars + startSrc + 1,
+      endCol: prefixChars + endSrc + 1,
+    };
+  } catch {
+    return {
+      startCol: prefixChars + plainFrom + 1,
+      endCol: prefixChars + plainTo + 1,
+    };
+  }
+}
+
+function extractTableCellSource(
+  sourceLine: string,
+  cellIndex: number,
+): { prefixChars: number; inlineSource: string } | null {
+  const cells: { prefixChars: number; inlineSource: string }[] = [];
+  let i = 0;
+  const hasLeadingPipe = /^\s*\|/.test(sourceLine);
+  if (hasLeadingPipe) {
+    i = sourceLine.indexOf("|") + 1;
+  }
+
+  while (i <= sourceLine.length) {
+    let cellEnd = i;
+    while (cellEnd < sourceLine.length) {
+      if (sourceLine[cellEnd] === "\\" && cellEnd + 1 < sourceLine.length) {
+        cellEnd += 2;
+        continue;
+      }
+      if (sourceLine[cellEnd] === "|") break;
+      cellEnd += 1;
+    }
+
+    const rawCell = sourceLine.slice(i, cellEnd);
+    const leadingSpaces = /^\s*/.exec(rawCell)?.[0] ?? "";
+    const trimmed = rawCell.trim();
+    if (cellEnd < sourceLine.length || trimmed.length > 0 || !hasLeadingPipe) {
+      cells.push({
+        prefixChars: countCharacters(sourceLine.slice(0, i)) + countCharacters(leadingSpaces),
+        inlineSource: trimmed,
+      });
+    }
+
+    if (cellEnd >= sourceLine.length) break;
+    i = cellEnd + 1;
+    if (hasLeadingPipe && i === sourceLine.length) break;
+  }
+
+  return cells[cellIndex] ?? null;
+}
+
+function positionToUtf16Offset(lines: readonly string[], pos: SelectionPosition): number {
+  const lineIndex = Math.max(0, Math.min(pos.line - 1, lines.length - 1));
+  let offset = 0;
+  for (let i = 0; i < lineIndex; i += 1) {
+    offset += (lines[i]?.length ?? 0) + 1;
+  }
+  const targetLine = lines[lineIndex] ?? "";
+  const chars = Array.from(targetLine);
+  const colCharIndex = Math.max(0, Math.min(pos.column - 1, chars.length));
+  for (let c = 0; c < colCharIndex; c += 1) {
+    offset += chars[c]?.length ?? 0;
+  }
+  return offset;
+}
+
+function resolveLineColumnForEndpoint(
+  loc: LocatedMarkdownPos | null,
+  lineNumbers: readonly (number | null)[],
+  sourceLines: readonly string[],
+  editor: Editor,
+  pairedSameLineLoc: LocatedMarkdownPos | null,
+  isEndEndpoint: boolean,
+): SelectionPosition {
+  const fallbackLine = Math.max(1, sourceLines.length);
+  if (!loc) {
+    return {
+      line: fallbackLine,
+      column: countCharacters(sourceLines[fallbackLine - 1] ?? "") + 1,
+    };
+  }
+
+  let resolvedLine = lineNumbers[loc.logicalLineIndex] ?? null;
+  if (resolvedLine === null) {
+    for (let idx = loc.logicalLineIndex - 1; idx >= 0; idx -= 1) {
+      if (lineNumbers[idx] !== null) {
+        resolvedLine = lineNumbers[idx]!;
+        break;
+      }
+    }
+    resolvedLine ??= 1;
+  }
+
+  const lineIndex = Math.max(0, Math.min(resolvedLine - 1, sourceLines.length - 1));
+  const sourceLine = sourceLines[lineIndex] ?? "";
+
+  if (loc.kind === "hr") {
+    return {
+      line: lineIndex + 1,
+      column: loc.isAfterNode ? countCharacters(sourceLine) + 1 : 1,
+    };
+  }
+
+  if (loc.kind === "code") {
+    const { prefixChars, rest } =
+      loc.ancestry.blockquoteDepth > 0
+        ? stripBlockquotePrefixes(sourceLine, loc.ancestry.blockquoteDepth)
+        : { prefixChars: 0, rest: sourceLine };
+    const openerLine = lineIndex > 0 ? (sourceLines[lineIndex - 1] ?? "") : "";
+    const isFenced = /^\s*(?:>\s*)*(?:```|~~~)/.test(openerLine);
+    const indentChars =
+      !isFenced && loc.isFirstLineOfBlock
+        ? countCharacters(/^(?: {4}|\t)?/.exec(rest)?.[0] ?? "")
+        : 0;
+    const maxCol = countCharacters(sourceLine) + 1;
+    return {
+      line: lineIndex + 1,
+      column: Math.min(maxCol, prefixChars + indentChars + loc.plainOffset + 1),
+    };
+  }
+
+  if (loc.kind === "table") {
+    const cellSource = extractTableCellSource(sourceLine, loc.cellIndex ?? 0);
+    if (!cellSource) {
+      return {
+        line: lineIndex + 1,
+        column: Math.min(countCharacters(sourceLine) + 1, loc.plainOffset + 1),
+      };
+    }
+    const sameCell =
+      pairedSameLineLoc &&
+      pairedSameLineLoc.logicalLineIndex === loc.logicalLineIndex &&
+      pairedSameLineLoc.cellIndex === loc.cellIndex;
+    const fromVis = sameCell
+      ? Math.min(loc.plainOffset, pairedSameLineLoc.plainOffset)
+      : isEndEndpoint
+        ? 0
+        : loc.plainOffset;
+    const toVis = sameCell
+      ? Math.max(loc.plainOffset, pairedSameLineLoc.plainOffset)
+      : isEndEndpoint
+        ? loc.plainOffset
+        : Number.MAX_SAFE_INTEGER;
+    const isCollapsedInsideMark =
+      Boolean(sameCell && loc.plainOffset === pairedSameLineLoc?.plainOffset) &&
+      loc.marksAtPos.length > 0;
+    const cols = mapPlainOffsetsInInlineSource(
+      cellSource.inlineSource,
+      cellSource.prefixChars,
+      fromVis,
+      toVis,
+      editor,
+      isCollapsedInsideMark,
+    );
+    return {
+      line: lineIndex + 1,
+      column: isEndEndpoint ? cols.endCol : cols.startCol,
+    };
+  }
+
+  const { prefixChars, inlineSource } = stripTextblockLinePrefix(sourceLine, loc);
+  const sameLine =
+    pairedSameLineLoc !== null && pairedSameLineLoc.logicalLineIndex === loc.logicalLineIndex;
+  const fromVis = sameLine
+    ? Math.min(loc.plainOffset, pairedSameLineLoc.plainOffset)
+    : isEndEndpoint
+      ? 0
+      : loc.plainOffset;
+  const toVis = sameLine
+    ? Math.max(loc.plainOffset, pairedSameLineLoc.plainOffset)
+    : isEndEndpoint
+      ? loc.plainOffset
+      : Number.MAX_SAFE_INTEGER;
+  const isCollapsedInsideMark =
+    Boolean(sameLine && loc.plainOffset === pairedSameLineLoc?.plainOffset) &&
+    loc.marksAtPos.length > 0;
+
+  const cols = mapPlainOffsetsInInlineSource(
+    inlineSource,
+    prefixChars,
+    fromVis,
+    toVis,
+    editor,
+    isCollapsedInsideMark,
+  );
+  return {
+    line: lineIndex + 1,
+    column: Math.min(countCharacters(sourceLine) + 1, isEndEndpoint ? cols.endCol : cols.startCol),
+  };
+}
+
+export function computeMarkdownSourceSelectionRange(
+  editor: Editor,
+  sourceMarkdown: string,
+  from: number,
+  to: number,
+): EditorSelectionRange {
+  const normalizedSource = sourceMarkdown.replace(/\r\n?/g, "\n");
+  const sourceLines = normalizedSource.split("\n");
+  const startPos = Math.max(0, Math.min(from, to, editor.state.doc.content.size));
+  const endPos = Math.max(startPos, Math.min(Math.max(from, to), editor.state.doc.content.size));
+
+  const lineNumbers = resolveMarkdownDocLineNumbers(editor, normalizedSource);
+  const locFrom = locatePosInMarkdownDoc(editor.state.doc, startPos);
+  const locTo = startPos === endPos ? locFrom : locatePosInMarkdownDoc(editor.state.doc, endPos);
+
+  const start = resolveLineColumnForEndpoint(
+    locFrom,
+    lineNumbers,
+    sourceLines,
+    editor,
+    locTo,
+    false,
+  );
+  const end = resolveLineColumnForEndpoint(locTo, lineNumbers, sourceLines, editor, locFrom, true);
+
+  const startOffset = positionToUtf16Offset(sourceLines, start);
+  const endOffset = Math.max(startOffset, positionToUtf16Offset(sourceLines, end));
+  const characterCount =
+    startPos === endPos ? 0 : countCharacters(normalizedSource.slice(startOffset, endOffset));
+
+  return { start, end, characterCount };
+}

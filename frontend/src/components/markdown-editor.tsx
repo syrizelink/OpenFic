@@ -23,9 +23,16 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import type * as Y from "yjs";
 
+import { registerSelectionRangeProvider } from "@/features/plugins/selection";
 import { fetchSettings } from "@/features/settings/lib/settings-api";
 import { useCollaborationScrollAnchor } from "@/hooks/use-collaboration-scroll-anchor";
 import type { DocumentCollaboration } from "@/hooks/use-document-collaboration";
+import {
+  computeMarkdownSourceSelectionRange,
+  computePlainTextSelectionRange,
+  resolveEditorPositionsFromDomRange,
+  type EditorSelectionRange,
+} from "@/lib/editor-selection-range";
 import { useMarkdownEditorModeStore, type MarkdownEditorMode } from "@/stores";
 
 import { CollaborationErrorOverlay } from "./collaboration-error-overlay";
@@ -150,11 +157,11 @@ function applyRemoteMarkdownToEditor(editor: Editor, remoteMarkdown: string): bo
   }
 }
 
-export interface MarkdownEditorSelection {
+export type MarkdownEditorSelection = {
   from: number;
   to: number;
   text: string;
-}
+} & EditorSelectionRange;
 
 export interface MarkdownEditorController {
   getMode: () => MarkdownEditorMode;
@@ -1254,10 +1261,12 @@ export function MarkdownEditor({
     const end = textarea.selectionEnd ?? start;
     setSourceSelection((prev) => {
       if (prev.start === start && prev.end === end) return prev;
+      const range = computePlainTextSelectionRange(textarea.value, start, end);
       onSelectionChangeRef.current?.({
         from: start,
         to: end,
         text: textarea.value.slice(start, end),
+        ...range,
       });
       return { start, end };
     });
@@ -1464,6 +1473,31 @@ export function MarkdownEditor({
     { enableOnFormTags: true },
   );
 
+  const getLiveSourceMarkdown = useCallback(
+    (currentEditor: Editor): string => {
+      if (editorModeRef.current === "source") {
+        return sourceMarkdownRef.current;
+      }
+      if (sharedDocument) {
+        let isComposing = false;
+        try {
+          isComposing = currentEditor.view.composing;
+        } catch {
+          isComposing = false;
+        }
+        if (isComposing || localSyncTimerRef.current !== null) {
+          return currentEditor.getMarkdown() ?? sharedDocument.getText("markdown").toString();
+        }
+        return sharedDocument.getText("markdown").toString();
+      }
+      if (localSyncTimerRef.current !== null) {
+        return currentEditor.getMarkdown() ?? sourceMarkdownRef.current;
+      }
+      return sourceMarkdownRef.current;
+    },
+    [sharedDocument],
+  );
+
   useEffect(() => {
     if (!controllerRef) return;
     const controller: MarkdownEditorController = {
@@ -1485,17 +1519,32 @@ export function MarkdownEditor({
           const text = sourceMarkdownRef.current;
           const from = textarea?.selectionStart ?? sourceSelection.start;
           const to = textarea?.selectionEnd ?? sourceSelection.end;
-          return { from, to, text: text.slice(from, to) };
+          const range = computePlainTextSelectionRange(text, from, to);
+          return { from, to, text: text.slice(from, to), ...range };
         }
         const currentEditor = editorRef.current;
         if (!currentEditor || currentEditor.isDestroyed) {
-          return { from: 0, to: 0, text: "" };
+          return {
+            from: 0,
+            to: 0,
+            text: "",
+            start: { line: 1, column: 1 },
+            end: { line: 1, column: 1 },
+            characterCount: 0,
+          };
         }
         const { from, to } = currentEditor.state.selection;
+        const range = computeMarkdownSourceSelectionRange(
+          currentEditor,
+          getLiveSourceMarkdown(currentEditor),
+          from,
+          to,
+        );
         return {
           from,
           to,
           text: currentEditor.state.doc.textBetween(from, to, "\n"),
+          ...range,
         };
       },
       setContent: (markdown: string) => {
@@ -1561,6 +1610,7 @@ export function MarkdownEditor({
   }, [
     controllerRef,
     flushPendingSourceSync,
+    getLiveSourceMarkdown,
     handleEditorModeChange,
     pushSourceUndoSnapshot,
     restoreSourceSelection,
@@ -1570,21 +1620,38 @@ export function MarkdownEditor({
   ]);
 
   useEffect(() => {
+    const container = editorContentRef.current;
+    if (!container || !selectionSource || !editor || editor.isDestroyed) return;
+    return registerSelectionRangeProvider(container, (domRange) => {
+      if (editorModeRef.current === "source" || editor.isDestroyed) return null;
+      const { from, to } = resolveEditorPositionsFromDomRange(editor, domRange);
+      return computeMarkdownSourceSelectionRange(editor, getLiveSourceMarkdown(editor), from, to);
+    });
+  }, [editor, getLiveSourceMarkdown, selectionSource]);
+
+  useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     const handleTiptapSelection = () => {
       if (editorModeRef.current === "source" || editor.isDestroyed) return;
       const { from, to } = editor.state.selection;
+      const range = computeMarkdownSourceSelectionRange(
+        editor,
+        getLiveSourceMarkdown(editor),
+        from,
+        to,
+      );
       onSelectionChangeRef.current?.({
         from,
         to,
         text: editor.state.doc.textBetween(from, to, "\n"),
+        ...range,
       });
     };
     editor.on("selectionUpdate", handleTiptapSelection);
     return () => {
       editor.off("selectionUpdate", handleTiptapSelection);
     };
-  }, [editor]);
+  }, [editor, getLiveSourceMarkdown]);
 
   const handleTitleBlur = useCallback(() => {
     if (hasChanges && !isEditorLocked && !isSaveBlocked) {
