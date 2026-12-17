@@ -241,6 +241,23 @@ async def get_chapter(session: AsyncSession, chapter_id: str) -> Chapter:
     return chapter
 
 
+async def get_chapters_by_ids(
+    session: AsyncSession,
+    project_id: str,
+    chapter_ids: list[str],
+) -> list[Chapter]:
+    """按请求顺序批量获取指定项目下的章节（忽略不存在或不属于该项目的 ID）。"""
+    project = await project_repo.get_by_id(session, project_id)
+    if project is None:
+        raise NotFoundError(f"项目不存在: {project_id}")
+    unique_ids = list(dict.fromkeys(chapter_ids))
+    if not unique_ids:
+        return []
+    chapters = await chapter_repo.get_by_ids(session, unique_ids)
+    by_id = {chapter.id: chapter for chapter in chapters if chapter.project_id == project_id}
+    return [by_id[cid] for cid in unique_ids if cid in by_id]
+
+
 async def list_chapters(
     session: AsyncSession,
     project_id: str,

@@ -5,6 +5,8 @@ export interface GroupedVolumeListScrollRequest {
   type: "chapter" | "volume";
   chapterId?: string;
   volumeId?: string;
+  align?: "center" | "end";
+  onlyIfNeeded?: boolean;
 }
 
 export type GroupedVolumeListScrollTarget =
@@ -16,7 +18,8 @@ export type GroupedVolumeListScrollTarget =
       type: "chapter";
       index: number;
       align: "center" | "end";
-      behavior: "smooth";
+      behavior: "smooth" | "auto";
+      onlyIfNeeded?: boolean;
     }
   | {
       type: "group";
@@ -148,8 +151,9 @@ export function resolveGroupedVolumeListScrollRequest({
     return {
       type: "chapter",
       index,
-      align: "end",
-      behavior: "smooth",
+      align: request.align ?? "end",
+      behavior: request.onlyIfNeeded ? "auto" : "smooth",
+      onlyIfNeeded: request.onlyIfNeeded,
     };
   }
 

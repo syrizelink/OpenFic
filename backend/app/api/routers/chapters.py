@@ -10,6 +10,7 @@ from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas.chapter import (
+    ChapterBatchGet,
     ChapterBatchMove,
     ChapterBatchSelection,
     ChapterCreate,
@@ -30,6 +31,23 @@ from app.storage.database import get_session
 from app.storage.services import chapter_service
 
 router = APIRouter(tags=["chapters"])
+
+
+@router.post(
+    "/projects/{project_id}/chapters/batch-get",
+    response_model=list[ChapterResponse],
+    summary="批量获取章节详情",
+)
+async def batch_get_chapters(
+    project_id: str,
+    data: ChapterBatchGet,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> list[ChapterResponse]:
+    try:
+        chapters = await chapter_service.get_chapters_by_ids(session, project_id, data.chapter_ids)
+        return [ChapterResponse.model_validate(chapter) for chapter in chapters]
+    except NotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
 @router.post("/projects/{project_id}/chapters/batch-delete", status_code=204, summary="批量删除章节")

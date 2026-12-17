@@ -51,6 +51,10 @@ class ChapterBatchSelection(BaseModel):
     chapter_ids: list[str] = Field(min_length=1, description="章节 ID 列表")
 
 
+class ChapterBatchGet(BaseModel):
+    chapter_ids: list[str] = Field(min_length=1, max_length=25, description="批量获取的章节 ID 列表")
+
+
 class ChapterBatchMove(ChapterBatchSelection):
     volume_id: str = Field(description="目标卷 ID")
 

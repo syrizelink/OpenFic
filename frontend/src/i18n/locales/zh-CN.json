@@ -476,6 +476,9 @@
     "selectChapter": "选择一个章节开始编辑",
     "chapterNotFound": "该章节不存在或已被删除",
     "chapterLoadFailed": "章节加载失败，请稍后重试",
+    "readingModeProgress": "第 {{current}} / {{total}} 章",
+    "readingModeEnd": "已读完所有章节",
+    "readingModeEmptyChapter": "本章暂无内容",
     "retryChapterLoad": "重新加载",
     "aiSidebar": {
       "thinking": "AI 思考中...",
@@ -716,6 +719,10 @@
       "edit": "编辑模式",
       "source": "源码模式",
       "read": "阅读模式"
+    },
+    "chapterMode": {
+      "switchToRead": "切换到阅读模式",
+      "switchToEdit": "切换到编辑模式"
     }
   },
   "worldInfo": {

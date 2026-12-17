@@ -5,7 +5,7 @@ import { useEditor, EditorContent } from "@tiptap/react";
 import { isAxiosError } from "axios";
 import { AtSign } from "lucide-react";
 import { AnimatePresence } from "motion/react";
-import { useState, useCallback, useRef, useEffect, useMemo } from "react";
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
 import wordsCountModule from "words-count";
@@ -18,7 +18,7 @@ import {
   TitleInput,
   toast,
 } from "@/components";
-import { EditorStatusBar } from "@/components/editor-status-bar";
+import { EditorStatusBar, type ChapterEditorMode } from "@/components/editor-status-bar";
 import {
   buildChapterMentionTag,
   buildLineRangeMentionTag,
@@ -51,6 +51,7 @@ import { useUpdateChapter } from "../hooks/use-chapters";
 import {
   shouldShowWritingEditorLoading,
   useWritingEditorEntity,
+  type WritingEditorEntityResult,
 } from "../hooks/use-writing-editor-entity";
 import {
   useWritingWorkingCopy,
@@ -119,10 +120,17 @@ function getLineNumberDigits(lineCount: number): number {
 
 interface ChapterEditorProps {
   chapterId: string | null;
+  initialChapterData?: WritingEditorEntityResult<Chapter> | null;
   onCloseTab?: () => void;
   scrollTop?: number;
   onChapterUpdate?: (chapter: Chapter) => void;
   onScrollPositionChange?: (chapterId: string, scrollTop: number) => void;
+  onEnterReadMode?: (snapshot: {
+    chapter: Chapter;
+    serverChapter?: Chapter;
+    scrollTop: number;
+  }) => void;
+  isEnteringReadMode?: boolean;
   onAddToConversation?: (markup: string) => void;
   isAgentLocked?: boolean;
   onSelectionChange?: (hasSelection: boolean) => void;
@@ -139,6 +147,12 @@ interface ChapterEditorContentProps {
   onCloseTab?: () => void;
   onChapterUpdate?: (chapter: Chapter) => void;
   onScrollPositionChange?: (chapterId: string, scrollTop: number) => void;
+  onEnterReadMode?: (snapshot: {
+    chapter: Chapter;
+    serverChapter?: Chapter;
+    scrollTop: number;
+  }) => void;
+  isEnteringReadMode?: boolean;
   onAddToConversation?: (markup: string) => void;
   isAgentLocked?: boolean;
   onSelectionChange?: (hasSelection: boolean) => void;
@@ -154,6 +168,8 @@ function ChapterEditorContent({
   onCloseTab,
   onChapterUpdate,
   onScrollPositionChange,
+  onEnterReadMode,
+  isEnteringReadMode = false,
   onAddToConversation,
   isAgentLocked: agentLocked = false,
   collaboration,
@@ -419,29 +435,78 @@ function ChapterEditorContent({
     isRemoteTransaction: isRemoteChapterTransaction,
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!editor) return;
+    const targetScrollTop = initialScrollTopRef.current;
+    if (targetScrollTop <= 0) return;
 
-    let restoreFrameId: number | null = null;
-    const frameId = window.requestAnimationFrame(() => {
-      restoreFrameId = window.requestAnimationFrame(() => {
-        const container = containerRef.current;
-        if (!container) return;
+    const container = containerRef.current;
+    if (!container) return;
 
-        const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
-        const restoredScrollTop = Math.min(initialScrollTopRef.current, maxScrollTop);
+    let done = false;
+    let frameId: number | null = null;
+    let observer: ResizeObserver | null = null;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      done = true;
+      if (frameId !== null) {
+        window.cancelAnimationFrame(frameId);
+        frameId = null;
+      }
+      observer?.disconnect();
+      observer = null;
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      container.removeEventListener("wheel", handleUserInteract);
+      container.removeEventListener("pointerdown", handleUserInteract);
+      container.removeEventListener("touchstart", handleUserInteract);
+    };
+
+    const handleUserInteract = () => {
+      cleanup();
+    };
+
+    const tryRestore = (allowClamp: boolean) => {
+      if (done) return;
+      const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+      if (maxScrollTop >= targetScrollTop || allowClamp) {
+        const restoredScrollTop = Math.min(targetScrollTop, maxScrollTop);
         container.scrollTop = restoredScrollTop;
         latestScrollTopRef.current = restoredScrollTop;
-        if (restoredScrollTop !== initialScrollTopRef.current) {
+        if (restoredScrollTop !== targetScrollTop) {
           onScrollPositionChange?.(chapter.id, restoredScrollTop);
         }
-      });
-    });
-
-    return () => {
-      window.cancelAnimationFrame(frameId);
-      if (restoreFrameId !== null) window.cancelAnimationFrame(restoreFrameId);
+        cleanup();
+      }
     };
+
+    container.addEventListener("wheel", handleUserInteract, { passive: true });
+    container.addEventListener("pointerdown", handleUserInteract, { passive: true });
+    container.addEventListener("touchstart", handleUserInteract, { passive: true });
+
+    // Try synchronously before paint first so there is zero flash to scrollTop = 0.
+    tryRestore(false);
+    if (!done) {
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null;
+        tryRestore(false);
+      });
+      const contentEl = editorContentRef.current;
+      if (contentEl && typeof ResizeObserver !== "undefined") {
+        observer = new ResizeObserver(() => {
+          tryRestore(false);
+        });
+        observer.observe(contentEl);
+      }
+      timeoutId = setTimeout(() => {
+        tryRestore(true);
+      }, 1500);
+    }
+
+    return cleanup;
   }, [chapter.id, containerRef, editor, onScrollPositionChange]);
 
   const handleSave = useCallback(
@@ -937,6 +1002,54 @@ function ChapterEditorContent({
   else if (collaboration?.status === "synced") saveMessage = t("writing.collaborationSynced");
   else if (!collaboration) saveMessage = t("writing.saved");
 
+  const handleChapterModeChange = useCallback(
+    (mode: ChapterEditorMode) => {
+      if (mode !== "read" || !onEnterReadMode) return;
+      const currentScrollTop = containerRef.current?.scrollTop ?? latestScrollTopRef.current ?? 0;
+      flushScrollPosition();
+
+      if (isCollaborative) {
+        flushCollaboration?.();
+        if (hasChangesRef.current && !isEditorLocked) {
+          void handleSave(false);
+        }
+      } else if (hasChangesRef.current && !isEditorLocked) {
+        void handleSave(false);
+      }
+
+      const liveContent = editor
+        ? htmlToNewlines(editor.getHTML())
+        : latestDraftRef.current.content;
+      const serverChapter: Chapter = {
+        ...chapter,
+        title: lastSavedDraftRef.current.title,
+        content: lastSavedDraftRef.current.content,
+      };
+      onEnterReadMode({
+        chapter: {
+          ...chapter,
+          title: titleRef.current,
+          content: liveContent,
+          wordCount,
+        },
+        serverChapter,
+        scrollTop: currentScrollTop,
+      });
+    },
+    [
+      chapter,
+      containerRef,
+      editor,
+      flushCollaboration,
+      flushScrollPosition,
+      handleSave,
+      isCollaborative,
+      isEditorLocked,
+      onEnterReadMode,
+      wordCount,
+    ],
+  );
+
   return (
     <Box className="chapter-editor-shell">
       <div
@@ -1028,6 +1141,9 @@ function ChapterEditorContent({
         <EditorStatusBar
           scope="chapter"
           count={wordCount}
+          chapterMode={onEnterReadMode ? "edit" : undefined}
+          chapterModeLoading={isEnteringReadMode}
+          onChapterModeChange={onEnterReadMode ? handleChapterModeChange : undefined}
           saveStatus={isSaving ? "saving" : hasUnsavedChanges ? "unsaved" : "saved"}
           saveStatusText={{ saving: saveMessage, saved: saveMessage, unsaved: saveMessage }}
         />
@@ -1052,22 +1168,28 @@ function ChapterEditorContent({
 
 function ChapterEditorLoading() {
   return (
-    <Flex
-      align="center"
-      justify="center"
-      style={{ flex: 1, minHeight: 0, height: "100%" }}
-    >
-      <Spinner size={18} />
-    </Flex>
+    <Box className="chapter-editor-shell">
+      <Flex
+        align="center"
+        justify="center"
+        style={{ flex: 1, minHeight: 0 }}
+      >
+        <Spinner size={18} />
+      </Flex>
+      <EditorStatusBar scope="chapter" />
+    </Box>
   );
 }
 
 export function ChapterEditor({
   chapterId,
+  initialChapterData = null,
   onCloseTab,
   scrollTop = 0,
   onChapterUpdate,
   onScrollPositionChange,
+  onEnterReadMode,
+  isEnteringReadMode = false,
   onAddToConversation,
   isAgentLocked = false,
   onSelectionChange,
@@ -1078,6 +1200,7 @@ export function ChapterEditor({
     type: "chapter",
     entityId: chapterId,
     fetchEntity: fetchChapter,
+    initialData: initialChapterData,
     retry: (failureCount, error) =>
       !(isAxiosError(error) && error.response?.status === 404) && failureCount < 1,
   });
@@ -1153,6 +1276,8 @@ export function ChapterEditor({
         onCloseTab={onCloseTab}
         onChapterUpdate={onChapterUpdate}
         onScrollPositionChange={onScrollPositionChange}
+        onEnterReadMode={onEnterReadMode}
+        isEnteringReadMode={isEnteringReadMode}
         onAddToConversation={onAddToConversation}
         onSelectionChange={onSelectionChange}
         addSelectionToConversationRef={addSelectionToConversationRef}
@@ -1170,6 +1295,8 @@ export function ChapterEditor({
       initialDraftUpdatedAt={data.draftUpdatedAt}
       onChapterUpdate={onChapterUpdate}
       onScrollPositionChange={onScrollPositionChange}
+      onEnterReadMode={onEnterReadMode}
+      isEnteringReadMode={isEnteringReadMode}
       onAddToConversation={onAddToConversation}
       isAgentLocked={isAgentLocked}
       onSelectionChange={onSelectionChange}
@@ -1187,6 +1314,8 @@ function ChapterEditorWorkingCopy({
   onCloseTab,
   onChapterUpdate,
   onScrollPositionChange,
+  onEnterReadMode,
+  isEnteringReadMode,
   onAddToConversation,
   isAgentLocked,
   onSelectionChange,
@@ -1208,6 +1337,8 @@ function ChapterEditorWorkingCopy({
       onCloseTab={onCloseTab}
       onChapterUpdate={onChapterUpdate}
       onScrollPositionChange={onScrollPositionChange}
+      onEnterReadMode={onEnterReadMode}
+      isEnteringReadMode={isEnteringReadMode}
       onAddToConversation={onAddToConversation}
       isAgentLocked={isAgentLocked}
       onSelectionChange={onSelectionChange}
@@ -1237,6 +1368,99 @@ function CollaborativeChapterEditor(
   return <ConnectedChapterEditor {...props} />;
 }
 
+const NOOP = () => {};
+
+function ChapterEditorConnectingPreview({
+  chapter,
+  scrollTop,
+  onEnterReadMode,
+  isEnteringReadMode = false,
+}: {
+  chapter: Chapter;
+  scrollTop: number;
+  onEnterReadMode?: (snapshot: {
+    chapter: Chapter;
+    serverChapter?: Chapter;
+    scrollTop: number;
+  }) => void;
+  isEnteringReadMode?: boolean;
+}) {
+  const { t } = useTranslation();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const paragraphs = useMemo(
+    () => (chapter.content ? chapter.content.split("\n") : []),
+    [chapter.content],
+  );
+
+  useLayoutEffect(() => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+    container.scrollTop = Math.min(Math.max(0, scrollTop), maxScrollTop);
+  }, [chapter.id, scrollTop]);
+
+  const handleModeChange = useCallback(
+    (mode: ChapterEditorMode) => {
+      if (mode !== "read" || !onEnterReadMode) return;
+      onEnterReadMode({
+        chapter,
+        scrollTop: scrollRef.current?.scrollTop ?? scrollTop,
+      });
+    },
+    [chapter, onEnterReadMode, scrollTop],
+  );
+
+  const pendingLabel = t("writing.collaborationPending");
+
+  return (
+    <Box className="chapter-editor-shell">
+      <EditorToolbar
+        editor={null}
+        onSave={NOOP}
+        isSaving={false}
+        hasChanges={false}
+        isAgentLocked
+        showChapterTools
+      />
+
+      <Box
+        ref={scrollRef}
+        style={{ flex: 1, minHeight: 0, overflow: "auto" }}
+        className="tiptap-editor-wrapper"
+      >
+        <Box
+          className="chapter-editor-content"
+          style={{ maxWidth: 800 }}
+        >
+          <TitleInput
+            value={chapter.title}
+            onChange={NOOP}
+            readOnly
+          />
+          <Box style={{ borderBottom: "1px solid var(--gray-a4)" }} />
+          <Box py="5">
+            <div className="tiptap-editor">
+              {paragraphs.map((line, index) => (
+                <p key={index}>{line.length > 0 ? line : <br />}</p>
+              ))}
+            </div>
+          </Box>
+        </Box>
+      </Box>
+
+      <EditorStatusBar
+        scope="chapter"
+        count={chapter.wordCount}
+        chapterMode={onEnterReadMode ? "edit" : undefined}
+        chapterModeLoading={isEnteringReadMode}
+        onChapterModeChange={onEnterReadMode ? handleModeChange : undefined}
+        saveStatus="saving"
+        saveStatusText={{ saving: pendingLabel, saved: pendingLabel, unsaved: pendingLabel }}
+      />
+    </Box>
+  );
+}
+
 function ConnectedChapterEditor({
   onCloseTab,
   ...props
@@ -1247,7 +1471,16 @@ function ConnectedChapterEditor({
   const collaboration = useChapterCollaboration(props.chapter.id);
   const { document } = collaboration;
   if (!document) {
-    if (collaboration.status !== "offline") return <ChapterEditorLoading />;
+    if (collaboration.status !== "offline") {
+      return (
+        <ChapterEditorConnectingPreview
+          chapter={props.chapter}
+          scrollTop={props.scrollTop}
+          onEnterReadMode={props.onEnterReadMode}
+          isEnteringReadMode={props.isEnteringReadMode}
+        />
+      );
+    }
     return (
       <Box className="chapter-editor-shell">
         <CollaborationErrorOverlay

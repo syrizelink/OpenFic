@@ -993,6 +993,46 @@ export async function fetchChapter(chapterId: string): Promise<Chapter> {
 }
 
 /**
+ * 批量获取章节详情（用于阅读模式预加载）
+ */
+export async function fetchChaptersBatch(
+  projectId: string,
+  chapterIds: string[],
+  signal?: AbortSignal,
+): Promise<Chapter[]> {
+  if (chapterIds.length === 0) return [];
+  try {
+    const response = await apiClient.post<Record<string, unknown>[]>(
+      `/projects/${projectId}/chapters/batch-get`,
+      { chapter_ids: chapterIds },
+      { signal },
+    );
+    return (response.data ?? []).map(transformChapter);
+  } catch (error) {
+    if (
+      axios.isAxiosError(error) &&
+      (error.response?.status === 404 || error.response?.status === 405)
+    ) {
+      const results = await Promise.all(
+        chapterIds.map(async (id) => {
+          try {
+            const res = await apiClient.get(`/chapters/${id}`, { signal });
+            return transformChapter(res.data);
+          } catch (err) {
+            if (signal?.aborted || axios.isCancel(err)) {
+              throw err;
+            }
+            return null;
+          }
+        }),
+      );
+      return results.filter((item): item is Chapter => item !== null);
+    }
+    throw error;
+  }
+}
+
+/**
  * 创建章节
  */
 export async function createChapter(projectId: string, data: ChapterCreate): Promise<Chapter> {
