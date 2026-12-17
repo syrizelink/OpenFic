@@ -1086,8 +1086,21 @@ function resolveLineColumnForEndpoint(
         : resolvedLine;
     const openerLineIndex = firstCodeLine - 2;
     const openerLine = openerLineIndex >= 0 ? (sourceLines[openerLineIndex] ?? "") : "";
-    const isFenced = /^\s*(?:>\s*)*(?:```|~~~)/.test(openerLine);
-    const indentChars = !isFenced ? countCharacters(/^(?: {4}|\t)?/.exec(rest)?.[0] ?? "") : 0;
+    const openerRest =
+      loc.ancestry.blockquoteDepth > 0
+        ? stripBlockquotePrefixes(openerLine, loc.ancestry.blockquoteDepth).rest
+        : openerLine;
+    const fenceMatch = /^( {0,3})(?:```|~~~)/.exec(openerRest);
+    let indentChars = 0;
+    if (fenceMatch) {
+      const fenceIndent = fenceMatch[1].length;
+      if (fenceIndent > 0) {
+        const leadingSpaces = /^ */.exec(rest)?.[0].length ?? 0;
+        indentChars = Math.min(leadingSpaces, fenceIndent);
+      }
+    } else {
+      indentChars = countCharacters(/^(?: {4}|\t)?/.exec(rest)?.[0] ?? "");
+    }
     const maxCol = countCharacters(sourceLine) + 1;
     return {
       line: lineIndex + 1,

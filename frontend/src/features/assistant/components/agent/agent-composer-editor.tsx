@@ -264,9 +264,18 @@ export function AgentComposerEditor({
   const containerRef = useRef<HTMLDivElement>(null);
   const isApplyingExternalValueRef = useRef(false);
   const lastEditorValueRef = useRef(value);
+  const valueRef = useRef(value);
+  valueRef.current = value;
   const sessionKeyRef = useRef(sessionKey);
   sessionKeyRef.current = sessionKey;
-  const caretBySessionRef = useRef(new Map<string, { from: number; to: number }>());
+  const caretBySessionRef = useRef(new Map<string, { from: number; to: number; value: string }>());
+  const recordCaret = useCallback((instance: Editor, canonicalValue?: string) => {
+    caretBySessionRef.current.set(sessionKeyRef.current, {
+      from: instance.state.selection.from,
+      to: instance.state.selection.to,
+      value: canonicalValue ?? docToCanonicalText(instance.state.doc),
+    });
+  }, []);
   const [initialContent] = useState(() => mentionTextToHtml(value));
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [mentionQuery, setMentionQuery] = useState<MentionQueryState>(
@@ -376,32 +385,20 @@ export function AgentComposerEditor({
       const nextValue = docToCanonicalText(instance.state.doc);
       lastEditorValueRef.current = nextValue;
       if (instance.isFocused) {
-        caretBySessionRef.current.set(sessionKeyRef.current, {
-          from: instance.state.selection.from,
-          to: instance.state.selection.to,
-        });
+        recordCaret(instance, nextValue);
       }
       onChange(nextValue);
       updateMentionQuery(instance);
     },
     onFocus: ({ editor: instance }) => {
-      caretBySessionRef.current.set(sessionKeyRef.current, {
-        from: instance.state.selection.from,
-        to: instance.state.selection.to,
-      });
+      recordCaret(instance);
     },
     onBlur: ({ editor: instance }) => {
-      caretBySessionRef.current.set(sessionKeyRef.current, {
-        from: instance.state.selection.from,
-        to: instance.state.selection.to,
-      });
+      recordCaret(instance);
     },
     onSelectionUpdate: ({ editor: instance }) => {
-      if (instance.isFocused) {
-        caretBySessionRef.current.set(sessionKeyRef.current, {
-          from: instance.state.selection.from,
-          to: instance.state.selection.to,
-        });
+      if (!isApplyingExternalValueRef.current && instance.isFocused) {
+        recordCaret(instance);
       }
       updateMentionQuery(instance);
     },
@@ -463,7 +460,8 @@ export function AgentComposerEditor({
   useEffect(() => {
     if (!editor) return;
     if (lastEditorValueRef.current === value) return;
-    if (!value) {
+    const savedCaret = caretBySessionRef.current.get(sessionKey);
+    if (!value || (savedCaret && savedCaret.value !== value)) {
       caretBySessionRef.current.delete(sessionKey);
     }
     isApplyingExternalValueRef.current = true;
@@ -527,7 +525,10 @@ export function AgentComposerEditor({
         return false;
       }
       const savedCaret = caretBySessionRef.current.get(sessionKeyRef.current);
-      if (!savedCaret) return false;
+      const currentValue = docToCanonicalText(editor.state.doc);
+      if (!savedCaret || savedCaret.value !== currentValue || valueRef.current !== currentValue) {
+        return false;
+      }
 
       const nodes = markupToInlineNodes(markup);
       if (nodes.length === 0) return false;
@@ -549,13 +550,10 @@ export function AgentComposerEditor({
         .run();
       if (!inserted) return false;
 
-      caretBySessionRef.current.set(sessionKeyRef.current, {
-        from: editor.state.selection.to,
-        to: editor.state.selection.to,
-      });
+      recordCaret(editor);
       return true;
     },
-    [disabled, editor],
+    [disabled, editor, recordCaret],
   );
 
   const handleSelectSuggestion = useCallback(
