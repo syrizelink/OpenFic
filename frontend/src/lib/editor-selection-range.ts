@@ -43,7 +43,12 @@ type InlineSpan = { kind: "wrapper"; wrapper: InlineWrapper } | { kind: "leaf"; 
 
 type ContainerFrame =
   | { kind: "blockquote" }
-  | { kind: "list"; isTaskItem: boolean; isFirstBlockInListItem: boolean };
+  | {
+      kind: "list";
+      isTaskItem: boolean;
+      isFirstBlockInListItem: boolean;
+      itemStartLogicalLine: number;
+    };
 
 interface BlockAncestryContext {
   containers: readonly ContainerFrame[];
@@ -281,10 +286,7 @@ function locateTextblockPos(
 
     if (child.type.name === "hardBreak") {
       if (pos <= childStart) {
-        return makeResult(
-          plainOffset,
-          child.marks.map((m) => m.type.name),
-        );
+        return makeResult(plainOffset, child.marks.map((m) => m.type.name));
       }
       subLine += 1;
       plainOffset += 1;
@@ -311,10 +313,7 @@ function locateTextblockPos(
 
     if (!child.isLeaf) {
       if (pos <= childStart) {
-        return makeResult(
-          plainOffset,
-          child.marks.map((m) => m.type.name),
-        );
+        return makeResult(plainOffset, child.marks.map((m) => m.type.name));
       }
       if (pos < childEnd) {
         const innerOffset = Math.max(0, Math.min(pos - (childStart + 1), child.content.size));
@@ -332,17 +331,11 @@ function locateTextblockPos(
     const atomText = getInlineNodeText(child);
     const atomChars = countCharacters(atomText);
     if (pos <= childStart) {
-      return makeResult(
-        plainOffset,
-        child.marks.map((m) => m.type.name),
-      );
+      return makeResult(plainOffset, child.marks.map((m) => m.type.name));
     }
     plainOffset += atomChars;
     if (pos <= childEnd) {
-      return makeResult(
-        plainOffset,
-        child.marks.map((m) => m.type.name),
-      );
+      return makeResult(plainOffset, child.marks.map((m) => m.type.name));
     }
     inlinePos = childEnd;
   }
@@ -447,6 +440,7 @@ function locatePosInNode(
     let itemOffset = nodePos + 1;
     for (let itemIndex = 0; itemIndex < node.childCount; itemIndex += 1) {
       const itemNode = node.child(itemIndex);
+      const itemStartLogicalLine = logicalLineCursor.value;
       const hasSyntheticLeadingEmptyPara =
         itemNode.childCount >= 2 &&
         itemNode.child(0).type.name === "paragraph" &&
@@ -468,6 +462,7 @@ function locatePosInNode(
               kind: "list",
               isTaskItem: itemNode.type.name === "taskItem",
               isFirstBlockInListItem: isFirstSourceBlock,
+              itemStartLogicalLine,
             },
           ],
         };
@@ -599,40 +594,81 @@ function locatePosInMarkdownDoc(doc: ProseMirrorNode, pos: number): LocatedMarkd
   return lastResult;
 }
 
-function measureListMarkerWidths(
+function stripListItemMarkerPrefix(
   line: string,
-  containers: readonly ContainerFrame[],
-): (number | undefined)[] {
+  isTaskItem: boolean,
+): { chars: number; rest: string } {
   let rest = line;
-  return containers.map((frame) => {
-    if (frame.kind === "blockquote") {
-      const match = /^\s*>\s?/.exec(rest);
-      if (match) rest = rest.slice(match[0].length);
-      return undefined;
+  let chars = 0;
+  const markerMatch = /^\s*(?:[-*+]|\d+[.)]|[a-zA-Z]+[.)])\s+/.exec(rest);
+  if (markerMatch) {
+    chars += countCharacters(markerMatch[0]);
+    rest = rest.slice(markerMatch[0].length);
+  }
+  if (isTaskItem) {
+    const taskMatch = /^\[[ xX]\]\s+/.exec(rest);
+    if (taskMatch) {
+      chars += countCharacters(taskMatch[0]);
+      rest = rest.slice(taskMatch[0].length);
     }
-    if (frame.isFirstBlockInListItem) {
-      const markerMatch = /^\s*(?:[-*+]|\d+[.)]|[a-zA-Z]+[.)])\s+/.exec(rest);
-      let width = 0;
-      if (markerMatch) {
-        width += countCharacters(markerMatch[0]);
-        rest = rest.slice(markerMatch[0].length);
-      }
-      if (frame.isTaskItem) {
-        const taskMatch = /^\[[ xX]\]\s+/.exec(rest);
-        if (taskMatch) {
-          width += countCharacters(taskMatch[0]);
-          rest = rest.slice(taskMatch[0].length);
-        }
-      }
-      return width > 0 ? width : undefined;
+  }
+  return { chars, rest };
+}
+
+function stripListContinuationIndent(
+  line: string,
+  limit: number | undefined,
+): { chars: number; rest: string } {
+  const indentMatch = limit !== undefined ? /^ +/.exec(line) : /^\s+/.exec(line);
+  if (!indentMatch) {
+    return { chars: 0, rest: line };
+  }
+  const consumed =
+    limit !== undefined ? Math.min(indentMatch[0].length, limit) : countCharacters(indentMatch[0]);
+  return { chars: consumed, rest: line.slice(consumed) };
+}
+
+function resolveCodeListContinuationWidths(
+  containers: readonly ContainerFrame[],
+  lineNumbers: readonly (number | null)[],
+  sourceLines: readonly string[],
+  lineOverride?: { logicalLine: number; lineNum: number },
+): (number | undefined)[] {
+  const widths: (number | undefined)[] = new Array(containers.length).fill(undefined);
+  const startLines: (number | undefined)[] = containers.map((frame) => {
+    if (frame.kind !== "list") return undefined;
+    if (lineOverride && frame.itemStartLogicalLine === lineOverride.logicalLine) {
+      return lineOverride.lineNum;
     }
-    const indentMatch = /^ +/.exec(rest);
-    if (indentMatch) {
-      rest = rest.slice(indentMatch[0].length);
-      return indentMatch[0].length;
-    }
-    return undefined;
+    return lineNumbers[frame.itemStartLogicalLine] ?? undefined;
   });
+
+  for (let i = 0; i < containers.length; i += 1) {
+    const frame = containers[i];
+    if (frame.kind !== "list") continue;
+    const itemLineNum = startLines[i];
+    if (itemLineNum === undefined) continue;
+
+    let rest = sourceLines[itemLineNum - 1] ?? "";
+    for (let j = 0; j < i; j += 1) {
+      const outer = containers[j];
+      if (outer.kind === "blockquote") {
+        const match = /^\s*>\s?/.exec(rest);
+        if (match) rest = rest.slice(match[0].length);
+        continue;
+      }
+      if (startLines[j] === itemLineNum) {
+        rest = stripListItemMarkerPrefix(rest, outer.isTaskItem).rest;
+      } else {
+        rest = stripListContinuationIndent(rest, widths[j]).rest;
+      }
+    }
+
+    const stripped = stripListItemMarkerPrefix(rest, frame.isTaskItem);
+    widths[i] = stripped.chars > 0 ? stripped.chars : undefined;
+  }
+
+  return widths;
 }
 
 function stripContainerPrefixes(
@@ -656,29 +692,13 @@ function stripContainerPrefixes(
     }
 
     if (frame.isFirstBlockInListItem && isFirstLineOfBlock) {
-      const markerMatch = /^\s*(?:[-*+]|\d+[.)]|[a-zA-Z]+[.)])\s+/.exec(rest);
-      if (markerMatch) {
-        prefixChars += countCharacters(markerMatch[0]);
-        rest = rest.slice(markerMatch[0].length);
-      }
-      if (frame.isTaskItem) {
-        const taskMatch = /^\[[ xX]\]\s+/.exec(rest);
-        if (taskMatch) {
-          prefixChars += countCharacters(taskMatch[0]);
-          rest = rest.slice(taskMatch[0].length);
-        }
-      }
+      const stripped = stripListItemMarkerPrefix(rest, frame.isTaskItem);
+      prefixChars += stripped.chars;
+      rest = stripped.rest;
     } else {
-      const indentLimit = maxListContinuationSpaces?.[index];
-      const indentMatch = indentLimit !== undefined ? /^ +/.exec(rest) : /^\s+/.exec(rest);
-      if (indentMatch) {
-        const consumed =
-          indentLimit !== undefined
-            ? Math.min(indentMatch[0].length, indentLimit)
-            : countCharacters(indentMatch[0]);
-        prefixChars += consumed;
-        rest = rest.slice(consumed);
-      }
+      const stripped = stripListContinuationIndent(rest, maxListContinuationSpaces?.[index]);
+      prefixChars += stripped.chars;
+      rest = stripped.rest;
     }
   }
 
@@ -1234,26 +1254,40 @@ function resolveLineColumnForEndpoint(
       loc.blockStartLogicalLine !== undefined
         ? (lineNumbers[loc.blockStartLogicalLine] ?? resolvedLine)
         : resolvedLine;
+    const hasContainers = loc.ancestry.containers.length > 0;
+    const initialListSpaces = hasContainers
+      ? resolveCodeListContinuationWidths(loc.ancestry.containers, lineNumbers, sourceLines)
+      : undefined;
     const openerLineIndex = firstCodeLine - 2;
     const openerLine = openerLineIndex >= 0 ? (sourceLines[openerLineIndex] ?? "") : "";
-    const openerRest =
-      loc.ancestry.containers.length > 0
-        ? stripContainerPrefixes(openerLine, loc.ancestry.containers, true).rest
-        : openerLine;
+    const openerRest = hasContainers
+      ? stripContainerPrefixes(openerLine, loc.ancestry.containers, true, initialListSpaces).rest
+      : openerLine;
     const fenceMatch = /^( {0,3})(?:```|~~~)/.exec(openerRest);
+    const blockStartLogicalLine = loc.blockStartLogicalLine;
+    const needsOpenerListLine =
+      Boolean(fenceMatch) &&
+      blockStartLogicalLine !== undefined &&
+      firstCodeLine >= 2 &&
+      loc.ancestry.containers.some(
+        (frame) =>
+          frame.kind === "list" && frame.itemStartLogicalLine === blockStartLogicalLine,
+      );
     const maxListSpaces =
-      fenceMatch && loc.ancestry.containers.length > 0
-        ? measureListMarkerWidths(openerLine, loc.ancestry.containers)
-        : undefined;
-    const { prefixChars, rest } =
-      loc.ancestry.containers.length > 0
-        ? stripContainerPrefixes(
-            sourceLine,
-            loc.ancestry.containers,
-            fenceMatch ? false : loc.isFirstLineOfBlock,
-            maxListSpaces,
-          )
-        : { prefixChars: 0, rest: sourceLine };
+      needsOpenerListLine && blockStartLogicalLine !== undefined
+        ? resolveCodeListContinuationWidths(loc.ancestry.containers, lineNumbers, sourceLines, {
+            logicalLine: blockStartLogicalLine,
+            lineNum: firstCodeLine - 1,
+          })
+        : initialListSpaces;
+    const { prefixChars, rest } = hasContainers
+      ? stripContainerPrefixes(
+          sourceLine,
+          loc.ancestry.containers,
+          fenceMatch ? false : loc.isFirstLineOfBlock,
+          maxListSpaces,
+        )
+      : { prefixChars: 0, rest: sourceLine };
     let indentChars = 0;
     if (fenceMatch) {
       const fenceIndent = fenceMatch[1].length;
