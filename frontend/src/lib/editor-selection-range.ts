@@ -41,11 +41,12 @@ interface InlineLeaf {
 
 type InlineSpan = { kind: "wrapper"; wrapper: InlineWrapper } | { kind: "leaf"; leaf: InlineLeaf };
 
+type ContainerFrame =
+  | { kind: "blockquote" }
+  | { kind: "list"; isTaskItem: boolean; isFirstBlockInListItem: boolean };
+
 interface BlockAncestryContext {
-  blockquoteDepth: number;
-  listDepth: number;
-  isFirstLineOfListItem: boolean;
-  isTaskItem: boolean;
+  containers: readonly ContainerFrame[];
   isHeading: boolean;
   isFootnoteDef: boolean;
 }
@@ -311,6 +312,36 @@ function locateTextblockPos(
       continue;
     }
 
+    if (!child.isLeaf) {
+      if (pos <= childStart) {
+        return {
+          logicalLineIndex: startLogicalLine + subLine,
+          softLineCount: segmentSoftNewlines[subLine] ?? 0,
+          kind: "textblock",
+          plainOffset,
+          isFirstLineOfBlock: subLine === 0,
+          ancestry,
+          marksAtPos: child.marks.map((m) => m.type.name),
+        };
+      }
+      if (pos < childEnd) {
+        const innerOffset = Math.max(0, Math.min(pos - (childStart + 1), child.content.size));
+        const innerChars = countCharacters(child.textBetween(0, innerOffset));
+        return {
+          logicalLineIndex: startLogicalLine + subLine,
+          softLineCount: segmentSoftNewlines[subLine] ?? 0,
+          kind: "textblock",
+          plainOffset: plainOffset + innerChars,
+          isFirstLineOfBlock: subLine === 0,
+          ancestry,
+          marksAtPos: child.marks.map((m) => m.type.name),
+        };
+      }
+      plainOffset += countCharacters(getInlineNodeText(child));
+      inlinePos = childEnd;
+      continue;
+    }
+
     const atomText = getInlineNodeText(child);
     const atomChars = countCharacters(atomText);
     if (pos <= childStart) {
@@ -350,13 +381,20 @@ function locateTextblockPos(
   };
 }
 
+function withSubsequentListLines(containers: readonly ContainerFrame[]): ContainerFrame[] {
+  return containers.map((frame) =>
+    frame.kind === "list" && frame.isFirstBlockInListItem
+      ? { ...frame, isFirstBlockInListItem: false }
+      : frame,
+  );
+}
+
 function locatePosInNode(
   node: ProseMirrorNode,
   nodePos: number,
   pos: number,
   logicalLineCursor: { value: number },
   ancestry: BlockAncestryContext,
-  isFirstBlockInListItem = false,
 ): LocatedMarkdownPos | null {
   const { name } = node.type;
   const nodeEnd = nodePos + node.nodeSize;
@@ -371,7 +409,6 @@ function locatePosInNode(
         ...ancestry,
         isHeading: name === "heading",
         isFootnoteDef: name === "footnoteDefinition",
-        isFirstLineOfListItem: ancestry.listDepth > 0 && isFirstBlockInListItem,
       });
     }
     return null;
@@ -419,14 +456,16 @@ function locatePosInNode(
   }
 
   if (name === "blockquote") {
-    const nextAncestry: BlockAncestryContext = {
-      ...ancestry,
-      blockquoteDepth: ancestry.blockquoteDepth + 1,
-    };
     let found: LocatedMarkdownPos | null = null;
     let childOffset = nodePos + 1;
     for (let index = 0; index < node.childCount; index += 1) {
       const child = node.child(index);
+      const baseContainers =
+        index === 0 ? ancestry.containers : withSubsequentListLines(ancestry.containers);
+      const nextAncestry: BlockAncestryContext = {
+        ...ancestry,
+        containers: [...baseContainers, { kind: "blockquote" }],
+      };
       const result = locatePosInNode(child, childOffset, pos, logicalLineCursor, nextAncestry);
       if (!found && result) found = result;
       childOffset += child.nodeSize;
@@ -439,22 +478,31 @@ function locatePosInNode(
     let itemOffset = nodePos + 1;
     for (let itemIndex = 0; itemIndex < node.childCount; itemIndex += 1) {
       const itemNode = node.child(itemIndex);
-      const itemAncestry: BlockAncestryContext = {
-        ...ancestry,
-        listDepth: ancestry.listDepth + 1,
-        isTaskItem: itemNode.type.name === "taskItem",
-      };
+      const hasSyntheticLeadingEmptyPara =
+        itemNode.childCount >= 2 &&
+        itemNode.child(0).type.name === "paragraph" &&
+        itemNode.child(0).content.size === 0 &&
+        itemNode.child(1).type.name !== "paragraph";
       let childOffset = itemOffset + 1;
       for (let childIndex = 0; childIndex < itemNode.childCount; childIndex += 1) {
         const child = itemNode.child(childIndex);
-        const result = locatePosInNode(
-          child,
-          childOffset,
-          pos,
-          logicalLineCursor,
-          itemAncestry,
-          childIndex === 0,
-        );
+        const isFirstSourceBlock =
+          childIndex === 0 || (hasSyntheticLeadingEmptyPara && childIndex === 1);
+        const baseContainers = isFirstSourceBlock
+          ? ancestry.containers
+          : withSubsequentListLines(ancestry.containers);
+        const itemAncestry: BlockAncestryContext = {
+          ...ancestry,
+          containers: [
+            ...baseContainers,
+            {
+              kind: "list",
+              isTaskItem: itemNode.type.name === "taskItem",
+              isFirstBlockInListItem: isFirstSourceBlock,
+            },
+          ],
+        };
+        const result = locatePosInNode(child, childOffset, pos, logicalLineCursor, itemAncestry);
         if (!found && result) found = result;
         childOffset += child.nodeSize;
       }
@@ -547,10 +595,7 @@ function locatePosInMarkdownDoc(doc: ProseMirrorNode, pos: number): LocatedMarkd
   const clampedPos = Math.max(0, Math.min(pos, doc.content.size));
   const cursor = { value: 0 };
   const baseAncestry: BlockAncestryContext = {
-    blockquoteDepth: 0,
-    listDepth: 0,
-    isFirstLineOfListItem: false,
-    isTaskItem: false,
+    containers: [],
     isHeading: false,
     isFootnoteDef: false,
   };
@@ -585,42 +630,31 @@ function locatePosInMarkdownDoc(doc: ProseMirrorNode, pos: number): LocatedMarkd
   return lastResult;
 }
 
-function stripBlockquotePrefixes(
+function stripContainerPrefixes(
   line: string,
-  depth: number,
+  containers: readonly ContainerFrame[],
+  isFirstLineOfBlock: boolean,
 ): { prefixChars: number; rest: string } {
   let rest = line;
   let prefixChars = 0;
-  for (let i = 0; i < depth; i += 1) {
-    const match = /^\s*>\s?/.exec(rest);
-    if (!match) break;
-    prefixChars += countCharacters(match[0]);
-    rest = rest.slice(match[0].length);
-  }
-  return { prefixChars, rest };
-}
 
-function stripTextblockLinePrefix(
-  sourceLine: string,
-  loc: LocatedMarkdownPos,
-): { prefixChars: number; inlineSource: string } {
-  let rest = sourceLine;
-  let prefixChars = 0;
+  for (const frame of containers) {
+    if (frame.kind === "blockquote") {
+      const match = /^\s*>\s?/.exec(rest);
+      if (match) {
+        prefixChars += countCharacters(match[0]);
+        rest = rest.slice(match[0].length);
+      }
+      continue;
+    }
 
-  if (loc.ancestry.blockquoteDepth > 0) {
-    const stripped = stripBlockquotePrefixes(rest, loc.ancestry.blockquoteDepth);
-    prefixChars += stripped.prefixChars;
-    rest = stripped.rest;
-  }
-
-  if (loc.ancestry.listDepth > 0) {
-    if (loc.ancestry.isFirstLineOfListItem && loc.isFirstLineOfBlock) {
+    if (frame.isFirstBlockInListItem && isFirstLineOfBlock) {
       const markerMatch = /^\s*(?:[-*+]|\d+[.)]|[a-zA-Z]+[.)])\s+/.exec(rest);
       if (markerMatch) {
         prefixChars += countCharacters(markerMatch[0]);
         rest = rest.slice(markerMatch[0].length);
       }
-      if (loc.ancestry.isTaskItem) {
+      if (frame.isTaskItem) {
         const taskMatch = /^\[[ xX]\]\s+/.exec(rest);
         if (taskMatch) {
           prefixChars += countCharacters(taskMatch[0]);
@@ -635,6 +669,21 @@ function stripTextblockLinePrefix(
       }
     }
   }
+
+  return { prefixChars, rest };
+}
+
+function stripTextblockLinePrefix(
+  sourceLine: string,
+  loc: LocatedMarkdownPos,
+): { prefixChars: number; inlineSource: string } {
+  const stripped = stripContainerPrefixes(
+    sourceLine,
+    loc.ancestry.containers,
+    loc.isFirstLineOfBlock,
+  );
+  let rest = stripped.rest;
+  let prefixChars = stripped.prefixChars;
 
   if (loc.ancestry.isFootnoteDef) {
     if (loc.isFirstLineOfBlock) {
@@ -870,13 +919,27 @@ function buildInlineSpans(
       const fnMatch = /^\[\^([^\]]+)\]$/.exec(raw);
       const label = fnMatch?.[1] ?? token.text ?? "";
       const visChars = countCharacters(label);
+      const openChars = raw.startsWith("[^") ? 2 : 0;
       spans.push({
-        kind: "leaf",
-        leaf: {
-          srcStart: srcCursor,
-          srcEnd: srcCursor + rawLen,
+        kind: "wrapper",
+        wrapper: {
+          openStart: srcCursor,
+          innerStart: srcCursor + openChars,
+          innerEnd: srcCursor + openChars + visChars,
+          closeEnd: srcCursor + rawLen,
           visStart: visCursor,
           visEnd: visCursor + visChars,
+          children: [
+            {
+              kind: "leaf",
+              leaf: {
+                srcStart: srcCursor + openChars,
+                srcEnd: srcCursor + openChars + visChars,
+                visStart: visCursor,
+                visEnd: visCursor + visChars,
+              },
+            },
+          ],
         },
       });
       srcCursor += rawLen;
@@ -1143,8 +1206,8 @@ function resolveLineColumnForEndpoint(
 
   if (loc.kind === "code") {
     const { prefixChars, rest } =
-      loc.ancestry.blockquoteDepth > 0
-        ? stripBlockquotePrefixes(sourceLine, loc.ancestry.blockquoteDepth)
+      loc.ancestry.containers.length > 0
+        ? stripContainerPrefixes(sourceLine, loc.ancestry.containers, loc.isFirstLineOfBlock)
         : { prefixChars: 0, rest: sourceLine };
     const firstCodeLine =
       loc.blockStartLogicalLine !== undefined
@@ -1153,8 +1216,8 @@ function resolveLineColumnForEndpoint(
     const openerLineIndex = firstCodeLine - 2;
     const openerLine = openerLineIndex >= 0 ? (sourceLines[openerLineIndex] ?? "") : "";
     const openerRest =
-      loc.ancestry.blockquoteDepth > 0
-        ? stripBlockquotePrefixes(openerLine, loc.ancestry.blockquoteDepth).rest
+      loc.ancestry.containers.length > 0
+        ? stripContainerPrefixes(openerLine, loc.ancestry.containers, true).rest
         : openerLine;
     const fenceMatch = /^( {0,3})(?:```|~~~)/.exec(openerRest);
     let indentChars = 0;
@@ -1176,8 +1239,8 @@ function resolveLineColumnForEndpoint(
 
   if (loc.kind === "table") {
     const strippedTableLine =
-      loc.ancestry.blockquoteDepth > 0
-        ? stripBlockquotePrefixes(sourceLine, loc.ancestry.blockquoteDepth)
+      loc.ancestry.containers.length > 0
+        ? stripContainerPrefixes(sourceLine, loc.ancestry.containers, loc.isFirstLineOfBlock)
         : { prefixChars: 0, rest: sourceLine };
     const cellSource = extractTableCellSource(strippedTableLine.rest, loc.cellIndex ?? 0);
     if (!cellSource) {
