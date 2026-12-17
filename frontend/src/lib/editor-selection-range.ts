@@ -286,10 +286,7 @@ function locateTextblockPos(
 
     if (child.type.name === "hardBreak") {
       if (pos <= childStart) {
-        return makeResult(
-          plainOffset,
-          child.marks.map((m) => m.type.name),
-        );
+        return makeResult(plainOffset, child.marks.map((m) => m.type.name));
       }
       subLine += 1;
       plainOffset += 1;
@@ -316,10 +313,7 @@ function locateTextblockPos(
 
     if (!child.isLeaf) {
       if (pos <= childStart) {
-        return makeResult(
-          plainOffset,
-          child.marks.map((m) => m.type.name),
-        );
+        return makeResult(plainOffset, child.marks.map((m) => m.type.name));
       }
       if (pos < childEnd) {
         const innerOffset = Math.max(0, Math.min(pos - (childStart + 1), child.content.size));
@@ -337,17 +331,11 @@ function locateTextblockPos(
     const atomText = getInlineNodeText(child);
     const atomChars = countCharacters(atomText);
     if (pos <= childStart) {
-      return makeResult(
-        plainOffset,
-        child.marks.map((m) => m.type.name),
-      );
+      return makeResult(plainOffset, child.marks.map((m) => m.type.name));
     }
     plainOffset += atomChars;
     if (pos <= childEnd) {
-      return makeResult(
-        plainOffset,
-        child.marks.map((m) => m.type.name),
-      );
+      return makeResult(plainOffset, child.marks.map((m) => m.type.name));
     }
     inlinePos = childEnd;
   }
@@ -889,16 +877,27 @@ function buildInlineSpans(
 
     if (token.type === "codespan") {
       const codeText = token.text ?? "";
-      const textIdx = codeText ? raw.indexOf(codeText) : -1;
-      if (textIdx >= 0) {
-        const openChars = countCharacters(raw.slice(0, textIdx));
+      const fence = /^`+/.exec(raw)?.[0] ?? "";
+      const fenceLen = fence.length;
+      if (fenceLen > 0 && raw.length >= fenceLen * 2 && raw.endsWith(fence)) {
+        const interior = raw.slice(fenceLen, raw.length - fenceLen);
+        const normalizedInterior = interior.replace(/\r\n?|\n/g, " ");
+        const hasStrippedPadding =
+          normalizedInterior.length >= 2 &&
+          normalizedInterior.startsWith(" ") &&
+          normalizedInterior.endsWith(" ") &&
+          /[^ ]/.test(normalizedInterior);
+        const pad = hasStrippedPadding ? 1 : 0;
+        const innerRaw = interior.slice(pad, interior.length - pad);
+        const openChars = fenceLen + pad;
+        const innerSrcChars = countCharacters(innerRaw);
         const codeChars = countCharacters(codeText);
         spans.push({
           kind: "wrapper",
           wrapper: {
             openStart: srcCursor,
             innerStart: srcCursor + openChars,
-            innerEnd: srcCursor + openChars + codeChars,
+            innerEnd: srcCursor + openChars + innerSrcChars,
             closeEnd: srcCursor + rawLen,
             visStart: visCursor,
             visEnd: visCursor + codeChars,
@@ -907,7 +906,7 @@ function buildInlineSpans(
                 kind: "leaf",
                 leaf: {
                   srcStart: srcCursor + openChars,
-                  srcEnd: srcCursor + openChars + codeChars,
+                  srcEnd: srcCursor + openChars + innerSrcChars,
                   visStart: visCursor,
                   visEnd: visCursor + codeChars,
                 },
@@ -1074,10 +1073,7 @@ function resolveVisOffsetInSpans(
       );
 
     if (targetVis === wrapper.visStart) {
-      if (
-        bothInsideWrapper ||
-        (!isEndEndpoint && rangeFromVis > 0 && rangeToVis > wrapper.visEnd)
-      ) {
+      if (bothInsideWrapper || (!isEndEndpoint && rangeFromVis > 0 && rangeToVis > wrapper.visEnd)) {
         return resolveChild() ?? wrapper.innerStart;
       }
       return wrapper.openStart;
@@ -1291,7 +1287,8 @@ function resolveLineColumnForEndpoint(
       blockStartLogicalLine !== undefined &&
       firstCodeLine >= 2 &&
       loc.ancestry.containers.some(
-        (frame) => frame.kind === "list" && frame.itemStartLogicalLine === blockStartLogicalLine,
+        (frame) =>
+          frame.kind === "list" && frame.itemStartLogicalLine === blockStartLogicalLine,
       );
     const maxListSpaces =
       needsOpenerListLine && blockStartLogicalLine !== undefined
