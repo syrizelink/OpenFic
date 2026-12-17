@@ -1,4 +1,5 @@
 import { Box, Flex, IconButton, Tooltip } from "@radix-ui/themes";
+import { useQueryClient } from "@tanstack/react-query";
 import { Bot, List, MessageSquareQuote } from "lucide-react";
 import { motion } from "motion/react";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -59,6 +60,7 @@ function blurMobileEditorElement(): void {
 
 export function WritingPage() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const editorSidebarControls = useEditorSidebarControls();
   const { projectId } = useParams<{ projectId: string }>();
   const { appendToAssistant, isMobile, openAssistantSidebar } = useAppShell();
@@ -367,10 +369,21 @@ export function WritingPage() {
     }) => {
       const tabActivated = replaceActiveChapterTab(chapterId, title, scrollTop);
       if (tabActivated) {
-        const authoritativeEntity =
-          readModeEntry?.chapterId === chapterId && readModeEntry.serverChapter
-            ? readModeEntry.serverChapter
-            : chapter;
+        const capturedServerChapter =
+          readModeEntry?.chapterId === chapterId ? readModeEntry.serverChapter : null;
+        const cachedServerChapter = queryClient.getQueryData<Chapter>(["chapter", chapterId]);
+        let authoritativeEntity: Chapter | null | undefined =
+          capturedServerChapter ?? cachedServerChapter ?? chapter;
+        if (capturedServerChapter && cachedServerChapter) {
+          const capturedTime = Date.parse(capturedServerChapter.updatedAt);
+          const cachedTime = Date.parse(cachedServerChapter.updatedAt);
+          if (
+            Number.isFinite(cachedTime) &&
+            (!Number.isFinite(capturedTime) || cachedTime > capturedTime)
+          ) {
+            authoritativeEntity = cachedServerChapter;
+          }
+        }
         const resolvedSeed = authoritativeEntity
           ? await resolveWritingEditorEntityFromSnapshot("chapter", authoritativeEntity, {
               allowDeleteWorkingCopy: false,
@@ -387,7 +400,7 @@ export function WritingPage() {
       setReaderJumpRequest(null);
       setChapterEditorMode("edit");
     },
-    [readModeEntry, replaceActiveChapterTab, setChapterEditorMode, setCurrentChapter],
+    [queryClient, readModeEntry, replaceActiveChapterTab, setChapterEditorMode, setCurrentChapter],
   );
 
   const handleReaderActiveChapterChange = useCallback(
