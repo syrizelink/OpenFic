@@ -2,7 +2,7 @@ import type { MarkdownManager } from "@tiptap/markdown";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Editor } from "@tiptap/react";
 
-import { resolveMarkdownDocLineNumbers } from "@/components/markdown-line-numbers";
+import { resolveMarkdownDocLineInfo } from "@/components/markdown-line-numbers";
 
 export interface SelectionPosition {
   line: number;
@@ -1247,6 +1247,7 @@ function mapCombinedSrcOffsetToPosition(
 function resolveLineColumnForEndpoint(
   loc: LocatedMarkdownPos | null,
   lineNumbers: readonly (number | null)[],
+  lineSpans: readonly number[],
   sourceLines: readonly string[],
   inlineLexer: MarkdownInlineLexer | null,
   pairedSameLineLoc: LocatedMarkdownPos | null,
@@ -1393,8 +1394,9 @@ function resolveLineColumnForEndpoint(
       resolvedSegLine !== null && resolvedSegLine !== undefined
         ? Math.max(0, Math.min(resolvedSegLine - 1, sourceLines.length - 1))
         : Math.min(prevBaseLineIndex + (segIdx === 0 ? 0 : 1), sourceLines.length - 1);
+    const resolvedSegSpan = lineSpans[blockStartLogical + segIdx] ?? 1;
     const segLineCount = Math.min(
-      1 + (segCounts[segIdx] ?? 0),
+      Math.max(1 + (segCounts[segIdx] ?? 0), resolvedSegSpan),
       Math.max(1, sourceLines.length - segBaseLineIndex),
     );
     for (let soft = 0; soft < segLineCount; soft += 1) {
@@ -1458,7 +1460,7 @@ export function computeMarkdownSourceSelectionRange(
   const startPos = Math.max(0, Math.min(from, to, editor.state.doc.content.size));
   const endPos = Math.max(startPos, Math.min(Math.max(from, to), editor.state.doc.content.size));
 
-  const lineNumbers = resolveMarkdownDocLineNumbers(editor, normalizedSource);
+  const { lineNumbers, lineSpans } = resolveMarkdownDocLineInfo(editor, normalizedSource);
   const inlineLexer = createDocumentInlineLexer(editor, normalizedSource);
   const locFrom = locatePosInMarkdownDoc(editor.state.doc, startPos);
 
@@ -1481,6 +1483,7 @@ export function computeMarkdownSourceSelectionRange(
     const caret = resolveLineColumnForEndpoint(
       resolvedLoc,
       lineNumbers,
+      lineSpans,
       sourceLines,
       inlineLexer,
       resolvedLoc,
@@ -1494,6 +1497,7 @@ export function computeMarkdownSourceSelectionRange(
   const start = resolveLineColumnForEndpoint(
     locFrom,
     lineNumbers,
+    lineSpans,
     sourceLines,
     inlineLexer,
     locTo,
@@ -1502,6 +1506,7 @@ export function computeMarkdownSourceSelectionRange(
   const end = resolveLineColumnForEndpoint(
     locTo,
     lineNumbers,
+    lineSpans,
     sourceLines,
     inlineLexer,
     locFrom,
