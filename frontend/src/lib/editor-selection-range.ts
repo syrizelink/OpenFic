@@ -940,19 +940,38 @@ function resolveVisOffsetInSpans(
   return null;
 }
 
+interface MarkdownInlineLexer {
+  inlineTokens: (src: string) => unknown[];
+}
+
+function createDocumentInlineLexer(
+  editor: Editor,
+  normalizedSource: string,
+): MarkdownInlineLexer | null {
+  const manager = editor.markdown as MarkdownManager | undefined;
+  const markedInstance = manager?.instance;
+  if (!markedInstance?.Lexer) return null;
+
+  try {
+    const lexer = new markedInstance.Lexer(markedInstance.defaults);
+    lexer.blockTokens(normalizedSource);
+    return lexer as unknown as MarkdownInlineLexer;
+  } catch {
+    return null;
+  }
+}
+
 function mapPlainOffsetsInInlineSource(
   inlineSource: string,
   prefixChars: number,
   plainFrom: number,
   plainTo: number,
-  editor: Editor,
+  inlineLexer: MarkdownInlineLexer | null,
   isCollapsedInsideMark: boolean,
 ): { startCol: number; endCol: number } {
-  const manager = editor.markdown as MarkdownManager | undefined;
-  const markedInstance = manager?.instance;
   const cleanInline = inlineSource.replace(/\\$/, "");
 
-  if (!markedInstance?.Lexer) {
+  if (!inlineLexer) {
     return {
       startCol: prefixChars + plainFrom + 1,
       endCol: prefixChars + plainTo + 1,
@@ -960,8 +979,7 @@ function mapPlainOffsetsInInlineSource(
   }
 
   try {
-    const lexer = new markedInstance.Lexer(markedInstance.defaults);
-    const tokens = lexer.inlineTokens(cleanInline) as unknown as MarkdownLexerToken[];
+    const tokens = inlineLexer.inlineTokens(cleanInline) as unknown as MarkdownLexerToken[];
     const { spans, srcLen } = buildInlineSpans(tokens, 0, 0);
 
     const startSrc =
@@ -1042,7 +1060,7 @@ function resolveLineColumnForEndpoint(
   loc: LocatedMarkdownPos | null,
   lineNumbers: readonly (number | null)[],
   sourceLines: readonly string[],
-  editor: Editor,
+  inlineLexer: MarkdownInlineLexer | null,
   pairedSameLineLoc: LocatedMarkdownPos | null,
   isEndEndpoint: boolean,
 ): SelectionPosition {
@@ -1138,7 +1156,7 @@ function resolveLineColumnForEndpoint(
       cellSource.prefixChars,
       fromVis,
       toVis,
-      editor,
+      inlineLexer,
       isCollapsedInsideMark,
     );
     return {
@@ -1169,7 +1187,7 @@ function resolveLineColumnForEndpoint(
     prefixChars,
     fromVis,
     toVis,
-    editor,
+    inlineLexer,
     isCollapsedInsideMark,
   );
   return {
@@ -1190,6 +1208,7 @@ export function computeMarkdownSourceSelectionRange(
   const endPos = Math.max(startPos, Math.min(Math.max(from, to), editor.state.doc.content.size));
 
   const lineNumbers = resolveMarkdownDocLineNumbers(editor, normalizedSource);
+  const inlineLexer = createDocumentInlineLexer(editor, normalizedSource);
   const locFrom = locatePosInMarkdownDoc(editor.state.doc, startPos);
 
   if (startPos === endPos) {
@@ -1212,7 +1231,7 @@ export function computeMarkdownSourceSelectionRange(
       resolvedLoc,
       lineNumbers,
       sourceLines,
-      editor,
+      inlineLexer,
       resolvedLoc,
       useEndEndpoint,
     );
@@ -1225,11 +1244,18 @@ export function computeMarkdownSourceSelectionRange(
     locFrom,
     lineNumbers,
     sourceLines,
-    editor,
+    inlineLexer,
     locTo,
     false,
   );
-  const end = resolveLineColumnForEndpoint(locTo, lineNumbers, sourceLines, editor, locFrom, true);
+  const end = resolveLineColumnForEndpoint(
+    locTo,
+    lineNumbers,
+    sourceLines,
+    inlineLexer,
+    locFrom,
+    true,
+  );
 
   const startOffset = positionToUtf16Offset(sourceLines, start);
   const endOffset = Math.max(startOffset, positionToUtf16Offset(sourceLines, end));
