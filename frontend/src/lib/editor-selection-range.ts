@@ -54,7 +54,7 @@ interface BlockAncestryContext {
 interface LocatedMarkdownPos {
   logicalLineIndex: number;
   blockStartLogicalLine?: number;
-  softLineCount?: number;
+  segmentSoftLineCounts?: readonly number[];
   kind: "textblock" | "code" | "hr" | "table";
   plainOffset: number;
   cellIndex?: number;
@@ -254,10 +254,25 @@ function locateTextblockPos(
   startLogicalLine: number,
   ancestry: BlockAncestryContext,
 ): LocatedMarkdownPos {
-  const segmentSoftNewlines = countSegmentSoftNewlines(node);
+  const segmentSoftLineCounts = countSegmentSoftNewlines(node);
   let subLine = 0;
   let plainOffset = 0;
   let inlinePos = nodePos + 1;
+
+  const makeResult = (
+    offset: number,
+    marksAtPos: readonly string[],
+    lineIndex = startLogicalLine + subLine,
+  ): LocatedMarkdownPos => ({
+    logicalLineIndex: lineIndex,
+    blockStartLogicalLine: startLogicalLine,
+    segmentSoftLineCounts,
+    kind: "textblock",
+    plainOffset: offset,
+    isFirstLineOfBlock: lineIndex === startLogicalLine,
+    ancestry,
+    marksAtPos,
+  });
 
   for (let index = 0; index < node.childCount; index += 1) {
     const child = node.child(index);
@@ -266,28 +281,15 @@ function locateTextblockPos(
 
     if (child.type.name === "hardBreak") {
       if (pos <= childStart) {
-        return {
-          logicalLineIndex: startLogicalLine + subLine,
-          softLineCount: segmentSoftNewlines[subLine] ?? 0,
-          kind: "textblock",
+        return makeResult(
           plainOffset,
-          isFirstLineOfBlock: subLine === 0,
-          ancestry,
-          marksAtPos: child.marks.map((m) => m.type.name),
-        };
+          child.marks.map((m) => m.type.name),
+        );
       }
       subLine += 1;
-      plainOffset = 0;
+      plainOffset += 1;
       if (pos <= childEnd) {
-        return {
-          logicalLineIndex: startLogicalLine + subLine,
-          softLineCount: segmentSoftNewlines[subLine] ?? 0,
-          kind: "textblock",
-          plainOffset: 0,
-          isFirstLineOfBlock: false,
-          ancestry,
-          marksAtPos: [],
-        };
+        return makeResult(plainOffset, []);
       }
       inlinePos = childEnd;
       continue;
@@ -297,15 +299,10 @@ function locateTextblockPos(
       const text = child.text ?? "";
       if (pos <= childEnd) {
         const localChars = countCharacters(text.slice(0, Math.max(0, pos - childStart)));
-        return {
-          logicalLineIndex: startLogicalLine + subLine,
-          softLineCount: segmentSoftNewlines[subLine] ?? 0,
-          kind: "textblock",
-          plainOffset: plainOffset + localChars,
-          isFirstLineOfBlock: subLine === 0,
-          ancestry,
-          marksAtPos: child.marks.map((m) => m.type.name),
-        };
+        return makeResult(
+          plainOffset + localChars,
+          child.marks.map((m) => m.type.name),
+        );
       }
       plainOffset += countCharacters(text);
       inlinePos = childEnd;
@@ -314,28 +311,18 @@ function locateTextblockPos(
 
     if (!child.isLeaf) {
       if (pos <= childStart) {
-        return {
-          logicalLineIndex: startLogicalLine + subLine,
-          softLineCount: segmentSoftNewlines[subLine] ?? 0,
-          kind: "textblock",
+        return makeResult(
           plainOffset,
-          isFirstLineOfBlock: subLine === 0,
-          ancestry,
-          marksAtPos: child.marks.map((m) => m.type.name),
-        };
+          child.marks.map((m) => m.type.name),
+        );
       }
       if (pos < childEnd) {
         const innerOffset = Math.max(0, Math.min(pos - (childStart + 1), child.content.size));
         const innerChars = countCharacters(child.textBetween(0, innerOffset));
-        return {
-          logicalLineIndex: startLogicalLine + subLine,
-          softLineCount: segmentSoftNewlines[subLine] ?? 0,
-          kind: "textblock",
-          plainOffset: plainOffset + innerChars,
-          isFirstLineOfBlock: subLine === 0,
-          ancestry,
-          marksAtPos: child.marks.map((m) => m.type.name),
-        };
+        return makeResult(
+          plainOffset + innerChars,
+          child.marks.map((m) => m.type.name),
+        );
       }
       plainOffset += countCharacters(getInlineNodeText(child));
       inlinePos = childEnd;
@@ -345,40 +332,22 @@ function locateTextblockPos(
     const atomText = getInlineNodeText(child);
     const atomChars = countCharacters(atomText);
     if (pos <= childStart) {
-      return {
-        logicalLineIndex: startLogicalLine + subLine,
-        softLineCount: segmentSoftNewlines[subLine] ?? 0,
-        kind: "textblock",
+      return makeResult(
         plainOffset,
-        isFirstLineOfBlock: subLine === 0,
-        ancestry,
-        marksAtPos: child.marks.map((m) => m.type.name),
-      };
+        child.marks.map((m) => m.type.name),
+      );
     }
     plainOffset += atomChars;
     if (pos <= childEnd) {
-      return {
-        logicalLineIndex: startLogicalLine + subLine,
-        softLineCount: segmentSoftNewlines[subLine] ?? 0,
-        kind: "textblock",
+      return makeResult(
         plainOffset,
-        isFirstLineOfBlock: subLine === 0,
-        ancestry,
-        marksAtPos: child.marks.map((m) => m.type.name),
-      };
+        child.marks.map((m) => m.type.name),
+      );
     }
     inlinePos = childEnd;
   }
 
-  return {
-    logicalLineIndex: startLogicalLine + subLine,
-    softLineCount: segmentSoftNewlines[subLine] ?? 0,
-    kind: "textblock",
-    plainOffset,
-    isFirstLineOfBlock: subLine === 0,
-    ancestry,
-    marksAtPos: [],
-  };
+  return makeResult(plainOffset, []);
 }
 
 function withSubsequentListLines(containers: readonly ContainerFrame[]): ContainerFrame[] {
@@ -885,7 +854,22 @@ function buildInlineSpans(
       continue;
     }
 
-    if (token.type === "html" || token.type === "br") {
+    if (token.type === "br") {
+      spans.push({
+        kind: "leaf",
+        leaf: {
+          srcStart: srcCursor,
+          srcEnd: srcCursor + rawLen,
+          visStart: visCursor,
+          visEnd: visCursor + 1,
+        },
+      });
+      srcCursor += rawLen;
+      visCursor += 1;
+      continue;
+    }
+
+    if (token.type === "html") {
       spans.push({
         kind: "leaf",
         leaf: {
@@ -1058,8 +1042,6 @@ function mapPlainOffsetsInInlineSource(
   inlineLexer: MarkdownInlineLexer | null,
   isCollapsedInsideMark: boolean,
 ): { startCol: number; endCol: number } {
-  const cleanInline = inlineSource.replace(/\\$/, "");
-
   if (!inlineLexer) {
     return {
       startCol: prefixChars + plainFrom + 1,
@@ -1068,7 +1050,7 @@ function mapPlainOffsetsInInlineSource(
   }
 
   try {
-    const tokens = inlineLexer.inlineTokens(cleanInline) as unknown as MarkdownLexerToken[];
+    const tokens = inlineLexer.inlineTokens(inlineSource) as unknown as MarkdownLexerToken[];
     const { spans, srcLen } = buildInlineSpans(tokens, 0, 0);
 
     const startSrc =
@@ -1283,42 +1265,57 @@ function resolveLineColumnForEndpoint(
     };
   }
 
-  const segmentLineCount = Math.min(
-    1 + (loc.softLineCount ?? 0),
-    Math.max(1, sourceLines.length - lineIndex),
-  );
+  const blockStartLogical = loc.blockStartLogicalLine ?? loc.logicalLineIndex;
+  const segCounts = loc.segmentSoftLineCounts ?? [0];
   const segmentLines: { prefixChars: number; inlineSource: string; rawLineIndex: number }[] = [];
-  for (let offset = 0; offset < segmentLineCount; offset += 1) {
-    const rawLineIndex = lineIndex + offset;
-    const { prefixChars, inlineSource } = stripTextblockLinePrefix(
-      sourceLines[rawLineIndex] ?? "",
-      {
-        ...loc,
-        isFirstLineOfBlock: loc.isFirstLineOfBlock && offset === 0,
-      },
+  let prevBaseLineIndex = lineIndex;
+
+  for (let segIdx = 0; segIdx < segCounts.length; segIdx += 1) {
+    const resolvedSegLine = lineNumbers[blockStartLogical + segIdx];
+    const segBaseLineIndex =
+      resolvedSegLine !== null && resolvedSegLine !== undefined
+        ? Math.max(0, Math.min(resolvedSegLine - 1, sourceLines.length - 1))
+        : Math.min(prevBaseLineIndex + (segIdx === 0 ? 0 : 1), sourceLines.length - 1);
+    const segLineCount = Math.min(
+      1 + (segCounts[segIdx] ?? 0),
+      Math.max(1, sourceLines.length - segBaseLineIndex),
     );
-    segmentLines.push({
-      prefixChars,
-      inlineSource:
-        offset === segmentLineCount - 1 ? inlineSource.replace(/\\$/, "") : inlineSource,
-      rawLineIndex,
-    });
+    for (let soft = 0; soft < segLineCount; soft += 1) {
+      const rawLineIndex = segBaseLineIndex + soft;
+      const { prefixChars, inlineSource } = stripTextblockLinePrefix(
+        sourceLines[rawLineIndex] ?? "",
+        {
+          ...loc,
+          isFirstLineOfBlock: segIdx === 0 && soft === 0,
+        },
+      );
+      segmentLines.push({
+        prefixChars,
+        inlineSource,
+        rawLineIndex,
+      });
+      prevBaseLineIndex = rawLineIndex;
+    }
   }
+
   const combinedInline = segmentLines.map((seg) => seg.inlineSource).join("\n");
-  const sameLine =
-    pairedSameLineLoc !== null && pairedSameLineLoc.logicalLineIndex === loc.logicalLineIndex;
-  const fromVis = sameLine
+  const sameTextblock =
+    pairedSameLineLoc !== null &&
+    pairedSameLineLoc.kind === "textblock" &&
+    (pairedSameLineLoc.blockStartLogicalLine ?? pairedSameLineLoc.logicalLineIndex) ===
+      blockStartLogical;
+  const fromVis = sameTextblock
     ? Math.min(loc.plainOffset, pairedSameLineLoc.plainOffset)
     : isEndEndpoint
       ? 0
       : loc.plainOffset;
-  const toVis = sameLine
+  const toVis = sameTextblock
     ? Math.max(loc.plainOffset, pairedSameLineLoc.plainOffset)
     : isEndEndpoint
       ? loc.plainOffset
       : Number.MAX_SAFE_INTEGER;
   const isCollapsedInsideMark =
-    Boolean(sameLine && loc.plainOffset === pairedSameLineLoc?.plainOffset) &&
+    Boolean(sameTextblock && loc.plainOffset === pairedSameLineLoc?.plainOffset) &&
     loc.marksAtPos.length > 0;
 
   const cols = mapPlainOffsetsInInlineSource(
