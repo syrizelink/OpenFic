@@ -599,15 +599,53 @@ function locatePosInMarkdownDoc(doc: ProseMirrorNode, pos: number): LocatedMarkd
   return lastResult;
 }
 
+function measureListMarkerWidths(
+  line: string,
+  containers: readonly ContainerFrame[],
+): (number | undefined)[] {
+  let rest = line;
+  return containers.map((frame) => {
+    if (frame.kind === "blockquote") {
+      const match = /^\s*>\s?/.exec(rest);
+      if (match) rest = rest.slice(match[0].length);
+      return undefined;
+    }
+    if (frame.isFirstBlockInListItem) {
+      const markerMatch = /^\s*(?:[-*+]|\d+[.)]|[a-zA-Z]+[.)])\s+/.exec(rest);
+      let width = 0;
+      if (markerMatch) {
+        width += countCharacters(markerMatch[0]);
+        rest = rest.slice(markerMatch[0].length);
+      }
+      if (frame.isTaskItem) {
+        const taskMatch = /^\[[ xX]\]\s+/.exec(rest);
+        if (taskMatch) {
+          width += countCharacters(taskMatch[0]);
+          rest = rest.slice(taskMatch[0].length);
+        }
+      }
+      return width > 0 ? width : undefined;
+    }
+    const indentMatch = /^ +/.exec(rest);
+    if (indentMatch) {
+      rest = rest.slice(indentMatch[0].length);
+      return indentMatch[0].length;
+    }
+    return undefined;
+  });
+}
+
 function stripContainerPrefixes(
   line: string,
   containers: readonly ContainerFrame[],
   isFirstLineOfBlock: boolean,
+  maxListContinuationSpaces?: readonly (number | undefined)[],
 ): { prefixChars: number; rest: string } {
   let rest = line;
   let prefixChars = 0;
 
-  for (const frame of containers) {
+  for (let index = 0; index < containers.length; index += 1) {
+    const frame = containers[index];
     if (frame.kind === "blockquote") {
       const match = /^\s*>\s?/.exec(rest);
       if (match) {
@@ -631,10 +669,15 @@ function stripContainerPrefixes(
         }
       }
     } else {
-      const indentMatch = /^\s+/.exec(rest);
+      const indentLimit = maxListContinuationSpaces?.[index];
+      const indentMatch = indentLimit !== undefined ? /^ +/.exec(rest) : /^\s+/.exec(rest);
       if (indentMatch) {
-        prefixChars += countCharacters(indentMatch[0]);
-        rest = rest.slice(indentMatch[0].length);
+        const consumed =
+          indentLimit !== undefined
+            ? Math.min(indentMatch[0].length, indentLimit)
+            : countCharacters(indentMatch[0]);
+        prefixChars += consumed;
+        rest = rest.slice(consumed);
       }
     }
   }
@@ -1187,10 +1230,6 @@ function resolveLineColumnForEndpoint(
   }
 
   if (loc.kind === "code") {
-    const { prefixChars, rest } =
-      loc.ancestry.containers.length > 0
-        ? stripContainerPrefixes(sourceLine, loc.ancestry.containers, loc.isFirstLineOfBlock)
-        : { prefixChars: 0, rest: sourceLine };
     const firstCodeLine =
       loc.blockStartLogicalLine !== undefined
         ? (lineNumbers[loc.blockStartLogicalLine] ?? resolvedLine)
@@ -1202,6 +1241,19 @@ function resolveLineColumnForEndpoint(
         ? stripContainerPrefixes(openerLine, loc.ancestry.containers, true).rest
         : openerLine;
     const fenceMatch = /^( {0,3})(?:```|~~~)/.exec(openerRest);
+    const maxListSpaces =
+      fenceMatch && loc.ancestry.containers.length > 0
+        ? measureListMarkerWidths(openerLine, loc.ancestry.containers)
+        : undefined;
+    const { prefixChars, rest } =
+      loc.ancestry.containers.length > 0
+        ? stripContainerPrefixes(
+            sourceLine,
+            loc.ancestry.containers,
+            fenceMatch ? false : loc.isFirstLineOfBlock,
+            maxListSpaces,
+          )
+        : { prefixChars: 0, rest: sourceLine };
     let indentChars = 0;
     if (fenceMatch) {
       const fenceIndent = fenceMatch[1].length;
