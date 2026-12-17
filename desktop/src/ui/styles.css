@@ -29,7 +29,7 @@ body {
   -webkit-app-region: drag;
 }
 
-/* Reserve space for macOS native traffic lights (centered at y=16, x=16) when not in native fullscreen. */
+/* Reserve space for macOS native traffic lights (x=16, dynamically centered) when not in native fullscreen. */
 .desktop-header[data-platform="darwin"]:not([data-fullscreen="true"]) {
   padding-left: var(--desktop-traffic-light-inset, 86px);
 }

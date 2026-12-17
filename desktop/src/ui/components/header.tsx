@@ -237,10 +237,14 @@ export function DesktopHeader({
   useEffect(() => {
     if (!isMac) return;
     let active = true;
-    void window.openficDesktop.isFullScreen().then((fullScreen) => {
-      if (active) setIsFullScreen(fullScreen);
+    let hasReceivedEvent = false;
+    const dispose = window.openficDesktop.onFullScreenChanged((fullScreen) => {
+      hasReceivedEvent = true;
+      setIsFullScreen(fullScreen);
     });
-    const dispose = window.openficDesktop.onFullScreenChanged(setIsFullScreen);
+    void window.openficDesktop.isFullScreen().then((fullScreen) => {
+      if (active && !hasReceivedEvent) setIsFullScreen(fullScreen);
+    });
     return () => {
       active = false;
       dispose();
