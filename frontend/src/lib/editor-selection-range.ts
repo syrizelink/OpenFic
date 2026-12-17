@@ -286,7 +286,10 @@ function locateTextblockPos(
 
     if (child.type.name === "hardBreak") {
       if (pos <= childStart) {
-        return makeResult(plainOffset, child.marks.map((m) => m.type.name));
+        return makeResult(
+          plainOffset,
+          child.marks.map((m) => m.type.name),
+        );
       }
       subLine += 1;
       plainOffset += 1;
@@ -313,7 +316,10 @@ function locateTextblockPos(
 
     if (!child.isLeaf) {
       if (pos <= childStart) {
-        return makeResult(plainOffset, child.marks.map((m) => m.type.name));
+        return makeResult(
+          plainOffset,
+          child.marks.map((m) => m.type.name),
+        );
       }
       if (pos < childEnd) {
         const innerOffset = Math.max(0, Math.min(pos - (childStart + 1), child.content.size));
@@ -331,11 +337,17 @@ function locateTextblockPos(
     const atomText = getInlineNodeText(child);
     const atomChars = countCharacters(atomText);
     if (pos <= childStart) {
-      return makeResult(plainOffset, child.marks.map((m) => m.type.name));
+      return makeResult(
+        plainOffset,
+        child.marks.map((m) => m.type.name),
+      );
     }
     plainOffset += atomChars;
     if (pos <= childEnd) {
-      return makeResult(plainOffset, child.marks.map((m) => m.type.name));
+      return makeResult(
+        plainOffset,
+        child.marks.map((m) => m.type.name),
+      );
     }
     inlinePos = childEnd;
   }
@@ -1073,7 +1085,10 @@ function resolveVisOffsetInSpans(
       );
 
     if (targetVis === wrapper.visStart) {
-      if (bothInsideWrapper || (!isEndEndpoint && rangeFromVis > 0 && rangeToVis > wrapper.visEnd)) {
+      if (
+        bothInsideWrapper ||
+        (!isEndEndpoint && rangeFromVis > 0 && rangeToVis > wrapper.visEnd)
+      ) {
         return resolveChild() ?? wrapper.innerStart;
       }
       return wrapper.openStart;
@@ -1287,8 +1302,7 @@ function resolveLineColumnForEndpoint(
       blockStartLogicalLine !== undefined &&
       firstCodeLine >= 2 &&
       loc.ancestry.containers.some(
-        (frame) =>
-          frame.kind === "list" && frame.itemStartLogicalLine === blockStartLogicalLine,
+        (frame) => frame.kind === "list" && frame.itemStartLogicalLine === blockStartLogicalLine,
       );
     const maxListSpaces =
       needsOpenerListLine && blockStartLogicalLine !== undefined
