@@ -52,11 +52,11 @@ interface BlockAncestryContext {
 
 interface LocatedMarkdownPos {
   logicalLineIndex: number;
+  blockStartLogicalLine?: number;
   kind: "textblock" | "code" | "hr" | "table";
   plainOffset: number;
   cellIndex?: number;
   isAfterNode?: boolean;
-  isIndentedCodeLine?: boolean;
   isFirstLineOfBlock: boolean;
   ancestry: BlockAncestryContext;
   marksAtPos: readonly string[];
@@ -381,6 +381,7 @@ function locatePosInNode(
       const subLine = Math.min(lineCount - 1, parts.length - 1);
       return {
         logicalLineIndex: startLogicalLine + subLine,
+        blockStartLogicalLine: startLogicalLine,
         kind: "code",
         plainOffset: countCharacters(parts[subLine] ?? ""),
         isFirstLineOfBlock: subLine === 0,
@@ -1079,12 +1080,14 @@ function resolveLineColumnForEndpoint(
       loc.ancestry.blockquoteDepth > 0
         ? stripBlockquotePrefixes(sourceLine, loc.ancestry.blockquoteDepth)
         : { prefixChars: 0, rest: sourceLine };
-    const openerLine = lineIndex > 0 ? (sourceLines[lineIndex - 1] ?? "") : "";
+    const firstCodeLine =
+      loc.blockStartLogicalLine !== undefined
+        ? (lineNumbers[loc.blockStartLogicalLine] ?? resolvedLine)
+        : resolvedLine;
+    const openerLineIndex = firstCodeLine - 2;
+    const openerLine = openerLineIndex >= 0 ? (sourceLines[openerLineIndex] ?? "") : "";
     const isFenced = /^\s*(?:>\s*)*(?:```|~~~)/.test(openerLine);
-    const indentChars =
-      !isFenced && loc.isFirstLineOfBlock
-        ? countCharacters(/^(?: {4}|\t)?/.exec(rest)?.[0] ?? "")
-        : 0;
+    const indentChars = !isFenced ? countCharacters(/^(?: {4}|\t)?/.exec(rest)?.[0] ?? "") : 0;
     const maxCol = countCharacters(sourceLine) + 1;
     return {
       line: lineIndex + 1,
@@ -1175,7 +1178,35 @@ export function computeMarkdownSourceSelectionRange(
 
   const lineNumbers = resolveMarkdownDocLineNumbers(editor, normalizedSource);
   const locFrom = locatePosInMarkdownDoc(editor.state.doc, startPos);
-  const locTo = startPos === endPos ? locFrom : locatePosInMarkdownDoc(editor.state.doc, endPos);
+
+  if (startPos === endPos) {
+    let resolvedLoc = locFrom;
+    let isCollapsedInsideMark = false;
+    if (locFrom) {
+      try {
+        const activeMarks = editor.state.storedMarks ?? editor.state.doc.resolve(startPos).marks();
+        const resolvedMarks = activeMarks.map((m) => m.type.name);
+        isCollapsedInsideMark = resolvedMarks.length > 0;
+        resolvedLoc = { ...locFrom, marksAtPos: resolvedMarks };
+      } catch {
+        isCollapsedInsideMark = locFrom.marksAtPos.length > 0;
+      }
+    }
+    const useEndEndpoint = Boolean(
+      resolvedLoc && resolvedLoc.plainOffset > 0 && isCollapsedInsideMark,
+    );
+    const caret = resolveLineColumnForEndpoint(
+      resolvedLoc,
+      lineNumbers,
+      sourceLines,
+      editor,
+      resolvedLoc,
+      useEndEndpoint,
+    );
+    return { start: caret, end: caret, characterCount: 0 };
+  }
+
+  const locTo = locatePosInMarkdownDoc(editor.state.doc, endPos);
 
   const start = resolveLineColumnForEndpoint(
     locFrom,
@@ -1189,8 +1220,7 @@ export function computeMarkdownSourceSelectionRange(
 
   const startOffset = positionToUtf16Offset(sourceLines, start);
   const endOffset = Math.max(startOffset, positionToUtf16Offset(sourceLines, end));
-  const characterCount =
-    startPos === endPos ? 0 : countCharacters(normalizedSource.slice(startOffset, endOffset));
+  const characterCount = countCharacters(normalizedSource.slice(startOffset, endOffset));
 
   return { start, end, characterCount };
 }
