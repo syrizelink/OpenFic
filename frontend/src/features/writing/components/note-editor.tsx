@@ -30,6 +30,7 @@ import {
   MAX_EDITOR_CONTENT_CHARACTERS,
   MAX_EDITOR_CONTENT_LINES,
 } from "@/lib/editor-content-limits";
+import { computeProseMirrorTextSelectionRange } from "@/lib/editor-selection-range";
 import type { Note } from "@/lib/note.types";
 import { createToastThrottler } from "@/lib/ui-utils";
 import type { MarkdownEditorMode } from "@/stores";
@@ -501,6 +502,11 @@ function NoteEditorContent({
           editor.state.selection.from,
           editor.state.selection.to,
           "\n",
+        ),
+        ...computeProseMirrorTextSelectionRange(
+          editor.state.doc,
+          editor.state.selection.from,
+          editor.state.selection.to,
         ),
       };
       return {

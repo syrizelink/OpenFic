@@ -23,12 +23,23 @@ interface LexedToken {
 }
 
 type SourceBlockEntry =
-  | { kind: "textblock"; lines: number[]; isEmptyParagraph?: boolean; optionalEmpty?: boolean }
+  | {
+      kind: "textblock";
+      lines: number[];
+      inlineEndLine?: number;
+      isEmptyParagraph?: boolean;
+      optionalEmpty?: boolean;
+    }
   | { kind: "code"; lines: number[] }
   | { kind: "hr"; line: number }
   | { kind: "table"; rowLines: number[] }
   | { kind: "blockquote"; children: SourceBlockEntry[] }
   | { kind: "listItem"; children: SourceBlockEntry[] };
+
+export interface MarkdownDocLineInfo {
+  lineNumbers: (number | null)[];
+  lineSpans: number[];
+}
 
 export function getMarkdownLineNumberDigits(lineCount: number): number {
   return String(Math.max(lineCount, 1)).length;
@@ -185,7 +196,7 @@ export function computeCanonicalMarkdownLineNumbers(doc: ProseMirrorNode): numbe
 function collectInlineHardBreakLines(
   inlineTokens: readonly LexedToken[] | undefined,
   startLine: number,
-): number[] {
+): { lines: number[]; endLine: number } {
   const lines = [startLine];
   let cursor = startLine;
 
@@ -196,7 +207,13 @@ function collectInlineHardBreakLines(
         cursor += countNewlines(token.raw ?? "\n");
         lines.push(cursor);
       } else if (token.tokens?.length) {
+        const beforeCursor = cursor;
         walk(token.tokens);
+        const childNewlines = cursor - beforeCursor;
+        const rawNewlines = countNewlines(token.raw ?? "");
+        if (rawNewlines > childNewlines) {
+          cursor += rawNewlines - childNewlines;
+        }
       } else if (token.raw) {
         cursor += countNewlines(token.raw);
       }
@@ -204,7 +221,7 @@ function collectInlineHardBreakLines(
   };
 
   walk(inlineTokens);
-  return lines;
+  return { lines, endLine: cursor };
 }
 
 function isEmptyNbspParagraphText(text: string | undefined): boolean {
@@ -388,14 +405,22 @@ function tokensToSourceEntries(
     const blockStartLine = cursor;
 
     if (token.type === "heading") {
+      const inlineInfo = collectInlineHardBreakLines(token.tokens, blockStartLine);
       entries.push({
         kind: "textblock",
-        lines: collectInlineHardBreakLines(token.tokens, blockStartLine),
+        lines: inlineInfo.lines,
+        inlineEndLine: token.tokens?.length
+          ? inlineInfo.endLine
+          : blockStartLine + countNewlines(bodyRaw),
       });
     } else if (token.type === "paragraph" || (treatTextAsParagraph && token.type === "text")) {
+      const inlineInfo = collectInlineHardBreakLines(token.tokens, blockStartLine);
       entries.push({
         kind: "textblock",
-        lines: collectInlineHardBreakLines(token.tokens, blockStartLine),
+        lines: inlineInfo.lines,
+        inlineEndLine: token.tokens?.length
+          ? inlineInfo.endLine
+          : blockStartLine + countNewlines(bodyRaw),
         isEmptyParagraph: isEmptyNbspParagraphText(token.text),
       });
     } else if (token.type === "hr") {
@@ -466,18 +491,26 @@ function alignBlockSequence(
   fallbackStartIndex: number,
   out: (number | null)[],
   omitUnmatchedTrailingEmpty = false,
+  spansOut?: number[],
 ): number {
   let entryCursor = 0;
   let fallbackCursor = fallbackStartIndex;
 
-  const consumeFallback = (node: ProseMirrorNode): number[] => {
+  const pushEntry = (line: number | null, span = 1): void => {
+    out.push(line);
+    spansOut?.push(span);
+  };
+
+  const pushFallback = (node: ProseMirrorNode): void => {
     const start = fallbackCursor;
     const temp: number[] = [];
     emitCanonicalNode(node, 1, temp);
     const count = temp.length;
     const slice = fallbackLines.slice(start, start + count);
     fallbackCursor += count;
-    return slice;
+    for (const line of slice) {
+      pushEntry(line, 1);
+    }
   };
 
   const skipOptionalEmptyIfNeeded = (expectingEmptyParagraph: boolean) => {
@@ -510,9 +543,11 @@ function alignBlockSequence(
             fallbackLines,
             fallbackCursor,
             out,
+            false,
+            spansOut,
           );
         } else {
-          out.push(...consumeFallback(listItemNode));
+          pushFallback(listItemNode);
         }
       }
       continue;
@@ -529,7 +564,7 @@ function alignBlockSequence(
       if (isEmptyPara) {
         if (entry?.kind === "textblock" && entry.isEmptyParagraph) {
           entryCursor += 1;
-          out.push(entry.lines[0]);
+          pushEntry(entry.lines[0], 1);
           fallbackCursor += expectedCount;
           continue;
         }
@@ -539,24 +574,31 @@ function alignBlockSequence(
           nodeIndex === nodes.length - 1 &&
           entryCursor >= entries.length
         ) {
-          out.push(null);
+          pushEntry(null, 1);
           fallbackCursor += expectedCount;
           continue;
         }
-        out.push(...consumeFallback(node));
+        pushFallback(node);
         continue;
       }
 
       if (entry?.kind === "textblock") {
         entryCursor += 1;
+        const lastEntryLine = entry.lines[entry.lines.length - 1];
+        const blockEndLine = entry.inlineEndLine ?? lastEntryLine;
         for (let lineIdx = 0; lineIdx < expectedCount; lineIdx += 1) {
-          out.push(entry.lines[lineIdx] ?? entry.lines[entry.lines.length - 1] + lineIdx);
+          const segStart = entry.lines[lineIdx] ?? lastEntryLine + lineIdx;
+          const segEnd =
+            lineIdx + 1 < expectedCount
+              ? Math.max(segStart, (entry.lines[lineIdx + 1] ?? segStart + 1) - 1)
+              : Math.max(segStart, blockEndLine);
+          pushEntry(segStart, Math.max(1, segEnd - segStart + 1));
         }
         fallbackCursor += expectedCount;
         continue;
       }
 
-      out.push(...consumeFallback(node));
+      pushFallback(node);
       continue;
     }
 
@@ -566,12 +608,12 @@ function alignBlockSequence(
       if (entry?.kind === "code") {
         entryCursor += 1;
         for (let lineIdx = 0; lineIdx < lineCount; lineIdx += 1) {
-          out.push(entry.lines[lineIdx] ?? entry.lines[0] + lineIdx);
+          pushEntry(entry.lines[lineIdx] ?? entry.lines[0] + lineIdx, 1);
         }
         fallbackCursor += lineCount;
         continue;
       }
-      out.push(...consumeFallback(node));
+      pushFallback(node);
       continue;
     }
 
@@ -579,11 +621,11 @@ function alignBlockSequence(
       const entry = entries[entryCursor];
       if (entry?.kind === "hr") {
         entryCursor += 1;
-        out.push(entry.line);
+        pushEntry(entry.line, 1);
         fallbackCursor += 1;
         continue;
       }
-      out.push(...consumeFallback(node));
+      pushFallback(node);
       continue;
     }
 
@@ -594,12 +636,12 @@ function alignBlockSequence(
         for (let rowIndex = 0; rowIndex < node.childCount; rowIndex += 1) {
           const fallbackRowLine =
             entry.rowLines.length > 0 ? entry.rowLines[entry.rowLines.length - 1] + 1 : 1;
-          out.push(entry.rowLines[rowIndex] ?? fallbackRowLine);
+          pushEntry(entry.rowLines[rowIndex] ?? fallbackRowLine, 1);
         }
         fallbackCursor += node.childCount;
         continue;
       }
-      out.push(...consumeFallback(node));
+      pushFallback(node);
       continue;
     }
 
@@ -615,28 +657,45 @@ function alignBlockSequence(
           fallbackLines,
           fallbackCursor,
           out,
+          false,
+          spansOut,
         );
         continue;
       }
-      out.push(...consumeFallback(node));
+      pushFallback(node);
       continue;
     }
 
-    out.push(...consumeFallback(node));
+    pushFallback(node);
   }
 
   return fallbackCursor;
 }
 
-export function resolveMarkdownDocLineNumbers(
+function hasSoftNewlineInTextblocks(doc: ProseMirrorNode): boolean {
+  let found = false;
+  doc.descendants((node) => {
+    if (found) return false;
+    if (node.type.name === "codeBlock") return false;
+    if (node.isText && node.text?.includes("\n")) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
+
+export function resolveMarkdownDocLineInfo(
   editor: Editor,
   sourceMarkdown?: string,
-): (number | null)[] {
+): MarkdownDocLineInfo {
   const doc = editor.state.doc;
   const canonicalLines = computeCanonicalMarkdownLineNumbers(doc);
+  const canonicalSpans = canonicalLines.map(() => 1);
 
   if (sourceMarkdown === undefined) {
-    return canonicalLines;
+    return { lineNumbers: canonicalLines, lineSpans: canonicalSpans };
   }
 
   const hasTrailingEmptyPara =
@@ -645,16 +704,17 @@ export function resolveMarkdownDocLineNumbers(
   const serializedMarkdown = editor.getMarkdown?.();
   if (
     !hasTrailingEmptyPara &&
+    !hasSoftNewlineInTextblocks(doc) &&
     serializedMarkdown !== undefined &&
     normalizedSource === serializedMarkdown
   ) {
-    return canonicalLines;
+    return { lineNumbers: canonicalLines, lineSpans: canonicalSpans };
   }
 
   const manager = editor.markdown as MarkdownManager | undefined;
   const markedInstance = manager?.instance;
   if (!markedInstance?.Lexer) {
-    return canonicalLines;
+    return { lineNumbers: canonicalLines, lineSpans: canonicalSpans };
   }
 
   try {
@@ -673,15 +733,23 @@ export function resolveMarkdownDocLineNumbers(
     doc.forEach((child) => topNodes.push(child));
 
     const resolved: (number | null)[] = [];
-    alignBlockSequence(topNodes, entries, canonicalLines, 0, resolved, true);
-    if (resolved.length === canonicalLines.length) {
-      return resolved;
+    const spans: number[] = [];
+    alignBlockSequence(topNodes, entries, canonicalLines, 0, resolved, true, spans);
+    if (resolved.length === canonicalLines.length && spans.length === canonicalLines.length) {
+      return { lineNumbers: resolved, lineSpans: spans };
     }
   } catch {
     // Fall back to canonical serialized line numbers if lexing fails.
   }
 
-  return canonicalLines;
+  return { lineNumbers: canonicalLines, lineSpans: canonicalSpans };
+}
+
+export function resolveMarkdownDocLineNumbers(
+  editor: Editor,
+  sourceMarkdown?: string,
+): (number | null)[] {
+  return resolveMarkdownDocLineInfo(editor, sourceMarkdown).lineNumbers;
 }
 
 function roundPx(value: number): number {

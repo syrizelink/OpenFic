@@ -2354,14 +2354,26 @@ export interface Store {
   set<T extends Json>(key: string, value: T): Promise<T>;
   delete(key: string): Promise<boolean>; keys(prefix?: string): Promise<string[]>;
 }
+export interface SelectionPosition { line: number; column: number; }
+export interface SelectionRange { start: SelectionPosition; end: SelectionPosition; characterCount: number; }
+export interface AssistantQuoteParams { prompt: string; position?: "end" | "last-caret"; }
 export interface EditorSnapshot {
   kind: "chapter" | "note"; id: string; projectId: string; title: string; content: string;
-  selection: { from: number; to: number; text: string }; locked: boolean;
+  selection: { from: number; to: number; text: string; start: SelectionPosition; end: SelectionPosition; characterCount: number }; locked: boolean;
+}
+export type SelectionAgentMessageRole = "user" | "assistant" | "tool" | "system";
+export interface SelectionAgentSubagentInfo {
+  childRunId: string; childThreadId?: string; agentKey?: string; agentNumber?: string;
 }
 export interface SelectionSnapshot {
   text: string;
-  source: { kind: "chapter" | "note" | "character" | "world-info" | "agent-message" | "agent-input"; id?: string; projectId?: string };
+  source: {
+    kind: "chapter" | "note" | "character" | "world-info" | "agent-message" | "agent-input";
+    id?: string; projectId?: string;
+    role?: SelectionAgentMessageRole; messageType?: string; toolName?: string; subagent?: SelectionAgentSubagentInfo;
+  };
   bounds: { x: number; y: number; width: number; height: number };
+  range?: SelectionRange;
   target?: { projectId: string; tabId: string; taskId: string | null };
 }
 export interface ChatMessage { role: "system" | "user" | "assistant" | "tool"; content: string | Json[]; tool_call_id?: string; tool_calls?: Json[]; }

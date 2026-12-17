@@ -90,12 +90,29 @@ function AgentMessageRendererContent({
   );
 }
 
+function resolveMessageRole(
+  message: RenderableDisplayMessage,
+): "user" | "assistant" | "tool" | "system" {
+  if (message.role) return message.role;
+  if (message.type === "user_request") return "user";
+  if (message.type === "agent_output" || message.type === "reasoning") return "assistant";
+  if (message.type === "tool") return "tool";
+  return "system";
+}
+
 function AgentMessageRendererView(props: AgentMessageRendererProps) {
+  const role = resolveMessageRole(props.message);
+  const toolName =
+    props.message.type === "tool" && props.message.toolName ? props.message.toolName : undefined;
+
   return (
     <div
       className="agent-selection-source"
       data-plugin-selection-source="agent-message"
       data-plugin-selection-id={props.message.id}
+      data-plugin-selection-role={role}
+      data-plugin-selection-message-type={props.message.type}
+      data-plugin-selection-tool-name={toolName}
     >
       <AgentMessageRendererContent {...props} />
     </div>

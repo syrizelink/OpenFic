@@ -4,7 +4,7 @@
 
 <!-- 格式: <type>(<scope>): <subject>
 示例: feat(backend): 添加章节摘要生成功能
-类型: feat | fix | docs | style | refactor | perf | test | chore | ci
+类型: feat | fix | plugin | docs | style | refactor | perf | test | chore | ci
 范围: frontend | backend | agent | storage | api | db | config -->
 
 ## 变更说明
@@ -26,6 +26,7 @@
 
 - [ ] 新功能 (feat)
 - [ ] 错误修复 (fix)
+- [ ] 插件相关 (plugin)
 - [ ] 文档更新 (docs)
 - [ ] 代码格式调整 (style)
 - [ ] 代码重构 (refactor)

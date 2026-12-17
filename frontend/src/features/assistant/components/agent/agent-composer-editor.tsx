@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
+import type { JSONContent } from "@tiptap/core";
 import Placeholder from "@tiptap/extension-placeholder";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { TextSelection } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -25,11 +27,17 @@ import {
   buildVolumeMentionTag,
   buildWorldInfoEntryMentionTag,
   findActiveMentionQuery,
+  getMentionDisplayLabel,
   mentionTextToHtml,
   parseAssistantMarkup,
 } from "@/features/assistant/lib/mention-text";
+import { registerSelectionRangeProvider } from "@/features/plugins/selection";
 import { fetchQuickPrompts, searchCommands, searchMentionCandidates } from "@/lib/api-client";
 import type { AssistantCommandCandidate } from "@/lib/command.types";
+import {
+  computeProseMirrorTextSelectionRange,
+  resolveEditorPositionsFromDomRange,
+} from "@/lib/editor-selection-range";
 
 import type { AgentInputHistoryDirection } from "../../lib/agent-input-history-state";
 import { CommandNode } from "./extensions/command-node";
@@ -65,10 +73,12 @@ export interface AgentComposerSuggestionState {
 export interface AgentComposerActions {
   insertCandidate: (candidate: AgentComposerSuggestionItem) => void;
   insertTrigger: (trigger: "/" | "@") => void;
+  insertMarkup: (markup: string, position?: "end" | "last-caret") => boolean;
 }
 
 interface AgentComposerEditorProps {
   projectId: string;
+  sessionKey?: string;
   value: string;
   placeholder: string;
   disabled: boolean;
@@ -192,8 +202,53 @@ function createCommandNodeAttrs(
   };
 }
 
+function markupToInlineNodes(markup: string): JSONContent[] {
+  const segments = parseAssistantMarkup(markup);
+  const nodes: JSONContent[] = [];
+
+  for (const segment of segments) {
+    if (typeof segment === "string") {
+      if (segment) nodes.push({ type: "text", text: segment });
+      continue;
+    }
+    if (segment.markup === "command") {
+      nodes.push({
+        type: "assistantCommand",
+        attrs: {
+          commandKind: segment.kind,
+          commandLabel: segment.attrs.name ?? segment.kind,
+          commandRaw: segment.raw,
+          commandId: segment.attrs.id ?? "",
+          commandName: segment.attrs.name ?? "",
+        },
+      });
+      continue;
+    }
+    nodes.push({
+      type: "assistantMention",
+      attrs: {
+        mentionKind: segment.kind,
+        mentionLabel: getMentionDisplayLabel(segment),
+        mentionRaw: segment.raw,
+        mentionBody: segment.body,
+        volumeId: segment.attrs.volume_id ?? "",
+        chapterId: segment.attrs.chapter_id ?? "",
+        noteId: segment.attrs.note_id ?? "",
+        noteCategoryId: segment.attrs.note_category_id ?? "",
+        worldInfoEntryId: segment.attrs.world_info_entry_id ?? "",
+        characterId: segment.attrs.character_id ?? "",
+        lineStart: segment.attrs.line_start ?? "",
+        lineEnd: segment.attrs.line_end ?? "",
+      },
+    });
+  }
+
+  return nodes;
+}
+
 export function AgentComposerEditor({
   projectId,
+  sessionKey = "draft",
   value,
   placeholder,
   disabled,
@@ -206,8 +261,21 @@ export function AgentComposerEditor({
   onSubmit,
   onHistoryNavigate,
 }: AgentComposerEditorProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const isApplyingExternalValueRef = useRef(false);
   const lastEditorValueRef = useRef(value);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const sessionKeyRef = useRef(sessionKey);
+  sessionKeyRef.current = sessionKey;
+  const caretBySessionRef = useRef(new Map<string, { from: number; to: number; value: string }>());
+  const recordCaret = useCallback((instance: Editor, canonicalValue?: string) => {
+    caretBySessionRef.current.set(sessionKeyRef.current, {
+      from: instance.state.selection.from,
+      to: instance.state.selection.to,
+      value: canonicalValue ?? docToCanonicalText(instance.state.doc),
+    });
+  }, []);
   const [initialContent] = useState(() => mentionTextToHtml(value));
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [mentionQuery, setMentionQuery] = useState<MentionQueryState>(
@@ -316,10 +384,22 @@ export function AgentComposerEditor({
       if (isApplyingExternalValueRef.current) return;
       const nextValue = docToCanonicalText(instance.state.doc);
       lastEditorValueRef.current = nextValue;
+      if (instance.isFocused) {
+        recordCaret(instance, nextValue);
+      }
       onChange(nextValue);
       updateMentionQuery(instance);
     },
+    onFocus: ({ editor: instance }) => {
+      recordCaret(instance);
+    },
+    onBlur: ({ editor: instance }) => {
+      recordCaret(instance);
+    },
     onSelectionUpdate: ({ editor: instance }) => {
+      if (!isApplyingExternalValueRef.current && instance.isFocused) {
+        recordCaret(instance);
+      }
       updateMentionQuery(instance);
     },
   });
@@ -380,12 +460,16 @@ export function AgentComposerEditor({
   useEffect(() => {
     if (!editor) return;
     if (lastEditorValueRef.current === value) return;
+    const savedCaret = caretBySessionRef.current.get(sessionKey);
+    if (!value || (savedCaret && savedCaret.value !== value)) {
+      caretBySessionRef.current.delete(sessionKey);
+    }
     isApplyingExternalValueRef.current = true;
     editor.commands.setContent(mentionTextToHtml(value), { emitUpdate: false });
     isApplyingExternalValueRef.current = false;
     lastEditorValueRef.current = value;
     updateMentionQuery(editor);
-  }, [editor, updateMentionQuery, value]);
+  }, [editor, sessionKey, updateMentionQuery, value]);
 
   useEffect(() => {
     if (!editor) return;
@@ -433,6 +517,43 @@ export function AgentComposerEditor({
       editor?.chain().focus().insertContent(trigger).run();
     },
     [editor],
+  );
+
+  const insertMarkup = useCallback(
+    (markup: string, position: "end" | "last-caret" = "end"): boolean => {
+      if (!editor || editor.isDestroyed || disabled || position !== "last-caret") {
+        return false;
+      }
+      const savedCaret = caretBySessionRef.current.get(sessionKeyRef.current);
+      const currentValue = docToCanonicalText(editor.state.doc);
+      if (!savedCaret || savedCaret.value !== currentValue || valueRef.current !== currentValue) {
+        return false;
+      }
+
+      const nodes = markupToInlineNodes(markup);
+      if (nodes.length === 0) return false;
+
+      const maxPos = editor.state.doc.content.size;
+      const resolvedFrom = TextSelection.near(
+        editor.state.doc.resolve(Math.max(0, Math.min(savedCaret.from, maxPos))),
+      ).from;
+      const resolvedTo = TextSelection.near(
+        editor.state.doc.resolve(Math.max(0, Math.min(savedCaret.to, maxPos))),
+      ).to;
+      const safeFrom = Math.min(resolvedFrom, resolvedTo);
+      const safeTo = Math.max(resolvedFrom, resolvedTo);
+
+      const inserted = editor
+        .chain()
+        .setTextSelection({ from: safeFrom, to: safeTo })
+        .insertContent(nodes)
+        .run();
+      if (!inserted) return false;
+
+      recordCaret(editor);
+      return true;
+    },
+    [disabled, editor, recordCaret],
   );
 
   const handleSelectSuggestion = useCallback(
@@ -579,9 +700,9 @@ export function AgentComposerEditor({
       onComposerActionsChange(null);
       return;
     }
-    onComposerActionsChange({ insertCandidate, insertTrigger });
+    onComposerActionsChange({ insertCandidate, insertTrigger, insertMarkup });
     return () => onComposerActionsChange(null);
-  }, [editor, insertCandidate, insertTrigger, onComposerActionsChange]);
+  }, [editor, insertCandidate, insertMarkup, insertTrigger, onComposerActionsChange]);
 
   useEffect(
     () => () => {
@@ -590,8 +711,29 @@ export function AgentComposerEditor({
     [onMentionSuggestionsChange],
   );
 
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || !editor) return;
+    return registerSelectionRangeProvider(container, (domRange) => {
+      if (editor.isDestroyed) return null;
+      const { from, to } = resolveEditorPositionsFromDomRange(editor, domRange);
+      return computeProseMirrorTextSelectionRange(editor.state.doc, from, to, (node) => {
+        if (node.type.name === "assistantMention") {
+          return String(node.attrs.mentionLabel || node.attrs.mentionRaw || "");
+        }
+        if (node.type.name === "assistantCommand") {
+          return String(
+            node.attrs.commandLabel || node.attrs.commandName || node.attrs.commandRaw || "",
+          );
+        }
+        return node.textContent ?? "";
+      });
+    });
+  }, [editor]);
+
   return (
     <div
+      ref={containerRef}
       className="agent-composer-editor"
       data-plugin-selection-source="agent-input"
       data-plugin-selection-project={projectId}
