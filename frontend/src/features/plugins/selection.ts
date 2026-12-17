@@ -1,12 +1,62 @@
+export type SelectionAgentMessageRole = "user" | "assistant" | "tool" | "system";
+
+export interface SelectionAgentSubagentInfo {
+  childRunId: string;
+  childThreadId?: string;
+  agentKey?: string;
+  agentNumber?: string;
+}
+
 export interface SelectionSnapshot {
   text: string;
   source: {
     kind: "chapter" | "note" | "character" | "world-info" | "agent-message" | "agent-input";
     id?: string;
     projectId?: string;
+    role?: SelectionAgentMessageRole;
+    messageType?: string;
+    toolName?: string;
+    subagent?: SelectionAgentSubagentInfo;
   };
   bounds: { x: number; y: number; width: number; height: number };
   target?: { projectId: string; tabId: string; taskId: string | null };
+}
+
+const VALID_AGENT_ROLES = new Set<SelectionAgentMessageRole>([
+  "user",
+  "assistant",
+  "tool",
+  "system",
+]);
+
+function readAgentMessageMetadata(
+  source: HTMLElement,
+): Pick<SelectionSnapshot["source"], "role" | "messageType" | "toolName" | "subagent"> {
+  const rawRole = source.dataset.pluginSelectionRole as SelectionAgentMessageRole | undefined;
+  const role = rawRole && VALID_AGENT_ROLES.has(rawRole) ? rawRole : undefined;
+  const messageType = source.dataset.pluginSelectionMessageType || undefined;
+  const toolName = source.dataset.pluginSelectionToolName || undefined;
+  const subagentHost = source.closest<HTMLElement>("[data-plugin-selection-subagent-run-id]");
+  const childRunId = subagentHost?.dataset.pluginSelectionSubagentRunId;
+  const childThreadId = subagentHost?.dataset.pluginSelectionSubagentThreadId || undefined;
+  const agentKey = subagentHost?.dataset.pluginSelectionSubagentAgentKey || undefined;
+  const agentNumber = subagentHost?.dataset.pluginSelectionSubagentAgentNumber || undefined;
+
+  return {
+    ...(role ? { role } : {}),
+    ...(messageType ? { messageType } : {}),
+    ...(toolName ? { toolName } : {}),
+    ...(childRunId
+      ? {
+          subagent: {
+            childRunId,
+            ...(childThreadId ? { childThreadId } : {}),
+            ...(agentKey ? { agentKey } : {}),
+            ...(agentNumber ? { agentNumber } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 function buildSelectionSnapshot(
@@ -33,6 +83,7 @@ function buildSelectionSnapshot(
       ...(source.dataset.pluginSelectionProject
         ? { projectId: source.dataset.pluginSelectionProject }
         : {}),
+      ...(kind === "agent-message" ? readAgentMessageMetadata(source) : {}),
     },
     bounds,
     ...(targetProject &&

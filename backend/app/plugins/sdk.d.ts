@@ -2358,9 +2358,17 @@ export interface EditorSnapshot {
   kind: "chapter" | "note"; id: string; projectId: string; title: string; content: string;
   selection: { from: number; to: number; text: string }; locked: boolean;
 }
+export type SelectionAgentMessageRole = "user" | "assistant" | "tool" | "system";
+export interface SelectionAgentSubagentInfo {
+  childRunId: string; childThreadId?: string; agentKey?: string; agentNumber?: string;
+}
 export interface SelectionSnapshot {
   text: string;
-  source: { kind: "chapter" | "note" | "character" | "world-info" | "agent-message" | "agent-input"; id?: string; projectId?: string };
+  source: {
+    kind: "chapter" | "note" | "character" | "world-info" | "agent-message" | "agent-input";
+    id?: string; projectId?: string;
+    role?: SelectionAgentMessageRole; messageType?: string; toolName?: string; subagent?: SelectionAgentSubagentInfo;
+  };
   bounds: { x: number; y: number; width: number; height: number };
   target?: { projectId: string; tabId: string; taskId: string | null };
 }

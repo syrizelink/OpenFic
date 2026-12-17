@@ -1797,31 +1797,55 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
               {isLoadingTask ||
               (shouldShowSubagentConversation &&
                 subagentSession.isLoading) ? null : shouldShowSubagentConversation ? (
-                <AgentMessages
-                  messages={subagentSession.messages}
-                  onLoadingChange={setIsMessagesLoading}
-                  historyStatusHost={historyStatusHost}
-                  onLoadEarlier={subagentSession.loadEarlier}
-                  isLoadingEarlier={subagentSession.isLoadingEarlier}
-                  messagesHasMore={subagentSession.messagesHasMore}
-                  hasEarlierError={subagentSession.hasEarlierError}
-                  historyGeneration={subagentSession.generation}
-                  isRunning={subagentSession.isRunning}
-                  isRollbacking={false}
-                  status={subagentSession.status}
-                  currentStage={subagentSession.currentStage}
-                  scrollToBottomKey={
+                <div
+                  style={{ display: "contents" }}
+                  data-plugin-selection-subagent-run-id={
                     currentConversation?.kind === "subagent"
-                      ? currentConversation.childRunId + `:${subagentSession.sessionLoadVersion}`
+                      ? currentConversation.childRunId
                       : undefined
                   }
-                  onRollback={async () => null}
-                  onAbortRetry={subagentSession.cancelSession}
-                  changes={currentSubagentChanges}
-                  onOpenChanges={handleOpenChangeSummary}
-                  onAtBottomChange={setIsMessagesAtBottom}
-                  scrollToBottomFnRef={scrollToBottomFnRef}
-                />
+                  data-plugin-selection-subagent-thread-id={
+                    currentConversation?.kind === "subagent"
+                      ? currentConversation.childThreadId
+                      : undefined
+                  }
+                  data-plugin-selection-subagent-agent-key={
+                    subagentSession.session?.agentKey ??
+                    currentSubagentSnapshot?.agentKey ??
+                    undefined
+                  }
+                  data-plugin-selection-subagent-agent-number={
+                    subagentSession.session?.agentNumber ??
+                    currentSubagentSnapshot?.agentNumber ??
+                    undefined
+                  }
+                >
+                  <AgentMessages
+                    messages={subagentSession.messages}
+                    onLoadingChange={setIsMessagesLoading}
+                    historyStatusHost={historyStatusHost}
+                    onLoadEarlier={subagentSession.loadEarlier}
+                    isLoadingEarlier={subagentSession.isLoadingEarlier}
+                    messagesHasMore={subagentSession.messagesHasMore}
+                    hasEarlierError={subagentSession.hasEarlierError}
+                    historyGeneration={subagentSession.generation}
+                    isRunning={subagentSession.isRunning}
+                    isRollbacking={false}
+                    status={subagentSession.status}
+                    currentStage={subagentSession.currentStage}
+                    scrollToBottomKey={
+                      currentConversation?.kind === "subagent"
+                        ? currentConversation.childRunId + `:${subagentSession.sessionLoadVersion}`
+                        : undefined
+                    }
+                    onRollback={async () => null}
+                    onAbortRetry={subagentSession.cancelSession}
+                    changes={currentSubagentChanges}
+                    onOpenChanges={handleOpenChangeSummary}
+                    onAtBottomChange={setIsMessagesAtBottom}
+                    scrollToBottomFnRef={scrollToBottomFnRef}
+                  />
+                </div>
               ) : !hasActiveTask ? (
                 <RecentTasksCard
                   tasks={recentTasks}
