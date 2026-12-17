@@ -149,9 +149,11 @@ const desktopApi = {
       installDir,
     } satisfies InspectLocalRuntimeRequest),
   frontendHostPreloadPath: getFrontendHostPreloadPath(import.meta.url),
+  platform: process.platform,
   minimizeWindow: (): Promise<void> => ipcRenderer.invoke(IpcChannels.minimizeWindow),
   toggleMaximizeWindow: (): Promise<void> => ipcRenderer.invoke(IpcChannels.toggleMaximizeWindow),
   toggleFullScreen: (): Promise<void> => ipcRenderer.invoke(IpcChannels.toggleFullScreen),
+  isFullScreen: (): Promise<boolean> => ipcRenderer.invoke(IpcChannels.isFullScreen),
   reloadWindow: (): Promise<void> => ipcRenderer.invoke(IpcChannels.reloadWindow),
   toggleDevTools: (): Promise<void> => ipcRenderer.invoke(IpcChannels.toggleDevTools),
   closeWindow: (): Promise<void> => ipcRenderer.invoke(IpcChannels.closeWindow),
@@ -184,6 +186,13 @@ const desktopApi = {
     };
     ipcRenderer.on(IpcChannels.zoomFactorChanged, listener);
     return () => ipcRenderer.off(IpcChannels.zoomFactorChanged, listener);
+  },
+  onFullScreenChanged: (handler: (isFullScreen: boolean) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, isFullScreen: unknown) => {
+      if (typeof isFullScreen === "boolean") handler(isFullScreen);
+    };
+    ipcRenderer.on(IpcChannels.fullScreenChanged, listener);
+    return () => ipcRenderer.off(IpcChannels.fullScreenChanged, listener);
   },
   onSetupProgress: (handler: (event: SetupProgressEvent) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: SetupProgressEvent) => handler(payload);

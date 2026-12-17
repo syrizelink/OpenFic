@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { readWindowState, saveWindowStateSync, type WindowState } from "./window-state.js";
 import { appendLog } from "./logging.js";
 import { attachExternalLinkHandlers } from "./external-links.js";
+import { IpcChannels } from "../shared/ipc.js";
 
 const preloadPath = fileURLToPath(new URL("../preload/preload.mjs", import.meta.url));
 
@@ -10,6 +11,10 @@ const DEFAULT_WIDTH = 1280;
 const DEFAULT_HEIGHT = 800;
 const MIN_WIDTH = 960;
 const MIN_HEIGHT = 640;
+const HEADER_HEIGHT = 44;
+const TRAFFIC_LIGHT_X = 16;
+const TRAFFIC_LIGHT_HEIGHT = 12;
+const DEFAULT_ZOOM_FACTOR = 1.1;
 const SAVE_DEBOUNCE_MS = 500;
 const WINDOW_SHOW_FALLBACK_MS = 600;
 
@@ -136,15 +141,49 @@ export function loadMainApp(window: BrowserWindow): void {
   void window.loadURL("app://setup/ui.html");
 }
 
+/** Computes the macOS traffic light origin so the 12px controls stay vertically centered in the zoomed 44px header. */
+export function getTrafficLightPosition(zoomFactor = DEFAULT_ZOOM_FACTOR): Electron.Point {
+  const safeZoom = Number.isFinite(zoomFactor) ? Math.min(2.0, Math.max(0.7, zoomFactor)) : DEFAULT_ZOOM_FACTOR;
+  return {
+    x: TRAFFIC_LIGHT_X,
+    y: Math.max(8, Math.round((HEADER_HEIGHT * safeZoom - TRAFFIC_LIGHT_HEIGHT) / 2)),
+  };
+}
+
+/** Updates macOS traffic light position when the shell zoom factor changes. */
+export function syncWindowTrafficLightPosition(
+  window: BrowserWindow | null | undefined,
+  zoomFactor: number,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (platform !== "darwin" || !window || window.isDestroyed()) return;
+  window.setWindowButtonPosition(getTrafficLightPosition(zoomFactor));
+}
+
+/** Returns platform-specific BrowserWindow frame/titlebar options so macOS keeps centered traffic lights without overlapping header controls. */
+export function getMainWindowPlatformOptions(
+  platform: NodeJS.Platform = process.platform,
+  zoomFactor = DEFAULT_ZOOM_FACTOR,
+): Pick<Electron.BrowserWindowConstructorOptions, "frame" | "titleBarStyle" | "trafficLightPosition"> {
+  if (platform === "darwin") {
+    return {
+      titleBarStyle: "hidden",
+      trafficLightPosition: getTrafficLightPosition(zoomFactor),
+    };
+  }
+  return {
+    frame: false,
+  };
+}
+
 export function createMainWindow(): BrowserWindow {
   const layout = resolveWindowLayout(readWindowState());
   const options: Electron.BrowserWindowConstructorOptions = {
     width: layout.width,
     height: layout.height,
-    frame: false,
     show: false,
     backgroundColor: "#ffffff",
-    titleBarStyle: "hidden",
+    ...getMainWindowPlatformOptions(),
     webPreferences: {
       contextIsolation: true,
       sandbox: false,
@@ -162,6 +201,13 @@ export function createMainWindow(): BrowserWindow {
   window.setResizable(true);
   window.setMinimumSize(MIN_WIDTH, MIN_HEIGHT);
   if (layout.needsCenter) window.center();
+
+  window.on("enter-full-screen", () => {
+    window.webContents.send(IpcChannels.fullScreenChanged, true);
+  });
+  window.on("leave-full-screen", () => {
+    window.webContents.send(IpcChannels.fullScreenChanged, false);
+  });
 
   window.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);

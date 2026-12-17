@@ -60,6 +60,7 @@ import { createStartupProgressTracker, getStartupProgress } from "./startup-prog
 import { appendLog, exportLogs } from "./logging.js";
 import { isExternalWebUrl } from "./external-links.js";
 import { captureException } from "./telemetry.js";
+import { syncWindowTrafficLightPosition } from "./windows.js";
 import type { BackendProcessHandle } from "./process.js";
 import { isDesktopInstanceAppearance, isDownloadSourcePreference, type DesktopConfig, type DesktopInstance } from "../shared/config.js";
 
@@ -267,7 +268,9 @@ export function registerIpc(context: IpcContext): void {
       ...(config ?? createDefaultConfig()),
       zoomFactor: clampedZoomFactor,
     });
-    context.shellWindow()?.webContents.send(IpcChannels.zoomFactorChanged, clampedZoomFactor);
+    const window = context.shellWindow();
+    syncWindowTrafficLightPosition(window, clampedZoomFactor);
+    window?.webContents.send(IpcChannels.zoomFactorChanged, clampedZoomFactor);
     return clampedZoomFactor;
   };
 
@@ -351,7 +354,9 @@ export function registerIpc(context: IpcContext): void {
 
   ipcMain.handle(IpcChannels.getZoomFactor, async () => {
     await pendingConfigMutation;
-    return normalizeZoomFactor((await readDesktopConfig())?.zoomFactor ?? DEFAULT_ZOOM_FACTOR);
+    const zoomFactor = normalizeZoomFactor((await readDesktopConfig())?.zoomFactor ?? DEFAULT_ZOOM_FACTOR);
+    syncWindowTrafficLightPosition(context.shellWindow(), zoomFactor);
+    return zoomFactor;
   });
 
   ipcMain.handle(IpcChannels.saveZoomFactor, (_event, request: SaveZoomFactorRequest) => {
@@ -748,6 +753,7 @@ export function registerIpc(context: IpcContext): void {
     if (!window) return;
     window.setFullScreen(!window.isFullScreen());
   });
+  ipcMain.handle(IpcChannels.isFullScreen, () => context.shellWindow()?.isFullScreen() ?? false);
   ipcMain.handle(IpcChannels.reloadWindow, () => {
     context.shellWindow()?.webContents.reload();
   });

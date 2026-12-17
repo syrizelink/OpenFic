@@ -127,10 +127,16 @@ export function DesktopHeader({
   const [openMenu, setOpenMenu] = useState<MenuName | null>(null);
   const [visibleMenu, setVisibleMenu] = useState<MenuName | null>(null);
   const [zoomFactor, setZoomFactor] = useState(1);
+  const [isFullScreen, setIsFullScreen] = useState(false);
   const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
   const [savingSource, setSavingSource] = useState(false);
   const [sourceError, setSourceError] = useState<string | null>(null);
   const menuBarRef = useRef<HTMLDivElement>(null);
+  const platform = window.openficDesktop.platform;
+  const isMac = platform === "darwin";
+  const headerStyle = isMac && !isFullScreen
+    ? ({ "--desktop-traffic-light-inset": `${86 / Math.max(zoomFactor, 0.7)}px` } as CSSProperties)
+    : undefined;
   const instances = sortInstances(config?.instances ?? []);
   const hasUsableRuntime = instances.some((instance) => pingStates[instance.id]?.status === "ok") || Boolean(activeInstanceId);
   const updateProgress = Math.min(Math.max(updateState.progress ?? 0, 0), 1);
@@ -227,6 +233,23 @@ export function DesktopHeader({
     void window.openficDesktop.getZoomFactor().then(setZoomFactor);
     return window.openficDesktop.onZoomFactorChanged(setZoomFactor);
   }, []);
+
+  useEffect(() => {
+    if (!isMac) return;
+    let active = true;
+    let hasReceivedEvent = false;
+    const dispose = window.openficDesktop.onFullScreenChanged((fullScreen) => {
+      hasReceivedEvent = true;
+      setIsFullScreen(fullScreen);
+    });
+    void window.openficDesktop.isFullScreen().then((fullScreen) => {
+      if (active && !hasReceivedEvent) setIsFullScreen(fullScreen);
+    });
+    return () => {
+      active = false;
+      dispose();
+    };
+  }, [isMac]);
 
   const handleSwitch = async (instanceId: string) => {
     if (instanceId === activeInstanceId || switchingId) return;
@@ -375,7 +398,12 @@ export function DesktopHeader({
   }, []);
 
   return (
-      <header className="desktop-header">
+      <header
+        className="desktop-header"
+        data-platform={platform}
+        data-fullscreen={isFullScreen ? "true" : "false"}
+        style={headerStyle}
+      >
         <div className="desktop-titlebar-left">
           <nav className="desktop-navigation" aria-label={t("desktop.header.navigation")}>
             <button
@@ -756,30 +784,34 @@ export function DesktopHeader({
             </>
           ) : null}
         </div>
-        <button
-          className="titlebar-button"
-          aria-label={t("desktop.header.minimizeWindow")}
-          type="button"
-          onClick={() => void window.openficDesktop.minimizeWindow()}
-        >
-          <Minus size={15} strokeWidth={2} />
-        </button>
-        <button
-          className="titlebar-button"
-          aria-label={t("desktop.header.maximizeWindow")}
-          type="button"
-          onClick={() => void window.openficDesktop.toggleMaximizeWindow()}
-        >
-          <Square size={14} strokeWidth={2} />
-        </button>
-        <button
-          className="titlebar-button titlebar-button-close"
-          aria-label={t("desktop.header.closeWindow")}
-          type="button"
-          onClick={() => void window.openficDesktop.closeWindow()}
-        >
-          <X size={16} strokeWidth={2} />
-        </button>
+        {!isMac ? (
+          <>
+            <button
+              className="titlebar-button"
+              aria-label={t("desktop.header.minimizeWindow")}
+              type="button"
+              onClick={() => void window.openficDesktop.minimizeWindow()}
+            >
+              <Minus size={15} strokeWidth={2} />
+            </button>
+            <button
+              className="titlebar-button"
+              aria-label={t("desktop.header.maximizeWindow")}
+              type="button"
+              onClick={() => void window.openficDesktop.toggleMaximizeWindow()}
+            >
+              <Square size={14} strokeWidth={2} />
+            </button>
+            <button
+              className="titlebar-button titlebar-button-close"
+              aria-label={t("desktop.header.closeWindow")}
+              type="button"
+              onClick={() => void window.openficDesktop.closeWindow()}
+            >
+              <X size={16} strokeWidth={2} />
+            </button>
+          </>
+        ) : null}
       </div>
     </header>
   );
