@@ -23,7 +23,7 @@ jobs:
           shopt -s nocasematch
 
           errors=()
-          title_pattern='^(feat|fix|build|chore|ci|docs|style|refactor|perf|test)(\([^)]+\))?!?: .+'
+          title_pattern='^(feat|fix|plugin|build|chore|ci|docs|style|refactor|perf|test)(\([^)]+\))?!?: .+'
 
           if ! [[ "$PR_TITLE" =~ $title_pattern ]]; then
             errors+=("PR 标题必须符合 Conventional Commits 格式")
@@ -36,7 +36,7 @@ jobs:
             errors+=("变更说明必须填写实际内容")
           fi
 
-          if ! printf '%s\n' "$body" | grep -Eq '^- \[[xX]\] (新功能|错误修复|文档更新|代码格式调整|代码重构|性能优化|测试相关|杂项|CI 配置)'; then
+          if ! printf '%s\n' "$body" | grep -Eq '^- \[[xX]\] (新功能|错误修复|插件相关|文档更新|代码格式调整|代码重构|性能优化|测试相关|杂项|CI 配置)'; then
             errors+=("必须选择至少一种变更类型")
           fi
 

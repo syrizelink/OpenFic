@@ -6,6 +6,7 @@
   "changelog-sections": [
     { "type": "feat", "section": "✨ 新功能" },
     { "type": "fix", "section": "🐛 问题修复" },
+    { "type": "plugin", "section": "🧩 插件" },
     { "type": "perf", "section": "⚡ 性能优化" },
     { "type": "refactor", "section": "♻️ 代码重构" },
     { "type": "docs", "section": "📚 文档" },
