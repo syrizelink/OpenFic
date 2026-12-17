@@ -53,6 +53,7 @@ interface BlockAncestryContext {
 interface LocatedMarkdownPos {
   logicalLineIndex: number;
   blockStartLogicalLine?: number;
+  softLineCount?: number;
   kind: "textblock" | "code" | "hr" | "table";
   plainOffset: number;
   cellIndex?: number;
@@ -227,6 +228,24 @@ function countHardBreaks(node: ProseMirrorNode): number {
   return count;
 }
 
+function countSegmentSoftNewlines(node: ProseMirrorNode): number[] {
+  const counts: number[] = [0];
+  node.forEach((child) => {
+    if (child.type.name === "hardBreak") {
+      counts.push(0);
+      return;
+    }
+    if (child.isText && child.text) {
+      for (let i = 0; i < child.text.length; i += 1) {
+        if (child.text.charCodeAt(i) === 10) {
+          counts[counts.length - 1] += 1;
+        }
+      }
+    }
+  });
+  return counts;
+}
+
 function locateTextblockPos(
   node: ProseMirrorNode,
   nodePos: number,
@@ -234,6 +253,7 @@ function locateTextblockPos(
   startLogicalLine: number,
   ancestry: BlockAncestryContext,
 ): LocatedMarkdownPos {
+  const segmentSoftNewlines = countSegmentSoftNewlines(node);
   let subLine = 0;
   let plainOffset = 0;
   let inlinePos = nodePos + 1;
@@ -247,6 +267,7 @@ function locateTextblockPos(
       if (pos <= childStart) {
         return {
           logicalLineIndex: startLogicalLine + subLine,
+          softLineCount: segmentSoftNewlines[subLine] ?? 0,
           kind: "textblock",
           plainOffset,
           isFirstLineOfBlock: subLine === 0,
@@ -259,6 +280,7 @@ function locateTextblockPos(
       if (pos <= childEnd) {
         return {
           logicalLineIndex: startLogicalLine + subLine,
+          softLineCount: segmentSoftNewlines[subLine] ?? 0,
           kind: "textblock",
           plainOffset: 0,
           isFirstLineOfBlock: false,
@@ -276,6 +298,7 @@ function locateTextblockPos(
         const localChars = countCharacters(text.slice(0, Math.max(0, pos - childStart)));
         return {
           logicalLineIndex: startLogicalLine + subLine,
+          softLineCount: segmentSoftNewlines[subLine] ?? 0,
           kind: "textblock",
           plainOffset: plainOffset + localChars,
           isFirstLineOfBlock: subLine === 0,
@@ -293,6 +316,7 @@ function locateTextblockPos(
     if (pos <= childStart) {
       return {
         logicalLineIndex: startLogicalLine + subLine,
+        softLineCount: segmentSoftNewlines[subLine] ?? 0,
         kind: "textblock",
         plainOffset,
         isFirstLineOfBlock: subLine === 0,
@@ -304,6 +328,7 @@ function locateTextblockPos(
     if (pos <= childEnd) {
       return {
         logicalLineIndex: startLogicalLine + subLine,
+        softLineCount: segmentSoftNewlines[subLine] ?? 0,
         kind: "textblock",
         plainOffset,
         isFirstLineOfBlock: subLine === 0,
@@ -316,6 +341,7 @@ function locateTextblockPos(
 
   return {
     logicalLineIndex: startLogicalLine + subLine,
+    softLineCount: segmentSoftNewlines[subLine] ?? 0,
     kind: "textblock",
     plainOffset,
     isFirstLineOfBlock: subLine === 0,
@@ -1056,6 +1082,28 @@ function positionToUtf16Offset(lines: readonly string[], pos: SelectionPosition)
   return offset;
 }
 
+function mapCombinedSrcOffsetToPosition(
+  srcCharOffset: number,
+  segmentLines: readonly { prefixChars: number; inlineSource: string; rawLineIndex: number }[],
+  sourceLines: readonly string[],
+): SelectionPosition {
+  let remaining = Math.max(0, srcCharOffset);
+  for (let index = 0; index < segmentLines.length; index += 1) {
+    const seg = segmentLines[index];
+    const segCharLen = countCharacters(seg.inlineSource);
+    if (remaining <= segCharLen || index === segmentLines.length - 1) {
+      const maxCol = countCharacters(sourceLines[seg.rawLineIndex] ?? "") + 1;
+      return {
+        line: seg.rawLineIndex + 1,
+        column: Math.min(maxCol, seg.prefixChars + Math.min(remaining, segCharLen) + 1),
+      };
+    }
+    remaining -= segCharLen + 1;
+  }
+  const last = segmentLines[segmentLines.length - 1];
+  return { line: last.rawLineIndex + 1, column: last.prefixChars + 1 };
+}
+
 function resolveLineColumnForEndpoint(
   loc: LocatedMarkdownPos | null,
   lineNumbers: readonly (number | null)[],
@@ -1127,11 +1175,18 @@ function resolveLineColumnForEndpoint(
   }
 
   if (loc.kind === "table") {
-    const cellSource = extractTableCellSource(sourceLine, loc.cellIndex ?? 0);
+    const strippedTableLine =
+      loc.ancestry.blockquoteDepth > 0
+        ? stripBlockquotePrefixes(sourceLine, loc.ancestry.blockquoteDepth)
+        : { prefixChars: 0, rest: sourceLine };
+    const cellSource = extractTableCellSource(strippedTableLine.rest, loc.cellIndex ?? 0);
     if (!cellSource) {
       return {
         line: lineIndex + 1,
-        column: Math.min(countCharacters(sourceLine) + 1, loc.plainOffset + 1),
+        column: Math.min(
+          countCharacters(sourceLine) + 1,
+          strippedTableLine.prefixChars + loc.plainOffset + 1,
+        ),
       };
     }
     const sameCell =
@@ -1153,7 +1208,7 @@ function resolveLineColumnForEndpoint(
       loc.marksAtPos.length > 0;
     const cols = mapPlainOffsetsInInlineSource(
       cellSource.inlineSource,
-      cellSource.prefixChars,
+      strippedTableLine.prefixChars + cellSource.prefixChars,
       fromVis,
       toVis,
       inlineLexer,
@@ -1165,7 +1220,28 @@ function resolveLineColumnForEndpoint(
     };
   }
 
-  const { prefixChars, inlineSource } = stripTextblockLinePrefix(sourceLine, loc);
+  const segmentLineCount = Math.min(
+    1 + (loc.softLineCount ?? 0),
+    Math.max(1, sourceLines.length - lineIndex),
+  );
+  const segmentLines: { prefixChars: number; inlineSource: string; rawLineIndex: number }[] = [];
+  for (let offset = 0; offset < segmentLineCount; offset += 1) {
+    const rawLineIndex = lineIndex + offset;
+    const { prefixChars, inlineSource } = stripTextblockLinePrefix(
+      sourceLines[rawLineIndex] ?? "",
+      {
+        ...loc,
+        isFirstLineOfBlock: loc.isFirstLineOfBlock && offset === 0,
+      },
+    );
+    segmentLines.push({
+      prefixChars,
+      inlineSource:
+        offset === segmentLineCount - 1 ? inlineSource.replace(/\\$/, "") : inlineSource,
+      rawLineIndex,
+    });
+  }
+  const combinedInline = segmentLines.map((seg) => seg.inlineSource).join("\n");
   const sameLine =
     pairedSameLineLoc !== null && pairedSameLineLoc.logicalLineIndex === loc.logicalLineIndex;
   const fromVis = sameLine
@@ -1183,17 +1259,15 @@ function resolveLineColumnForEndpoint(
     loc.marksAtPos.length > 0;
 
   const cols = mapPlainOffsetsInInlineSource(
-    inlineSource,
-    prefixChars,
+    combinedInline,
+    0,
     fromVis,
     toVis,
     inlineLexer,
     isCollapsedInsideMark,
   );
-  return {
-    line: lineIndex + 1,
-    column: Math.min(countCharacters(sourceLine) + 1, isEndEndpoint ? cols.endCol : cols.startCol),
-  };
+  const srcOffset = (isEndEndpoint ? cols.endCol : cols.startCol) - 1;
+  return mapCombinedSrcOffsetToPosition(srcOffset, segmentLines, sourceLines);
 }
 
 export function computeMarkdownSourceSelectionRange(

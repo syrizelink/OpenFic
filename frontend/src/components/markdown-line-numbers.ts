@@ -628,6 +628,20 @@ function alignBlockSequence(
   return fallbackCursor;
 }
 
+function hasSoftNewlineInTextblocks(doc: ProseMirrorNode): boolean {
+  let found = false;
+  doc.descendants((node) => {
+    if (found) return false;
+    if (node.type.name === "codeBlock") return false;
+    if (node.isText && node.text?.includes("\n")) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
+
 export function resolveMarkdownDocLineNumbers(
   editor: Editor,
   sourceMarkdown?: string,
@@ -645,6 +659,7 @@ export function resolveMarkdownDocLineNumbers(
   const serializedMarkdown = editor.getMarkdown?.();
   if (
     !hasTrailingEmptyPara &&
+    !hasSoftNewlineInTextblocks(doc) &&
     serializedMarkdown !== undefined &&
     normalizedSource === serializedMarkdown
   ) {
