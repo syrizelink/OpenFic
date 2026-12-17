@@ -16,6 +16,7 @@ from app.models.adapters.openai import OpenAIAdapter
 from app.models.adapters.openai_codex import OpenAICodexAdapter
 from app.models.adapters.openai_compat_family import (
     AmazonNovaAdapter,
+    AtlasCloudAdapter,
     CohereAdapter,
     GroqAdapter,
     HuggingFaceAdapter,
@@ -32,6 +33,7 @@ __all__ = [
     "AmazonNovaAdapter",
     "AnthropicAdapter",
     "AnthropicCompatibleAdapter",
+    "AtlasCloudAdapter",
     "CohereAdapter",
     "DeepSeekAdapter",
     "GeminiCompatibleAdapter",
