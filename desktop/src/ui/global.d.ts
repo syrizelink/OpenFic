@@ -47,9 +47,11 @@ declare global {
       restoreData: (instanceId: string, sourcePath: string) => Promise<void>;
       inspectLocalRuntime: (installDir: string) => Promise<InspectLocalRuntimeResult>;
       frontendHostPreloadPath: string;
+      platform: string;
       minimizeWindow: () => Promise<void>;
       toggleMaximizeWindow: () => Promise<void>;
       toggleFullScreen: () => Promise<void>;
+      isFullScreen: () => Promise<boolean>;
       reloadWindow: () => Promise<void>;
       toggleDevTools: () => Promise<void>;
       closeWindow: () => Promise<void>;
@@ -69,6 +71,7 @@ declare global {
       getZoomFactor: () => Promise<number>;
       saveZoomFactor: (zoomFactor: number) => Promise<void>;
       onZoomFactorChanged: (handler: (zoomFactor: number) => void) => () => void;
+      onFullScreenChanged: (handler: (isFullScreen: boolean) => void) => () => void;
       onSetupProgress: (handler: (event: SetupProgressEvent) => void) => () => void;
       onDataProgress: (handler: (event: DataProgressEvent) => void) => () => void;
       onStartupProgress: (handler: (event: StartupProgressEvent) => void) => () => void;

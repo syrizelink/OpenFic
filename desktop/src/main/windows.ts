@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { readWindowState, saveWindowStateSync, type WindowState } from "./window-state.js";
 import { appendLog } from "./logging.js";
 import { attachExternalLinkHandlers } from "./external-links.js";
+import { IpcChannels } from "../shared/ipc.js";
 
 const preloadPath = fileURLToPath(new URL("../preload/preload.mjs", import.meta.url));
 
@@ -136,15 +137,29 @@ export function loadMainApp(window: BrowserWindow): void {
   void window.loadURL("app://setup/ui.html");
 }
 
+/** Returns platform-specific BrowserWindow frame/titlebar options so macOS keeps centered traffic lights without overlapping header controls. */
+export function getMainWindowPlatformOptions(
+  platform: NodeJS.Platform = process.platform,
+): Pick<Electron.BrowserWindowConstructorOptions, "frame" | "titleBarStyle" | "trafficLightPosition"> {
+  if (platform === "darwin") {
+    return {
+      titleBarStyle: "hidden",
+      trafficLightPosition: { x: 16, y: 16 },
+    };
+  }
+  return {
+    frame: false,
+  };
+}
+
 export function createMainWindow(): BrowserWindow {
   const layout = resolveWindowLayout(readWindowState());
   const options: Electron.BrowserWindowConstructorOptions = {
     width: layout.width,
     height: layout.height,
-    frame: false,
     show: false,
     backgroundColor: "#ffffff",
-    titleBarStyle: "hidden",
+    ...getMainWindowPlatformOptions(),
     webPreferences: {
       contextIsolation: true,
       sandbox: false,
@@ -162,6 +177,13 @@ export function createMainWindow(): BrowserWindow {
   window.setResizable(true);
   window.setMinimumSize(MIN_WIDTH, MIN_HEIGHT);
   if (layout.needsCenter) window.center();
+
+  window.on("enter-full-screen", () => {
+    window.webContents.send(IpcChannels.fullScreenChanged, true);
+  });
+  window.on("leave-full-screen", () => {
+    window.webContents.send(IpcChannels.fullScreenChanged, false);
+  });
 
   window.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);

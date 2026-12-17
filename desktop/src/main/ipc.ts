@@ -748,6 +748,7 @@ export function registerIpc(context: IpcContext): void {
     if (!window) return;
     window.setFullScreen(!window.isFullScreen());
   });
+  ipcMain.handle(IpcChannels.isFullScreen, () => context.shellWindow()?.isFullScreen() ?? false);
   ipcMain.handle(IpcChannels.reloadWindow, () => {
     context.shellWindow()?.webContents.reload();
   });

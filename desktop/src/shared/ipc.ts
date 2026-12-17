@@ -23,6 +23,8 @@ export const IpcChannels = {
   minimizeWindow: "window:minimize",
   toggleMaximizeWindow: "window:toggle-maximize",
   toggleFullScreen: "window:toggle-full-screen",
+  isFullScreen: "window:is-full-screen",
+  fullScreenChanged: "window:full-screen-changed",
   reloadWindow: "window:reload",
   toggleDevTools: "window:toggle-dev-tools",
   closeWindow: "window:close",
