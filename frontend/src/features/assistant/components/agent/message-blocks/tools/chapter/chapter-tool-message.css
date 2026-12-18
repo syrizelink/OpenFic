@@ -1,6 +1,8 @@
 .agent-chapter-tool-meta-shell {
   display: flex;
   min-width: 0;
+  margin-block: -2px;
+  padding-block: 2px;
   overflow: hidden;
 }
 

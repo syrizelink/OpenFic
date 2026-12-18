@@ -9,6 +9,7 @@ import {
   CollaborationErrorOverlay,
   MarkdownEditor,
   Spinner,
+  type EditorScrollRequest,
   type MarkdownEditorController,
   type MarkdownEditorSelection,
 } from "@/components";
@@ -100,7 +101,11 @@ interface NoteEditorProps {
   projectId?: string;
   isAgentLocked?: boolean;
   onScrollPositionChange?: (noteId: string, scrollTop: number) => void;
+  onNoteUpdate?: (note: Note) => void;
   onAddToConversation?: (markup: string) => void;
+  scrollRequest?: EditorScrollRequest | null;
+  isActive?: boolean;
+  onScrollRequestHandled?: (seq: number) => void;
 }
 
 interface NoteEditorContentProps {
@@ -113,6 +118,10 @@ interface NoteEditorContentProps {
   onCloseTab?: () => void;
   isAgentLocked?: boolean;
   onScrollPositionChange?: (noteId: string, scrollTop: number) => void;
+  onNoteUpdate?: (note: Note) => void;
+  scrollRequest?: EditorScrollRequest | null;
+  isActive?: boolean;
+  onScrollRequestHandled?: (seq: number) => void;
 }
 
 function NoteEditorContent({
@@ -125,6 +134,10 @@ function NoteEditorContent({
   onCloseTab,
   isAgentLocked: agentLocked = false,
   onScrollPositionChange,
+  onNoteUpdate,
+  scrollRequest = null,
+  isActive = true,
+  onScrollRequestHandled,
 }: NoteEditorContentProps) {
   const isCollaborative = collaboration !== undefined;
   const hasCollaborationError = Boolean(collaboration?.error);
@@ -290,6 +303,7 @@ function NoteEditorContent({
       baseUpdatedAtRef.current = updatedNote.updatedAt;
       void clearWorkingCopy(draftToSave, draftUpdatedAt);
       updateTabTitle(`note:${updatedNote.id}`, latestDraftRef.current.title);
+      onNoteUpdate?.(updatedNote);
       const isDirty = !areWritingWorkingCopyDraftsEqual(
         latestDraftRef.current,
         lastSavedDraftRef.current,
@@ -309,6 +323,7 @@ function NoteEditorContent({
     isAgentLocked,
     isCollaborationReadOnly,
     note.id,
+    onNoteUpdate,
     persistWorkingCopy,
     showContentLimitToast,
     showLockedToast,
@@ -342,15 +357,18 @@ function NoteEditorContent({
       queueMicrotask(() => {
         setTitle(draft.title);
         updateTabTitle(`note:${note.id}`, note.title);
+        onNoteUpdate?.(note);
       });
     }
   }, [
     isCollaborative,
+    note,
     note.title,
     note.content,
     note.id,
     note.updatedAt,
     hasChanges,
+    onNoteUpdate,
     title,
     updateTabTitle,
   ]);
@@ -633,6 +651,9 @@ function NoteEditorContent({
       )}
       scrollTop={scrollTop}
       onScrollPositionChange={handleScrollPositionChange}
+      scrollRequest={scrollRequest}
+      isActive={isActive}
+      onScrollRequestHandled={onScrollRequestHandled}
     />
   );
 }
@@ -689,6 +710,10 @@ export function NoteEditor(props: NoteEditorProps) {
         initialDraftUpdatedAt={data.draftUpdatedAt}
         onCloseTab={props.onCloseTab}
         onScrollPositionChange={props.onScrollPositionChange}
+        onNoteUpdate={props.onNoteUpdate}
+        scrollRequest={props.scrollRequest}
+        isActive={props.isActive}
+        onScrollRequestHandled={props.onScrollRequestHandled}
       />
     );
   }
@@ -704,6 +729,10 @@ export function NoteEditor(props: NoteEditorProps) {
       onCloseTab={props.onCloseTab}
       isAgentLocked={props.isAgentLocked ?? false}
       onScrollPositionChange={props.onScrollPositionChange}
+      onNoteUpdate={props.onNoteUpdate}
+      scrollRequest={props.scrollRequest}
+      isActive={props.isActive}
+      onScrollRequestHandled={props.onScrollRequestHandled}
     />
   );
 }
@@ -717,6 +746,10 @@ function NoteEditorWorkingCopy({
   onCloseTab,
   isAgentLocked,
   onScrollPositionChange,
+  onNoteUpdate,
+  scrollRequest,
+  isActive,
+  onScrollRequestHandled,
 }: Omit<NoteEditorContentProps, "workingCopy">) {
   const workingCopy = useWritingWorkingCopy({
     type: "note",
@@ -734,6 +767,10 @@ function NoteEditorWorkingCopy({
       onCloseTab={onCloseTab}
       isAgentLocked={isAgentLocked}
       onScrollPositionChange={onScrollPositionChange}
+      onNoteUpdate={onNoteUpdate}
+      scrollRequest={scrollRequest}
+      isActive={isActive}
+      onScrollRequestHandled={onScrollRequestHandled}
     />
   );
 }

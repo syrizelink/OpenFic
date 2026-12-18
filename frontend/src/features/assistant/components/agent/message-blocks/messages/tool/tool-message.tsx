@@ -13,6 +13,7 @@ import {
   type ChapterDiffSection,
   type ChapterDiffSectionType,
 } from "@/features/assistant/lib/chapter-tool-preview";
+import { getToolJumpTarget } from "@/features/assistant/lib/tool-jump-target";
 import { PluginIcon } from "@/features/plugins/plugin-icon";
 import { fetchAgentTools } from "@/features/settings/lib/settings-api";
 import i18n from "@/i18n";
@@ -29,6 +30,7 @@ import {
   MessageExpandButton,
 } from "../../shared/message-shell";
 import { joinClassNames } from "../../shared/message-shell-utils";
+import { ToolJumpPill } from "../../tools/shared/tool-jump-pill";
 import { getToolDescriptor } from "../../tools/shared/tool-message-registry";
 import { UnregisteredToolMessage } from "../../tools/shared/tool-message-status";
 import {
@@ -267,6 +269,7 @@ export function ToolMessage({ message }: ToolMessageProps) {
   const note = isNoteDiffTool(message) ? getNotePayload(message) : null;
   const worldEntry = isWorldEntryDiffTool(message) ? getWorldEntryPayload(message) : null;
   const showCollapsedDiffMeta = usesDiffHeader && !isExpanded;
+  const jumpTarget = getToolJumpTarget(message);
   const diffDetail = chapterDiffPreview
     ? formatChapterDisplayName({
         order: chapterDiffPreview.order,
@@ -373,17 +376,29 @@ export function ToolMessage({ message }: ToolMessageProps) {
             {title}
           </Text>
           {!usesDiffHeader && visibilityState.showDetail && detail ? (
-            <Text
-              size="1"
-              color="gray"
-              className={joinClassNames(
-                "agent-tool-detail",
-                "agent-message-shell-detail",
-                visibilityState.showErrorIndicator && "agent-message-shell-detail--error",
-              )}
-            >
-              {detail}
-            </Text>
+            jumpTarget ? (
+              <ToolJumpPill
+                target={jumpTarget}
+                label={detail}
+                className={joinClassNames(
+                  "agent-tool-detail",
+                  "agent-message-shell-detail",
+                  visibilityState.showErrorIndicator && "agent-message-shell-detail--error",
+                )}
+              />
+            ) : (
+              <Text
+                size="1"
+                color="gray"
+                className={joinClassNames(
+                  "agent-tool-detail",
+                  "agent-message-shell-detail",
+                  visibilityState.showErrorIndicator && "agent-message-shell-detail--error",
+                )}
+              >
+                {detail}
+              </Text>
+            )
           ) : null}
           {showMeta ? (
             <MessageBlockMeta>
@@ -396,13 +411,21 @@ export function ToolMessage({ message }: ToolMessageProps) {
                     <motion.div
                       key="diff-meta"
                       className="agent-chapter-tool-meta-shell"
-                      initial={{ width: 0, opacity: 0, x: -4 }}
-                      animate={{ width: "auto", opacity: 1, x: 0 }}
-                      exit={{ width: 0, opacity: 0, x: -4 }}
+                      initial={{ width: 0, opacity: 0, x: -4, marginLeft: 0, paddingLeft: 0 }}
+                      animate={{
+                        width: "auto",
+                        opacity: 1,
+                        x: 0,
+                        marginLeft: -6,
+                        paddingLeft: 6,
+                      }}
+                      exit={{ width: 0, opacity: 0, x: -4, marginLeft: 0, paddingLeft: 0 }}
                       transition={{
                         width: { duration: 0.18, ease: [0.22, 1, 0.36, 1] },
                         opacity: { duration: 0.14, ease: "easeOut" },
                         x: { duration: 0.18, ease: [0.22, 1, 0.36, 1] },
+                        marginLeft: { duration: 0.18, ease: [0.22, 1, 0.36, 1] },
+                        paddingLeft: { duration: 0.18, ease: [0.22, 1, 0.36, 1] },
                       }}
                     >
                       <Flex
@@ -411,13 +434,21 @@ export function ToolMessage({ message }: ToolMessageProps) {
                         className="agent-chapter-tool-meta-content"
                       >
                         {diffDetail ? (
-                          <Text
-                            size="1"
-                            color="gray"
-                            className="agent-tool-detail agent-message-shell-detail"
-                          >
-                            {diffDetail}
-                          </Text>
+                          jumpTarget ? (
+                            <ToolJumpPill
+                              target={jumpTarget}
+                              label={diffDetail}
+                              className="agent-tool-detail agent-message-shell-detail"
+                            />
+                          ) : (
+                            <Text
+                              size="1"
+                              color="gray"
+                              className="agent-tool-detail agent-message-shell-detail"
+                            >
+                              {diffDetail}
+                            </Text>
+                          )
                         ) : null}
                         <Flex
                           align="center"

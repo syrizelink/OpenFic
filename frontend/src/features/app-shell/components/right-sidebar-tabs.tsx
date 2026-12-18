@@ -14,7 +14,7 @@ import {
   sortableKeyboardCoordinates,
   useSortable,
 } from "@dnd-kit/sortable";
-import { BookOpen, Bot, FileText, Plus, UserRound, X, XCircle } from "lucide-react";
+import { BookOpen, Bot, FileText, NotebookText, Plus, UserRound, X, XCircle } from "lucide-react";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import {
   useCallback,
@@ -55,10 +55,11 @@ interface RightSidebarTabsProps {
 const TAB_ICONS = {
   agent: Bot,
   chapter: FileText,
+  note: NotebookText,
   character: UserRound,
   world_info_entry: BookOpen,
 };
-const ENTITY_KINDS: SidebarEntityKind[] = ["chapter", "character", "world_info_entry"];
+const ENTITY_KINDS: SidebarEntityKind[] = ["chapter", "note", "character", "world_info_entry"];
 
 export function RightSidebarTabs(props: RightSidebarTabsProps) {
   const { t } = useTranslation();

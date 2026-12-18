@@ -1,12 +1,13 @@
 import { arrayMove } from "@dnd-kit/sortable";
 import { Button, Dialog, Flex, Text, TextField } from "@radix-ui/themes";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BookOpen,
   ChevronDown,
   ChevronRight,
   FileText,
   Folder,
+  NotebookText,
   Search,
   UserRound,
 } from "lucide-react";
@@ -23,21 +24,27 @@ import {
 import { useTranslation } from "react-i18next";
 import { Virtuoso } from "react-virtuoso";
 
-import { Spinner } from "@/components";
+import { Spinner, toast, type EditorScrollRequest } from "@/components";
 import {
   AssistantSidebar,
+  ToolJumpProvider,
   type AssistantSidebarHandle,
   type AssistantSidebarState,
+  type ResolvedToolJumpTarget,
+  type ToolJumpTarget,
 } from "@/features/assistant";
+import { resolveToolJumpTarget } from "@/features/assistant/lib/tool-jump-target";
 import {
   fetchChapters,
   fetchCharactersByProject,
+  fetchNoteTree,
   fetchTask,
   fetchWorldInfoByProject,
   fetchWorldInfoEntries,
   subscribeBackgroundEvents,
 } from "@/lib/api-client";
 import { getPreference, setPreference } from "@/lib/local-db";
+import type { NoteCategoryItem } from "@/lib/note.types";
 
 import { useAppShell } from "./app-shell-context";
 import { SidebarEntityEditor, type SidebarEntityKind } from "./right-sidebar-entity-editor";
@@ -49,6 +56,11 @@ interface RightSidebarProps {
   projectId: string;
   onStateChange?: (state: AssistantSidebarState) => void;
   onOpenMentionChapter?: (id: string, title: string) => void;
+  onJumpToToolTarget?: (target: ResolvedToolJumpTarget) => boolean | Promise<boolean>;
+}
+
+interface RightSidebarScrollRequest extends EditorScrollRequest {
+  tabId: string;
 }
 
 const INITIAL_TAB: SidebarTab = { id: "agent:initial", kind: "agent", title: "" };
@@ -57,10 +69,11 @@ const IDLE_STATE: AssistantSidebarState = { agentStatus: "idle", isAgentRunning:
 
 export const RightSidebar = memo(
   forwardRef<AssistantSidebarHandle, RightSidebarProps>(function RightSidebar(
-    { projectId, onStateChange, onOpenMentionChapter },
+    { projectId, onStateChange, onOpenMentionChapter, onJumpToToolTarget },
     ref,
   ) {
     const { t } = useTranslation();
+    const queryClient = useQueryClient();
     const { isMobile, closeAssistantSidebar, openAssistantSidebar } = useAppShell();
     const [tabs, setTabs] = useState<SidebarTab[]>([INITIAL_TAB]);
     const [activeId, setActiveId] = useState(INITIAL_TAB.id);
@@ -68,6 +81,10 @@ export const RightSidebar = memo(
     const [pickerKind, setPickerKind] = useState<SidebarEntityKind | null>(null);
     const [agentStates, setAgentStates] = useState<Record<string, AssistantSidebarState>>({});
     const [isHydrated, setIsHydrated] = useState(false);
+    const [scrollRequest, setScrollRequest] = useState<RightSidebarScrollRequest | null>(null);
+    const scrollSeqRef = useRef(0);
+    const onJumpToToolTargetRef = useRef(onJumpToToolTarget);
+    onJumpToToolTargetRef.current = onJumpToToolTarget;
     const agentRefs = useRef(new Map<string, AssistantSidebarHandle>());
     const pendingMarkup = useRef<{ markup: string; position?: "end" | "last-caret" }[]>([]);
     const lastAgentId = useRef(INITIAL_TAB.id);
@@ -120,6 +137,7 @@ export const RightSidebar = memo(
                 typeof tab.title === "string" &&
                 (tab.kind === "agent" ||
                   ((tab.kind === "chapter" ||
+                    tab.kind === "note" ||
                     tab.kind === "character" ||
                     tab.kind === "world_info_entry") &&
                     typeof tab.entityId === "string")),
@@ -173,6 +191,50 @@ export const RightSidebar = memo(
         current.includes(id) ? current : [...current, id].slice(-MAX_LOADED_TABS),
       );
     }, []);
+
+    const handleScrollRequestHandled = useCallback((seq: number) => {
+      setScrollRequest((current) => (current?.seq === seq ? null : current));
+    }, []);
+
+    const handleToolJump = useCallback(
+      async (rawTarget: ToolJumpTarget) => {
+        const resolved = await resolveToolJumpTarget(projectId, rawTarget, queryClient);
+        if (!resolved) {
+          toast.error(t("rightSidebar.loadFailed"));
+          return;
+        }
+
+        const handledByPage = await onJumpToToolTargetRef.current?.(resolved);
+        if (handledByPage) return;
+
+        const tabId = `${resolved.kind}:${resolved.entityId}`;
+        setTabs((current) =>
+          current.some((tab) => tab.id === tabId)
+            ? current
+            : [
+                ...current,
+                {
+                  id: tabId,
+                  kind: resolved.kind,
+                  entityId: resolved.entityId,
+                  title: resolved.title,
+                },
+              ],
+        );
+        activateTab(tabId);
+        openAssistantSidebar();
+
+        if (resolved.scrollToLine != null && resolved.scrollToLine >= 1) {
+          scrollSeqRef.current += 1;
+          setScrollRequest({
+            tabId,
+            line: resolved.scrollToLine,
+            seq: scrollSeqRef.current,
+          });
+        }
+      },
+      [activateTab, openAssistantSidebar, projectId, queryClient, t],
+    );
 
     useEffect(() => {
       if (!hasUnloadedAgents) return;
@@ -328,84 +390,94 @@ export const RightSidebar = memo(
     if (!isHydrated) return null;
 
     return (
-      <div className="right-sidebar">
-        {!isMobile && (
-          <RightSidebarTabs
-            tabs={tabs}
-            activeId={activeId}
-            prefix={prefix}
-            runningTabIds={runningTabIds}
-            onActivate={handleActivateTab}
-            onClose={handleCloseTabs}
-            onReorder={handleReorder}
-            onNewAgent={handleNewAgent}
-            onSelectKind={setPickerKind}
-          />
-        )}
-        <div className="right-sidebar-body">
-          {tabs
-            .filter((tab) => loadedTabIds.includes(tab.id) || (isMobile && tab.id === visibleTabId))
-            .toSorted((a, b) => a.id.localeCompare(b.id))
-            .map((tab) => (
-              <SidebarTabPanel
-                key={tab.id}
-                tab={tab}
-                prefix={prefix}
-                isActive={visibleTabId === tab.id}
-                initialTaskId={agentStates[tab.id]?.taskId ?? tab.taskId}
-                projectId={projectId}
-                isMobile={isMobile}
-                onClose={closeAssistantSidebar}
-                onCloseTab={() => handleCloseTabs([tab.id])}
-                isAgentLocked={isAgentRunning}
-                agentRefs={agentRefs.current}
-                onStateChange={handleAgentStateChange}
-                onTitleChange={handleTitleChange}
-                onAddToConversation={handleAppend}
-                onOpenMentionChapter={onOpenMentionChapter}
-              />
-            ))}
-          {!isMobile && tabs.length === 0 && (
-            <Flex
-              className="right-sidebar-placeholder"
-              direction="column"
-              align="center"
-              justify="center"
-              gap="2"
-            >
-              <Text
-                size="2"
-                color="gray"
+      <ToolJumpProvider value={handleToolJump}>
+        <div className="right-sidebar">
+          {!isMobile && (
+            <RightSidebarTabs
+              tabs={tabs}
+              activeId={activeId}
+              prefix={prefix}
+              runningTabIds={runningTabIds}
+              onActivate={handleActivateTab}
+              onClose={handleCloseTabs}
+              onReorder={handleReorder}
+              onNewAgent={handleNewAgent}
+              onSelectKind={setPickerKind}
+            />
+          )}
+          <div className="right-sidebar-body">
+            {tabs
+              .filter(
+                (tab) => loadedTabIds.includes(tab.id) || (isMobile && tab.id === visibleTabId),
+              )
+              .toSorted((a, b) => a.id.localeCompare(b.id))
+              .map((tab) => (
+                <SidebarTabPanel
+                  key={tab.id}
+                  tab={tab}
+                  prefix={prefix}
+                  isActive={visibleTabId === tab.id}
+                  scrollRequest={
+                    scrollRequest?.tabId === tab.id
+                      ? { line: scrollRequest.line, seq: scrollRequest.seq }
+                      : null
+                  }
+                  onScrollRequestHandled={handleScrollRequestHandled}
+                  initialTaskId={agentStates[tab.id]?.taskId ?? tab.taskId}
+                  projectId={projectId}
+                  isMobile={isMobile}
+                  onClose={closeAssistantSidebar}
+                  onCloseTab={() => handleCloseTabs([tab.id])}
+                  isAgentLocked={isAgentRunning}
+                  agentRefs={agentRefs.current}
+                  onStateChange={handleAgentStateChange}
+                  onTitleChange={handleTitleChange}
+                  onAddToConversation={handleAppend}
+                  onOpenMentionChapter={onOpenMentionChapter}
+                />
+              ))}
+            {!isMobile && tabs.length === 0 && (
+              <Flex
+                className="right-sidebar-placeholder"
+                direction="column"
+                align="center"
+                justify="center"
+                gap="2"
               >
-                {t("rightSidebar.empty")}
-              </Text>
-              <Text
-                size="1"
-                color="gray"
-              >
-                {t("rightSidebar.emptyHint")}
-              </Text>
-            </Flex>
+                <Text
+                  size="2"
+                  color="gray"
+                >
+                  {t("rightSidebar.empty")}
+                </Text>
+                <Text
+                  size="1"
+                  color="gray"
+                >
+                  {t("rightSidebar.emptyHint")}
+                </Text>
+              </Flex>
+            )}
+          </div>
+          {!isMobile && pickerKind && (
+            <SidebarEntityPicker
+              projectId={projectId}
+              kind={pickerKind}
+              onClose={() => setPickerKind(null)}
+              onSelect={(entityId, title) => {
+                const id = `${pickerKind}:${entityId}`;
+                setTabs((current) =>
+                  current.some((tab) => tab.id === id)
+                    ? current
+                    : [...current, { id, kind: pickerKind, entityId, title }],
+                );
+                activateTab(id);
+                setPickerKind(null);
+              }}
+            />
           )}
         </div>
-        {!isMobile && pickerKind && (
-          <SidebarEntityPicker
-            projectId={projectId}
-            kind={pickerKind}
-            onClose={() => setPickerKind(null)}
-            onSelect={(entityId, title) => {
-              const id = `${pickerKind}:${entityId}`;
-              setTabs((current) =>
-                current.some((tab) => tab.id === id)
-                  ? current
-                  : [...current, { id, kind: pickerKind, entityId, title }],
-              );
-              activateTab(id);
-              setPickerKind(null);
-            }}
-          />
-        )}
-      </div>
+      </ToolJumpProvider>
     );
   }),
 );
@@ -414,6 +486,8 @@ interface SidebarTabPanelProps {
   tab: SidebarTab;
   prefix: string;
   isActive: boolean;
+  scrollRequest: EditorScrollRequest | null;
+  onScrollRequestHandled: (seq: number) => void;
   initialTaskId?: string | null;
   projectId: string;
   isMobile: boolean;
@@ -431,6 +505,8 @@ function SidebarTabPanel({
   tab,
   prefix,
   isActive,
+  scrollRequest,
+  onScrollRequestHandled,
   initialTaskId,
   projectId,
   isMobile,
@@ -490,6 +566,9 @@ function SidebarTabPanel({
           entityId={tab.entityId!}
           projectId={projectId}
           isAgentLocked={isAgentLocked}
+          isActive={isActive}
+          scrollRequest={scrollRequest}
+          onScrollRequestHandled={onScrollRequestHandled}
           onCloseTab={onCloseTab}
           onTitleChange={handleTitleChange}
           onAddToConversation={onAddToConversation}
@@ -546,6 +625,31 @@ function SidebarEntityPicker({
             count: chapter.wordCount,
           })),
         }));
+      }
+      if (kind === "note") {
+        const tree = await fetchNoteTree(projectId);
+        const normalizedQuery = query.toLowerCase();
+        const collectNotes = (
+          categories: NoteCategoryItem[],
+          prefixPath = "",
+        ): { id: string; title: string; count: number }[] => {
+          const collected: { id: string; title: string; count: number }[] = [];
+          for (const category of categories) {
+            const nextPath = prefixPath ? `${prefixPath} / ${category.title}` : category.title;
+            for (const note of category.notes) {
+              const displayTitle = `${nextPath} / ${note.title}`;
+              if (!normalizedQuery || displayTitle.toLowerCase().includes(normalizedQuery)) {
+                collected.push({ id: note.id, title: note.title, count: 0 });
+              }
+            }
+            collected.push(...collectNotes(category.categories, nextPath));
+          }
+          return collected;
+        };
+        const rootItems = tree.rootNotes
+          .filter((note) => !normalizedQuery || note.title.toLowerCase().includes(normalizedQuery))
+          .map((note) => ({ id: note.id, title: note.title, count: 0 }));
+        return [...rootItems, ...collectNotes(tree.categories)];
       }
       if (kind === "character") {
         const characters = await fetchCharactersByProject(projectId, query, signal);
@@ -695,22 +799,26 @@ function SidebarEntityPicker({
                     <Folder size={14} />
                   ) : kind === "chapter" ? (
                     <FileText size={14} />
+                  ) : kind === "note" ? (
+                    <NotebookText size={14} />
                   ) : kind === "character" ? (
                     <UserRound size={14} />
                   ) : (
                     <BookOpen size={14} />
                   )}
                   <span className="right-sidebar-picker-item-title">{item.title}</span>
-                  <span className="right-sidebar-picker-item-count">
-                    {t(
-                      item.isFolder
-                        ? "rightSidebar.chapterCount"
-                        : kind === "chapter"
-                          ? "rightSidebar.wordCount"
-                          : "rightSidebar.tokenCount",
-                      { count: item.count },
-                    )}
-                  </span>
+                  {kind !== "note" && (
+                    <span className="right-sidebar-picker-item-count">
+                      {t(
+                        item.isFolder
+                          ? "rightSidebar.chapterCount"
+                          : kind === "chapter"
+                            ? "rightSidebar.wordCount"
+                            : "rightSidebar.tokenCount",
+                        { count: item.count },
+                      )}
+                    </span>
+                  )}
                 </button>
               )}
             />

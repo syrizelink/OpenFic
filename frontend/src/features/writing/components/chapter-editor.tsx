@@ -17,6 +17,7 @@ import {
   Spinner,
   TitleInput,
   toast,
+  type EditorScrollRequest,
 } from "@/components";
 import { EditorStatusBar, type ChapterEditorMode } from "@/components/editor-status-bar";
 import {
@@ -140,6 +141,9 @@ interface ChapterEditorProps {
   isAgentLocked?: boolean;
   onSelectionChange?: (hasSelection: boolean) => void;
   addSelectionToConversationRef?: React.MutableRefObject<(() => void) | null>;
+  scrollRequest?: EditorScrollRequest | null;
+  isActive?: boolean;
+  onScrollRequestHandled?: (seq: number) => void;
 }
 
 interface ChapterEditorContentProps {
@@ -162,6 +166,9 @@ interface ChapterEditorContentProps {
   isAgentLocked?: boolean;
   onSelectionChange?: (hasSelection: boolean) => void;
   addSelectionToConversationRef?: React.MutableRefObject<(() => void) | null>;
+  scrollRequest?: EditorScrollRequest | null;
+  isActive?: boolean;
+  onScrollRequestHandled?: (seq: number) => void;
 }
 
 function ChapterEditorContent({
@@ -180,6 +187,9 @@ function ChapterEditorContent({
   collaboration,
   onSelectionChange,
   addSelectionToConversationRef,
+  scrollRequest = null,
+  isActive = true,
+  onScrollRequestHandled,
 }: ChapterEditorContentProps) {
   const isCollaborative = collaboration !== undefined;
   const sharedDocument = collaboration?.document;
@@ -196,6 +206,9 @@ function ChapterEditorContent({
   const initialScrollTopRef = useRef(scrollTop);
   const latestScrollTopRef = useRef(scrollTop);
   const scrollPositionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastHandledScrollSeqRef = useRef(0);
+  const positionedScrollSeqRef = useRef(0);
+  const skipInitialScrollRestoreRef = useRef(Boolean(scrollRequest));
   const { updateTabTitle } = useTabsStore();
   const { clearWorkingCopy, persistWorkingCopy } = workingCopy;
 
@@ -441,7 +454,13 @@ function ChapterEditorContent({
   });
 
   useLayoutEffect(() => {
-    if (!editor) return;
+    if (scrollRequest && lastHandledScrollSeqRef.current !== scrollRequest.seq) {
+      skipInitialScrollRestoreRef.current = true;
+    }
+  }, [scrollRequest]);
+
+  useLayoutEffect(() => {
+    if (!editor || skipInitialScrollRestoreRef.current) return;
     const targetScrollTop = initialScrollTopRef.current;
     if (targetScrollTop <= 0) return;
 
@@ -513,6 +532,123 @@ function ChapterEditorContent({
 
     return cleanup;
   }, [chapter.id, containerRef, editor, onScrollPositionChange]);
+
+  useLayoutEffect(() => {
+    if (!editor || !scrollRequest || scrollRequest.line < 1 || !isActive) return;
+    if (lastHandledScrollSeqRef.current === scrollRequest.seq) return;
+
+    const container = containerRef.current;
+    if (!container) return;
+
+    let frameId: number | null = null;
+    let cancelled = false;
+
+    const attemptScroll = (commitAfterAsync = false): boolean => {
+      if (cancelled || editor.isDestroyed) return true;
+      if (container.clientHeight <= 0 || !editor.view.dom.isConnected) {
+        return false;
+      }
+
+      const childCount = editor.state.doc.childCount;
+      if (childCount === 0) {
+        positionedScrollSeqRef.current = scrollRequest.seq;
+        if (commitAfterAsync) {
+          lastHandledScrollSeqRef.current = scrollRequest.seq;
+          onScrollRequestHandled?.(scrollRequest.seq);
+        }
+        return true;
+      }
+      if (
+        isCollaborative &&
+        chapter.content.trim().length > 0 &&
+        childCount <= 1 &&
+        editor.state.doc.textContent.length === 0
+      ) {
+        return false;
+      }
+
+      const targetIndex = Math.max(0, Math.min(scrollRequest.line - 1, childCount - 1));
+      let pos = 0;
+      for (let index = 0; index < targetIndex; index += 1) {
+        pos += editor.state.doc.child(index).nodeSize;
+      }
+
+      let targetEl: HTMLElement | null = null;
+      try {
+        const nodeDom = editor.view.nodeDOM(pos);
+        if (nodeDom instanceof HTMLElement) {
+          targetEl = nodeDom;
+        } else if (nodeDom instanceof Node) {
+          targetEl = nodeDom.parentElement;
+        } else {
+          const domPos = editor.view.domAtPos(Math.min(pos + 1, editor.state.doc.content.size));
+          targetEl = domPos.node instanceof HTMLElement ? domPos.node : domPos.node.parentElement;
+        }
+      } catch {
+        targetEl = null;
+      }
+      if (!targetEl) return false;
+
+      const containerRect = container.getBoundingClientRect();
+      const targetRect = targetEl.getBoundingClientRect();
+      const lineHeight =
+        Number.parseFloat(window.getComputedStyle(targetEl).lineHeight) || targetRect.height || 28;
+      const visualHeight = Math.min(targetRect.height || lineHeight, lineHeight);
+      const lineTopInContainer = targetRect.top - containerRect.top + container.scrollTop;
+      const rawTop = Math.max(0, lineTopInContainer - (container.clientHeight - visualHeight) / 2);
+      const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+      const clampedTop = Math.min(rawTop, maxScrollTop);
+
+      container.scrollTop = clampedTop;
+      latestScrollTopRef.current = clampedTop;
+      positionedScrollSeqRef.current = scrollRequest.seq;
+      if (commitAfterAsync) {
+        onScrollPositionChange?.(chapter.id, clampedTop);
+        lastHandledScrollSeqRef.current = scrollRequest.seq;
+        onScrollRequestHandled?.(scrollRequest.seq);
+      }
+      return true;
+    };
+
+    const scheduleRetry = () => {
+      if (cancelled) return;
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null;
+        if (!attemptScroll(true)) {
+          scheduleRetry();
+        }
+      });
+    };
+
+    if (!attemptScroll(false)) {
+      scheduleRetry();
+    }
+
+    return () => {
+      cancelled = true;
+      if (frameId !== null) window.cancelAnimationFrame(frameId);
+    };
+  }, [
+    chapter.content,
+    chapter.id,
+    containerRef,
+    editor,
+    isActive,
+    isCollaborative,
+    onScrollPositionChange,
+    onScrollRequestHandled,
+    scrollRequest,
+  ]);
+
+  useEffect(() => {
+    if (!editor || !scrollRequest || scrollRequest.line < 1 || !isActive) return;
+    if (lastHandledScrollSeqRef.current === scrollRequest.seq) return;
+    if (positionedScrollSeqRef.current !== scrollRequest.seq) return;
+
+    onScrollPositionChange?.(chapter.id, latestScrollTopRef.current);
+    lastHandledScrollSeqRef.current = scrollRequest.seq;
+    onScrollRequestHandled?.(scrollRequest.seq);
+  }, [chapter.id, editor, isActive, onScrollPositionChange, onScrollRequestHandled, scrollRequest]);
 
   const handleSave = useCallback(
     async (isManualSave = false) => {
@@ -1210,6 +1346,9 @@ export function ChapterEditor({
   isAgentLocked = false,
   onSelectionChange,
   addSelectionToConversationRef,
+  scrollRequest = null,
+  isActive = true,
+  onScrollRequestHandled,
 }: ChapterEditorProps) {
   const { t } = useTranslation();
   const { data, error, isError, refetch } = useWritingEditorEntity({
@@ -1297,6 +1436,9 @@ export function ChapterEditor({
         onAddToConversation={onAddToConversation}
         onSelectionChange={onSelectionChange}
         addSelectionToConversationRef={addSelectionToConversationRef}
+        scrollRequest={scrollRequest}
+        isActive={isActive}
+        onScrollRequestHandled={onScrollRequestHandled}
       />
     );
   }
@@ -1317,6 +1459,9 @@ export function ChapterEditor({
       isAgentLocked={isAgentLocked}
       onSelectionChange={onSelectionChange}
       addSelectionToConversationRef={addSelectionToConversationRef}
+      scrollRequest={scrollRequest}
+      isActive={isActive}
+      onScrollRequestHandled={onScrollRequestHandled}
     />
   );
 }
@@ -1336,6 +1481,9 @@ function ChapterEditorWorkingCopy({
   isAgentLocked,
   onSelectionChange,
   addSelectionToConversationRef,
+  scrollRequest,
+  isActive,
+  onScrollRequestHandled,
 }: Omit<ChapterEditorContentProps, "workingCopy">) {
   const workingCopy = useWritingWorkingCopy({
     type: "chapter",
@@ -1359,6 +1507,9 @@ function ChapterEditorWorkingCopy({
       isAgentLocked={isAgentLocked}
       onSelectionChange={onSelectionChange}
       addSelectionToConversationRef={addSelectionToConversationRef}
+      scrollRequest={scrollRequest}
+      isActive={isActive}
+      onScrollRequestHandled={onScrollRequestHandled}
     />
   );
 }
@@ -1389,11 +1540,13 @@ const NOOP = () => {};
 function ChapterEditorConnectingPreview({
   chapter,
   scrollTop,
+  scrollRequest = null,
   onEnterReadMode,
   isEnteringReadMode = false,
 }: {
   chapter: Chapter;
   scrollTop: number;
+  scrollRequest?: EditorScrollRequest | null;
   onEnterReadMode?: (snapshot: {
     chapter: Chapter;
     serverChapter?: Chapter;
@@ -1403,6 +1556,7 @@ function ChapterEditorConnectingPreview({
 }) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const previewBodyRef = useRef<HTMLDivElement>(null);
   const paragraphs = useMemo(
     () => (chapter.content ? chapter.content.split("\n") : []),
     [chapter.content],
@@ -1411,9 +1565,35 @@ function ChapterEditorConnectingPreview({
   useLayoutEffect(() => {
     const container = scrollRef.current;
     if (!container) return;
+
+    if (scrollRequest && scrollRequest.line >= 1 && previewBodyRef.current) {
+      const children = previewBodyRef.current.children;
+      if (children.length > 0) {
+        const targetIndex = Math.max(0, Math.min(scrollRequest.line - 1, children.length - 1));
+        const targetEl = children[targetIndex] as HTMLElement | undefined;
+        if (targetEl) {
+          const containerRect = container.getBoundingClientRect();
+          const targetRect = targetEl.getBoundingClientRect();
+          const lineHeight =
+            Number.parseFloat(window.getComputedStyle(targetEl).lineHeight) ||
+            targetRect.height ||
+            28;
+          const visualHeight = Math.min(targetRect.height || lineHeight, lineHeight);
+          const lineTopInContainer = targetRect.top - containerRect.top + container.scrollTop;
+          const rawTop = Math.max(
+            0,
+            lineTopInContainer - (container.clientHeight - visualHeight) / 2,
+          );
+          const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+          container.scrollTop = Math.min(rawTop, maxScrollTop);
+          return;
+        }
+      }
+    }
+
     const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
     container.scrollTop = Math.min(Math.max(0, scrollTop), maxScrollTop);
-  }, [chapter.id, scrollTop]);
+  }, [chapter.id, paragraphs.length, scrollRequest, scrollTop]);
 
   const handleModeChange = useCallback(
     (mode: ChapterEditorMode) => {
@@ -1455,7 +1635,10 @@ function ChapterEditorConnectingPreview({
           />
           <Box style={{ borderBottom: "1px solid var(--gray-a4)" }} />
           <Box py="5">
-            <div className="tiptap-editor">
+            <div
+              ref={previewBodyRef}
+              className="tiptap-editor"
+            >
               {paragraphs.map((line, index) => (
                 <p key={index}>{line.length > 0 ? line : <br />}</p>
               ))}
@@ -1492,6 +1675,7 @@ function ConnectedChapterEditor({
         <ChapterEditorConnectingPreview
           chapter={props.chapter}
           scrollTop={props.scrollTop}
+          scrollRequest={props.scrollRequest}
           onEnterReadMode={props.onEnterReadMode}
           isEnteringReadMode={props.isEnteringReadMode}
         />

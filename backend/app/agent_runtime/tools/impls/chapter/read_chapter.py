@@ -24,6 +24,7 @@ class ReadChapterOutput(BaseModel):
     title: str
     content: str
     word_count: int
+    metadata: dict[str, str] | None = None
 
 
 def format_chapter_content_with_line_numbers(content: str) -> str:
@@ -66,6 +67,7 @@ class ReadChapterTool(AgentTool):
                 title=match.title,
                 content=format_chapter_content_with_line_numbers(match.content),
                 word_count=match.word_count,
+                metadata={"chapter_id": match.id},
             ).model_dump_json()
         finally:
             await session.close()

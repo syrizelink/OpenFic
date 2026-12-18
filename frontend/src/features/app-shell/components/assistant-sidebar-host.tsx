@@ -13,6 +13,7 @@ interface AssistantSidebarHostProps extends Omit<
 export function AssistantSidebarHost({
   className,
   isMobileOverlay,
+  onJumpToToolTarget,
   onOpenMentionChapter,
   onStateChange,
   projectId,
@@ -21,8 +22,8 @@ export function AssistantSidebarHost({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const { clearAssistantSidebarHost, closeAssistantSidebar, registerAssistantSidebarHost } =
     useAppShell();
-  const callbacksRef = useRef({ onOpenMentionChapter, onStateChange });
-  callbacksRef.current = { onOpenMentionChapter, onStateChange };
+  const callbacksRef = useRef({ onJumpToToolTarget, onOpenMentionChapter, onStateChange });
+  callbacksRef.current = { onJumpToToolTarget, onOpenMentionChapter, onStateChange };
 
   useLayoutEffect(() => {
     return () => clearAssistantSidebarHost(id);
@@ -37,6 +38,7 @@ export function AssistantSidebarHost({
       onStateChange: (state) => callbacksRef.current.onStateChange?.(state),
       onOpenMentionChapter: (chapterId, chapterTitle) =>
         callbacksRef.current.onOpenMentionChapter?.(chapterId, chapterTitle),
+      onJumpToToolTarget: (target) => callbacksRef.current.onJumpToToolTarget?.(target) ?? false,
       onClose: closeAssistantSidebar,
     });
   }, [id, isMobileOverlay, projectId, closeAssistantSidebar, registerAssistantSidebarHost]);

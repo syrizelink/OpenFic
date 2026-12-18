@@ -1,4 +1,5 @@
 import type { AssistantSidebarState } from "@/features/assistant/lib/assistant-state.types";
+import type { ResolvedToolJumpTarget } from "@/features/assistant/lib/tool-jump-target";
 
 export interface AssistantSidebarHostRegistration {
   id: string;
@@ -7,6 +8,7 @@ export interface AssistantSidebarHostRegistration {
   isMobileOverlay: boolean;
   onStateChange?: (state: AssistantSidebarState) => void;
   onOpenMentionChapter?: (chapterId: string, chapterTitle: string) => void;
+  onJumpToToolTarget?: (target: ResolvedToolJumpTarget) => boolean | Promise<boolean>;
   onClose?: () => void;
 }
 
@@ -26,6 +28,7 @@ export function registerAssistantSidebarHost(
     current.isMobileOverlay === registration.isMobileOverlay &&
     current.onStateChange === registration.onStateChange &&
     current.onOpenMentionChapter === registration.onOpenMentionChapter &&
+    current.onJumpToToolTarget === registration.onJumpToToolTarget &&
     current.onClose === registration.onClose
   ) {
     return current;
