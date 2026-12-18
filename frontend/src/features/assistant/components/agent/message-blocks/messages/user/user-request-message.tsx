@@ -69,11 +69,9 @@ export const UserRequestMessage = memo(function UserRequestMessage({
     const text = textRef.current;
     if (!text) return;
 
-    const frameId = window.requestAnimationFrame(updateMeasurements);
     const resizeObserver = new ResizeObserver(updateMeasurements);
     resizeObserver.observe(text);
     return () => {
-      window.cancelAnimationFrame(frameId);
       resizeObserver.disconnect();
     };
   }, [message.content, updateMeasurements]);

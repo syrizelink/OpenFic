@@ -1429,12 +1429,12 @@
   flex-shrink: 0;
 }
 
-.ai-sidebar-messages:has(.agent-messages-root[data-history-committing="true"]) {
+.ai-sidebar-messages[data-history-committing="true"] {
   overflow-y: hidden;
 }
 
-.ai-sidebar-shell:has(.agent-messages-root[data-history-committing="true"])
-  :is(.agent-message-navigation, .ai-sidebar-scroll-to-bottom) {
+.agent-messages-root[data-history-committing="true"] .agent-message-navigation,
+.ai-sidebar-messages[data-history-committing="true"] ~ .ai-sidebar-scroll-to-bottom {
   visibility: hidden;
 }
 

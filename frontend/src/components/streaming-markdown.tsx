@@ -67,6 +67,11 @@ const STREAMDOWN_LINK_SAFETY: LinkSafetyConfig = {
   renderModal: (props) => <ExternalLinkSafetyDialog {...props} />,
 };
 
+// streamdown@2.7.0 still invokes parseMarkdownIntoBlocks in mode="static" even though
+// static rendering never reads the resulting block array (when isAnimating is false).
+// Re-verify this bypass if streamdown is upgraded.
+const STATIC_PARSE_BLOCKS_NOOP = (): string[] => [];
+
 export const StreamingMarkdown = memo(function StreamingMarkdown({
   content,
   isStreaming = false,
@@ -87,6 +92,7 @@ export const StreamingMarkdown = memo(function StreamingMarkdown({
       linkSafety={STREAMDOWN_LINK_SAFETY}
       mode={isStreaming ? "streaming" : "static"}
       parseIncompleteMarkdown={isStreaming}
+      parseMarkdownIntoBlocksFn={isStreaming ? undefined : STATIC_PARSE_BLOCKS_NOOP}
       plugins={STREAMDOWN_PLUGINS}
       remarkPlugins={STREAMDOWN_REMARK_PLUGINS}
       urlTransform={urlTransform}

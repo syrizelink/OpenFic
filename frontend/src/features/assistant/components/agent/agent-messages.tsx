@@ -18,6 +18,7 @@ import {
   useState,
   useSyncExternalStore,
   type ComponentPropsWithRef,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -465,6 +466,167 @@ const AgentVirtuosoRow = memo(function AgentVirtuosoRow({
   return renderRow(block, blockIndex);
 });
 
+function DeferredTooltip({
+  active,
+  content,
+  children,
+}: {
+  active: boolean;
+  content: string;
+  children: ReactElement;
+}) {
+  if (!active) return children;
+  return <Tooltip content={content}>{children}</Tooltip>;
+}
+
+const AgentRoundToolbar = memo(function AgentRoundToolbar({
+  target,
+  isCopied,
+  canFork,
+  copyTooltip,
+  copyAriaLabel,
+  forkLabel,
+  onCopy,
+  onFork,
+}: {
+  target: AgentRoundToolbarTarget;
+  isCopied: boolean;
+  canFork: boolean;
+  copyTooltip: string;
+  copyAriaLabel: string;
+  forkLabel: string;
+  onCopy: () => void;
+  onFork: () => void;
+}) {
+  const [tooltipsActive, setTooltipsActive] = useState(false);
+  // Only activate Radix Tooltip on pointer hover so keyboard Tab never remounts focused buttons.
+  const activateTooltips = useCallback(() => setTooltipsActive(true), []);
+  const timestampText = formatAgentToolbarTimestamp(target.timestamp);
+
+  return (
+    <div
+      className="agent-message-round-toolbar agent-message-block-toolbar"
+      data-align="left"
+      onPointerEnter={tooltipsActive ? undefined : activateTooltips}
+    >
+      <DeferredTooltip
+        active={tooltipsActive}
+        content={copyTooltip}
+      >
+        <IconButton
+          size="1"
+          variant="ghost"
+          color={isCopied ? "green" : "gray"}
+          aria-label={copyAriaLabel}
+          className="agent-message-block-toolbar-button"
+          data-copied={isCopied ? "true" : undefined}
+          disabled={!target.copyContent}
+          onClick={onCopy}
+        >
+          {isCopied ? <Check size={13} /> : <Copy size={13} />}
+        </IconButton>
+      </DeferredTooltip>
+      {canFork ? (
+        <DeferredTooltip
+          active={tooltipsActive}
+          content={forkLabel}
+        >
+          <IconButton
+            size="1"
+            variant="ghost"
+            color="gray"
+            aria-label={forkLabel}
+            className="agent-message-block-toolbar-button"
+            onClick={onFork}
+          >
+            <GitFork size={13} />
+          </IconButton>
+        </DeferredTooltip>
+      ) : null}
+      {timestampText ? (
+        <span className="agent-message-block-toolbar-timestamp">{timestampText}</span>
+      ) : null}
+    </div>
+  );
+});
+
+const AgentUserToolbar = memo(function AgentUserToolbar({
+  timestamp,
+  isCopied,
+  canShowRollback,
+  isCheckingRollback,
+  isCheckingThisRollback,
+  copyTooltip,
+  copyAriaLabel,
+  rollbackLabel,
+  onCopy,
+  onRollback,
+}: {
+  timestamp?: number;
+  isCopied: boolean;
+  canShowRollback: boolean;
+  isCheckingRollback: boolean;
+  isCheckingThisRollback: boolean;
+  copyTooltip: string;
+  copyAriaLabel: string;
+  rollbackLabel: string;
+  onCopy: () => void;
+  onRollback: () => void;
+}) {
+  const [tooltipsActive, setTooltipsActive] = useState(false);
+  // Only activate Radix Tooltip on pointer hover so keyboard Tab never remounts focused buttons.
+  const activateTooltips = useCallback(() => setTooltipsActive(true), []);
+  const timestampText = formatAgentToolbarTimestamp(timestamp);
+
+  return (
+    <div
+      className="agent-message-block-toolbar"
+      data-align="right"
+      data-visible={isCheckingThisRollback ? "true" : undefined}
+      onPointerEnter={tooltipsActive ? undefined : activateTooltips}
+    >
+      {timestampText ? (
+        <span className="agent-message-block-toolbar-timestamp">{timestampText}</span>
+      ) : null}
+      <DeferredTooltip
+        active={tooltipsActive}
+        content={copyTooltip}
+      >
+        <IconButton
+          size="1"
+          variant="ghost"
+          color={isCopied ? "green" : "gray"}
+          aria-label={copyAriaLabel}
+          className="agent-message-block-toolbar-button"
+          data-copied={isCopied ? "true" : undefined}
+          onClick={onCopy}
+        >
+          {isCopied ? <Check size={13} /> : <Copy size={13} />}
+        </IconButton>
+      </DeferredTooltip>
+      {canShowRollback ? (
+        <DeferredTooltip
+          active={tooltipsActive}
+          content={rollbackLabel}
+        >
+          <IconButton
+            size="1"
+            variant="ghost"
+            color="gray"
+            aria-label={rollbackLabel}
+            aria-busy={isCheckingThisRollback || undefined}
+            className="agent-message-block-toolbar-button"
+            disabled={isCheckingRollback}
+            onClick={onRollback}
+          >
+            {isCheckingThisRollback ? <Spinner size={12} /> : <RotateCcw size={13} />}
+          </IconButton>
+        </DeferredTooltip>
+      ) : null}
+    </div>
+  );
+});
+
 interface AgentMessagesFooterContext {
   statusMessage: string;
   showStatus: boolean;
@@ -738,7 +900,11 @@ export const AgentMessages = memo(function AgentMessages({
         element.getBoundingClientRect()[field === "offsetHeight" ? "height" : "width"],
       );
       if (field === "offsetHeight" && size > 0) {
-        const block = element.querySelector<HTMLElement>("[data-message-block-id]");
+        const firstChild = element.firstElementChild;
+        const block =
+          firstChild instanceof HTMLElement && firstChild.dataset.messageBlockId
+            ? firstChild
+            : element.querySelector<HTMLElement>("[data-message-block-id]");
         if (block?.dataset.messageBlockId) {
           measuredHistoryBlocksRef.current.set(
             block.dataset.messageBlockId,
@@ -746,7 +912,7 @@ export const AgentMessages = memo(function AgentMessages({
           );
         }
       }
-      syncHistoryPresentation();
+      if (isHistoryCommittingRef.current) syncHistoryPresentation();
       return size;
     },
     [syncHistoryPresentation],
@@ -876,6 +1042,7 @@ export const AgentMessages = memo(function AgentMessages({
   const [pendingForkTarget, setPendingForkTarget] = useState<AgentRoundToolbarTarget | null>(null);
   const [collapsedNodeIds, setCollapsedNodeIds] = useState<Set<string>>(() => new Set());
   const [activeNavigationStore] = useState(() => createActiveNavigationStore());
+  const [scrollParent, setScrollParent] = useState<HTMLElement | null>(null);
   const streamFollowSignal = getStreamingFollowSignal(messages);
   const runningStatus = useMemo(() => getAgentRunningStatus(messages), [messages]);
   const roundStartedAt = useMemo(() => getCurrentRoundStartedAt(messages), [messages]);
@@ -1247,13 +1414,18 @@ export const AgentMessages = memo(function AgentMessages({
   const isHistoryCommitting = isRestoringHistory || hasPendingHistoryPrepend;
   useLayoutEffect(() => {
     isHistoryCommittingRef.current = isHistoryCommitting;
+    if (scrollParent) {
+      if (isHistoryCommitting) scrollParent.setAttribute("data-history-committing", "true");
+      else scrollParent.removeAttribute("data-history-committing");
+    }
     if (isHistoryCommitting) syncHistoryPresentation();
     else clearHistoryPresentation();
     return () => {
+      if (scrollParent) scrollParent.removeAttribute("data-history-committing");
       clearHistoryPresentation();
       isHistoryCommittingRef.current = false;
     };
-  }, [clearHistoryPresentation, isHistoryCommitting, syncHistoryPresentation]);
+  }, [clearHistoryPresentation, isHistoryCommitting, scrollParent, syncHistoryPresentation]);
 
   useLayoutEffect(() => {
     const anchor = historyAnchorRef.current;
@@ -1478,55 +1650,108 @@ export const AgentMessages = memo(function AgentMessages({
     activeNavigationStore.clamp(navigationItems.length);
   }, [activeNavigationStore, navigationItems.length]);
 
+  const hasVisibleMessageBlocks = visibleMessageBlocks.length > 0;
   useEffect(() => {
     const container = getScrollContainer();
-    if (!(container instanceof HTMLElement)) return;
+    const rootContent = contentRef.current;
+    if (!(container instanceof HTMLElement) || !rootContent) return;
+    if (!hasVisibleMessageBlocks || navigationBlockIndices.length === 0) return;
 
-    let navRafId: number | null = null;
-    const updateActiveNavigationItem = () => {
-      if (navigationBlockIndices.length === 0 || isHistoryCommittingRef.current) return;
-      const containerTop = container.getBoundingClientRect().top;
-      const renderedBlocks = contentRef.current?.querySelectorAll<HTMLElement>(
-        "[data-message-block-index]",
+    const intersectingIndices = new Map<Element, number>();
+    const syncActiveNavigationItem = () => {
+      if (isHistoryCommittingRef.current || intersectingIndices.size === 0) return;
+      let firstVisibleBlockIndex = Infinity;
+      for (const blockIndex of intersectingIndices.values()) {
+        if (blockIndex < firstVisibleBlockIndex) firstVisibleBlockIndex = blockIndex;
+      }
+      if (!Number.isFinite(firstVisibleBlockIndex)) return;
+      activeNavigationStore.setIndex(
+        getActiveMessageNavigationIndex(navigationBlockIndices, firstVisibleBlockIndex),
       );
-      if (!renderedBlocks?.length) return;
+    };
 
-      let firstVisibleBlockIndex: number | null = null;
-      for (const block of renderedBlocks) {
-        const blockIndex = Number(block.dataset.messageBlockIndex);
-        if (!Number.isInteger(blockIndex)) continue;
-        if (block.getBoundingClientRect().bottom > containerTop + 12) {
-          firstVisibleBlockIndex = blockIndex;
-          break;
+    const intersectionObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const target = entry.target as HTMLElement;
+          const blockIndex = Number(target.dataset.messageBlockIndex);
+          if (entry.isIntersecting && Number.isInteger(blockIndex)) {
+            intersectingIndices.set(target, blockIndex);
+          } else {
+            intersectingIndices.delete(target);
+          }
+        }
+        syncActiveNavigationItem();
+      },
+      {
+        root: container,
+        rootMargin: "-12px 0px 0px 0px",
+        threshold: 0,
+      },
+    );
+
+    const resolveBlockElement = (node: Node): HTMLElement | null => {
+      if (!(node instanceof HTMLElement)) return null;
+      if (node.dataset.messageBlockIndex !== undefined) return node;
+      if (
+        node.firstElementChild instanceof HTMLElement &&
+        node.firstElementChild.dataset.messageBlockIndex !== undefined
+      ) {
+        return node.firstElementChild;
+      }
+      return node.querySelector<HTMLElement>("[data-message-block-index]");
+    };
+
+    const observedElements = new Set<HTMLElement>();
+    const observeBlock = (node: Node) => {
+      const target = resolveBlockElement(node);
+      if (!target || observedElements.has(target)) return;
+      observedElements.add(target);
+      intersectionObserver.observe(target);
+    };
+    const unobserveBlock = (node: Node) => {
+      const target = resolveBlockElement(node);
+      if (!target) return;
+      observedElements.delete(target);
+      intersectingIndices.delete(target);
+      intersectionObserver.unobserve(target);
+    };
+
+    const listElement = rootContent.querySelector<HTMLElement>(".agent-message-virtual-list");
+    const observedListTarget = listElement ?? rootContent;
+    if (listElement) {
+      for (const child of listElement.children) observeBlock(child);
+    } else {
+      for (const el of rootContent.querySelectorAll<HTMLElement>("[data-message-block-index]")) {
+        observeBlock(el);
+      }
+    }
+
+    const mutationObserver = new MutationObserver((mutations) => {
+      let removed = false;
+      for (const mutation of mutations) {
+        for (const node of mutation.addedNodes) observeBlock(node);
+        for (const node of mutation.removedNodes) {
+          unobserveBlock(node);
+          removed = true;
         }
       }
-      if (firstVisibleBlockIndex === null) return;
+      if (removed) syncActiveNavigationItem();
+    });
+    mutationObserver.observe(observedListTarget, { childList: true });
 
-      const nextActiveIndex = getActiveMessageNavigationIndex(
-        navigationBlockIndices,
-        firstVisibleBlockIndex,
-      );
-      activeNavigationStore.setIndex(nextActiveIndex);
-    };
-
-    const scheduleNavigationUpdate = () => {
-      if (navRafId !== null) return;
-      navRafId = window.requestAnimationFrame(() => {
-        navRafId = null;
-        updateActiveNavigationItem();
-      });
-    };
-
-    updateActiveNavigationItem();
-    container.addEventListener("scroll", scheduleNavigationUpdate, { passive: true });
     return () => {
-      if (navRafId !== null) {
-        window.cancelAnimationFrame(navRafId);
-        navRafId = null;
-      }
-      container.removeEventListener("scroll", scheduleNavigationUpdate);
+      mutationObserver.disconnect();
+      intersectionObserver.disconnect();
     };
-  }, [activeNavigationStore, getScrollContainer, navigationBlockIndices, visibleMessageBlocks]);
+  }, [
+    activeNavigationStore,
+    getScrollContainer,
+    hasVisibleMessageBlocks,
+    layoutKey,
+    navigationBlockIndices,
+    scrollParent,
+  ]);
 
   const toggleNodeCollapsed = useCallback((nodeId: string) => {
     setCollapsedNodeIds((current) => {
@@ -1659,56 +1884,18 @@ export const AgentMessages = memo(function AgentMessages({
     const actionId = `copy:${target.id}`;
     const isCopied = copiedActionId === actionId;
     const canFork = Boolean(target.sourceRevisionId && onFork && !isRollbacking && !isRunning);
-    const timestampText = formatAgentToolbarTimestamp(target.timestamp);
     return (
-      <Flex
+      <AgentRoundToolbar
         key={target.id}
-        className="agent-message-round-toolbar agent-message-block-toolbar"
-        data-align="left"
-        align="center"
-        gap="1"
-      >
-        <Tooltip content={isCopied ? t("common.copied") : t("assistant.copyLatestReply")}>
-          <IconButton
-            size="1"
-            variant="ghost"
-            color={isCopied ? "green" : "gray"}
-            aria-label={
-              isCopied ? t("assistant.latestReplyCopied") : t("assistant.copyLatestReply")
-            }
-            className="agent-message-block-toolbar-button"
-            data-copied={isCopied ? "true" : undefined}
-            disabled={!target.copyContent}
-            onClick={() =>
-              copyText(target.copyContent, t("assistant.noAssistantReplyToCopy"), actionId)
-            }
-          >
-            {isCopied ? <Check size={13} /> : <Copy size={13} />}
-          </IconButton>
-        </Tooltip>
-        {canFork && (
-          <Tooltip content={t("assistant.forkTask")}>
-            <IconButton
-              size="1"
-              variant="ghost"
-              color="gray"
-              aria-label={t("assistant.forkTask")}
-              className="agent-message-block-toolbar-button"
-              onClick={() => setPendingForkTarget(target)}
-            >
-              <GitFork size={13} />
-            </IconButton>
-          </Tooltip>
-        )}
-        {timestampText ? (
-          <Text
-            size="1"
-            className="agent-message-block-toolbar-timestamp"
-          >
-            {timestampText}
-          </Text>
-        ) : null}
-      </Flex>
+        target={target}
+        isCopied={isCopied}
+        canFork={canFork}
+        copyTooltip={isCopied ? t("common.copied") : t("assistant.copyLatestReply")}
+        copyAriaLabel={isCopied ? t("assistant.latestReplyCopied") : t("assistant.copyLatestReply")}
+        forkLabel={t("assistant.forkTask")}
+        onCopy={() => copyText(target.copyContent, t("assistant.noAssistantReplyToCopy"), actionId)}
+        onFork={() => setPendingForkTarget(target)}
+      />
     );
   };
 
@@ -1794,7 +1981,6 @@ export const AgentMessages = memo(function AgentMessages({
       const isCheckingThisRollback = checkingRollbackMessageId === message.id;
       const copyActionId = `copy:${block.id}`;
       const isCopied = copiedActionId === copyActionId;
-      const timestampText = formatAgentToolbarTimestamp(message.timestamp);
       return (
         <Box
           className="agent-message-block"
@@ -1808,55 +1994,22 @@ export const AgentMessages = memo(function AgentMessages({
             message={message}
             onOpenMentionChapter={onOpenMentionChapter}
           />
-          <Flex
-            className="agent-message-block-toolbar"
-            data-align="right"
-            data-visible={isCheckingThisRollback ? "true" : undefined}
-            align="center"
-            gap="1"
-          >
-            {timestampText ? (
-              <Text
-                size="1"
-                className="agent-message-block-toolbar-timestamp"
-              >
-                {timestampText}
-              </Text>
-            ) : null}
-            <Tooltip content={isCopied ? t("common.copied") : t("common.copy")}>
-              <IconButton
-                size="1"
-                variant="ghost"
-                color={isCopied ? "green" : "gray"}
-                aria-label={
-                  isCopied ? t("assistant.userMessageCopied") : t("assistant.copyUserMessage")
-                }
-                className="agent-message-block-toolbar-button"
-                data-copied={isCopied ? "true" : undefined}
-                onClick={() =>
-                  copyText(message.content ?? "", t("assistant.noUserMessageToCopy"), copyActionId)
-                }
-              >
-                {isCopied ? <Check size={13} /> : <Copy size={13} />}
-              </IconButton>
-            </Tooltip>
-            {canShowRollback && (
-              <Tooltip content={t("assistant.rollbackToHere")}>
-                <IconButton
-                  size="1"
-                  variant="ghost"
-                  color="gray"
-                  aria-label={t("assistant.rollbackToHere")}
-                  aria-busy={isCheckingThisRollback || undefined}
-                  className="agent-message-block-toolbar-button"
-                  disabled={isCheckingRollback}
-                  onClick={() => void handleRequestRollback(message)}
-                >
-                  {isCheckingThisRollback ? <Spinner size={12} /> : <RotateCcw size={13} />}
-                </IconButton>
-              </Tooltip>
-            )}
-          </Flex>
+          <AgentUserToolbar
+            timestamp={message.timestamp}
+            isCopied={isCopied}
+            canShowRollback={canShowRollback}
+            isCheckingRollback={isCheckingRollback}
+            isCheckingThisRollback={isCheckingThisRollback}
+            copyTooltip={isCopied ? t("common.copied") : t("common.copy")}
+            copyAriaLabel={
+              isCopied ? t("assistant.userMessageCopied") : t("assistant.copyUserMessage")
+            }
+            rollbackLabel={t("assistant.rollbackToHere")}
+            onCopy={() =>
+              copyText(message.content ?? "", t("assistant.noUserMessageToCopy"), copyActionId)
+            }
+            onRollback={() => void handleRequestRollback(message)}
+          />
         </Box>
       );
     }
@@ -1930,7 +2083,6 @@ export const AgentMessages = memo(function AgentMessages({
     );
   };
 
-  const [scrollParent, setScrollParent] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const container = contentRef.current?.closest(".ai-sidebar-messages");
     if (!(container instanceof HTMLElement)) return;
