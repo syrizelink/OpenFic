@@ -236,6 +236,79 @@ function flattenNotes(categories: NoteCategoryItem[], rootNotes: NoteListItem[])
   return result;
 }
 
+function findChapterInList(
+  chapters: { id: string; title: string; order: number }[],
+  target: ToolJumpTarget,
+  requireUnique = false,
+) {
+  const pick = (candidates: { id: string; title: string; order: number }[]) => {
+    if (candidates.length === 0) return undefined;
+    if (requireUnique && candidates.length > 1) return null;
+    return candidates[0];
+  };
+
+  if (target.chapterOrder !== undefined && target.title) {
+    const exact = pick(
+      chapters.filter(
+        (chapter) => chapter.order === target.chapterOrder && chapter.title === target.title,
+      ),
+    );
+    if (exact !== undefined) return exact;
+  }
+
+  if (target.title) {
+    const byTitle = pick(chapters.filter((chapter) => chapter.title === target.title));
+    if (byTitle !== undefined) return byTitle;
+  }
+
+  if (target.chapterOrder !== undefined) {
+    const byOrder = pick(chapters.filter((chapter) => chapter.order === target.chapterOrder));
+    if (byOrder !== undefined) return byOrder;
+  }
+
+  return undefined;
+}
+
+function matchChapterTarget(
+  volumes: {
+    order: number;
+    title: string;
+    chapters: { id: string; title: string; order: number }[];
+  }[],
+  target: ToolJumpTarget,
+) {
+  if (!target.volumeRef) {
+    return findChapterInList(
+      volumes.flatMap((volume) => volume.chapters),
+      target,
+    );
+  }
+
+  const candidateVolumes = volumes.filter((volume) => {
+    if (target.volumeRef?.type === "order") {
+      return volume.order === Number(target.volumeRef.value);
+    }
+    if (target.volumeRef?.type === "title" && typeof target.volumeRef.value === "string") {
+      return volume.title === target.volumeRef.value;
+    }
+    return true;
+  });
+
+  if (candidateVolumes.length > 0) {
+    return findChapterInList(
+      candidateVolumes.flatMap((volume) => volume.chapters),
+      target,
+    );
+  }
+
+  // If the referenced volume was renamed or removed, only fall back when a single project chapter matches unambiguously.
+  return findChapterInList(
+    volumes.flatMap((volume) => volume.chapters),
+    target,
+    true,
+  );
+}
+
 export async function resolveToolJumpTarget(
   projectId: string,
   target: ToolJumpTarget,
@@ -251,35 +324,16 @@ export async function resolveToolJumpTarget(
   }
 
   if (target.kind === "chapter") {
-    const tree = await queryClient.ensureQueryData({
-      queryKey: ["volume-tree", projectId],
+    const queryOptions = {
+      queryKey: ["volume-tree", projectId] as const,
       queryFn: () => fetchChapters(projectId),
-    });
-    const candidateVolumes = target.volumeRef
-      ? tree.volumes.filter((volume) => {
-          if (target.volumeRef?.type === "order") {
-            return volume.order === Number(target.volumeRef.value);
-          }
-          if (target.volumeRef?.type === "title" && typeof target.volumeRef.value === "string") {
-            return volume.title === target.volumeRef.value;
-          }
-          return true;
-        })
-      : tree.volumes;
-    const volumesToSearch = candidateVolumes.length > 0 ? candidateVolumes : tree.volumes;
-    const chapters = volumesToSearch.flatMap((volume) => volume.chapters);
-    const matched =
-      (target.chapterOrder !== undefined
-        ? chapters.find(
-            (chapter) =>
-              chapter.order === target.chapterOrder &&
-              (!target.title || chapter.title === target.title),
-          )
-        : undefined) ??
-      (target.title ? chapters.find((chapter) => chapter.title === target.title) : undefined) ??
-      (target.chapterOrder !== undefined
-        ? chapters.find((chapter) => chapter.order === target.chapterOrder)
-        : undefined);
+    };
+    const cachedTree = await queryClient.ensureQueryData(queryOptions);
+    let matched = matchChapterTarget(cachedTree.volumes, target);
+    if (matched === undefined) {
+      const freshTree = await queryClient.fetchQuery(queryOptions);
+      matched = matchChapterTarget(freshTree.volumes, target);
+    }
     if (!matched) return null;
     return {
       kind: "chapter",
@@ -290,12 +344,22 @@ export async function resolveToolJumpTarget(
   }
 
   if (target.kind === "note") {
-    const tree = await queryClient.ensureQueryData({
-      queryKey: ["note-tree", projectId],
+    const queryOptions = {
+      queryKey: ["note-tree", projectId] as const,
       queryFn: () => fetchNoteTree(projectId),
-    });
-    const notes = flattenNotes(tree.categories, tree.rootNotes);
-    const matched = target.title ? notes.find((note) => note.title === target.title) : undefined;
+    };
+    const cachedTree = await queryClient.ensureQueryData(queryOptions);
+    let matched = target.title
+      ? flattenNotes(cachedTree.categories, cachedTree.rootNotes).find(
+          (note) => note.title === target.title,
+        )
+      : undefined;
+    if (!matched && target.title) {
+      const freshTree = await queryClient.fetchQuery(queryOptions);
+      matched = flattenNotes(freshTree.categories, freshTree.rootNotes).find(
+        (note) => note.title === target.title,
+      );
+    }
     if (!matched) return null;
     return {
       kind: "note",
@@ -306,17 +370,23 @@ export async function resolveToolJumpTarget(
   }
 
   if (target.kind === "world_info_entry") {
-    const worldInfo = await queryClient.ensureQueryData({
-      queryKey: ["world-info-by-project", projectId],
+    const worldInfoOptions = {
+      queryKey: ["world-info-by-project", projectId] as const,
       queryFn: () => fetchWorldInfoByProject(projectId),
-    });
-    const entries = await queryClient.ensureQueryData({
-      queryKey: ["world-info-entries", worldInfo.id],
+    };
+    const worldInfo = await queryClient.ensureQueryData(worldInfoOptions);
+    const entriesOptions = {
+      queryKey: ["world-info-entries", worldInfo.id] as const,
       queryFn: () => fetchWorldInfoEntries(worldInfo.id),
-    });
-    const matched = target.title
-      ? entries.items.find((entry) => entry.name === target.title)
+    };
+    const cachedEntries = await queryClient.ensureQueryData(entriesOptions);
+    let matched = target.title
+      ? cachedEntries.items.find((entry) => entry.name === target.title)
       : undefined;
+    if (!matched && target.title) {
+      const freshEntries = await queryClient.fetchQuery(entriesOptions);
+      matched = freshEntries.items.find((entry) => entry.name === target.title);
+    }
     if (!matched) return null;
     return {
       kind: "world_info_entry",
@@ -326,13 +396,18 @@ export async function resolveToolJumpTarget(
     };
   }
 
-  const characters = await queryClient.ensureQueryData({
-    queryKey: ["characters", projectId],
+  const charactersOptions = {
+    queryKey: ["characters", projectId] as const,
     queryFn: () => fetchCharactersByProject(projectId),
-  });
-  const matched = target.title
-    ? characters.items.find((character) => character.name === target.title)
+  };
+  const cachedCharacters = await queryClient.ensureQueryData(charactersOptions);
+  let matched = target.title
+    ? cachedCharacters.items.find((character) => character.name === target.title)
     : undefined;
+  if (!matched && target.title) {
+    const freshCharacters = await queryClient.fetchQuery(charactersOptions);
+    matched = freshCharacters.items.find((character) => character.name === target.title);
+  }
   if (!matched) return null;
   return {
     kind: "character",

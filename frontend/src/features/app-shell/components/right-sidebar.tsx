@@ -83,6 +83,7 @@ export const RightSidebar = memo(
     const [isHydrated, setIsHydrated] = useState(false);
     const [scrollRequest, setScrollRequest] = useState<RightSidebarScrollRequest | null>(null);
     const scrollSeqRef = useRef(0);
+    const jumpRequestSeqRef = useRef(0);
     const onJumpToToolTargetRef = useRef(onJumpToToolTarget);
     onJumpToToolTargetRef.current = onJumpToToolTarget;
     const agentRefs = useRef(new Map<string, AssistantSidebarHandle>());
@@ -198,42 +199,57 @@ export const RightSidebar = memo(
 
     const handleToolJump = useCallback(
       async (rawTarget: ToolJumpTarget) => {
-        const resolved = await resolveToolJumpTarget(projectId, rawTarget, queryClient);
-        if (!resolved) {
-          toast.error(t("rightSidebar.loadFailed"));
-          return;
-        }
+        if (isMobile) return;
+        const jumpSeq = ++jumpRequestSeqRef.current;
+        try {
+          const resolved = await resolveToolJumpTarget(projectId, rawTarget, queryClient);
+          if (jumpSeq !== jumpRequestSeqRef.current) return;
+          if (!resolved) {
+            toast.error(t("rightSidebar.loadFailed"));
+            return;
+          }
 
-        const handledByPage = await onJumpToToolTargetRef.current?.(resolved);
-        if (handledByPage) return;
+          const handledByPage = await onJumpToToolTargetRef.current?.(resolved);
+          if (jumpSeq !== jumpRequestSeqRef.current) return;
+          if (handledByPage) {
+            setScrollRequest(null);
+            return;
+          }
 
-        const tabId = `${resolved.kind}:${resolved.entityId}`;
-        setTabs((current) =>
-          current.some((tab) => tab.id === tabId)
-            ? current
-            : [
-                ...current,
-                {
-                  id: tabId,
-                  kind: resolved.kind,
-                  entityId: resolved.entityId,
-                  title: resolved.title,
-                },
-              ],
-        );
-        activateTab(tabId);
-        openAssistantSidebar();
+          const tabId = `${resolved.kind}:${resolved.entityId}`;
+          setTabs((current) =>
+            current.some((tab) => tab.id === tabId)
+              ? current
+              : [
+                  ...current,
+                  {
+                    id: tabId,
+                    kind: resolved.kind,
+                    entityId: resolved.entityId,
+                    title: resolved.title,
+                  },
+                ],
+          );
+          activateTab(tabId);
+          openAssistantSidebar();
 
-        if (resolved.scrollToLine != null && resolved.scrollToLine >= 1) {
-          scrollSeqRef.current += 1;
-          setScrollRequest({
-            tabId,
-            line: resolved.scrollToLine,
-            seq: scrollSeqRef.current,
-          });
+          if (resolved.scrollToLine != null && resolved.scrollToLine >= 1) {
+            scrollSeqRef.current += 1;
+            setScrollRequest({
+              tabId,
+              line: resolved.scrollToLine,
+              seq: scrollSeqRef.current,
+            });
+          } else {
+            setScrollRequest(null);
+          }
+        } catch {
+          if (jumpSeq === jumpRequestSeqRef.current) {
+            toast.error(t("rightSidebar.loadFailed"));
+          }
         }
       },
-      [activateTab, openAssistantSidebar, projectId, queryClient, t],
+      [activateTab, isMobile, openAssistantSidebar, projectId, queryClient, t],
     );
 
     useEffect(() => {
@@ -390,7 +406,7 @@ export const RightSidebar = memo(
     if (!isHydrated) return null;
 
     return (
-      <ToolJumpProvider value={handleToolJump}>
+      <ToolJumpProvider value={isMobile ? null : handleToolJump}>
         <div className="right-sidebar">
           {!isMobile && (
             <RightSidebarTabs

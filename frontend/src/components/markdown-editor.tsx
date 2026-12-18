@@ -1599,8 +1599,16 @@ export function MarkdownEditor({
       return true;
     };
 
+    let retryCount = 0;
+    const maxRetryFrames = 300;
     const scheduleRetry = () => {
       if (cancelled) return;
+      if (retryCount >= maxRetryFrames) {
+        lastHandledScrollSeqRef.current = scrollRequest.seq;
+        onScrollRequestHandled?.(scrollRequest.seq);
+        return;
+      }
+      retryCount += 1;
       frameId = window.requestAnimationFrame(() => {
         frameId = null;
         if (!attemptScroll(true)) {

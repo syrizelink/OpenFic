@@ -157,6 +157,7 @@ export function WritingPage() {
     (EditorScrollRequest & { type: "chapter" | "note"; entityId: string }) | null
   >(null);
   const editorScrollSequenceRef = useRef(0);
+  const toolJumpSequenceRef = useRef(0);
   const [assistantState, setAssistantState] = useState<AssistantSidebarState>({
     agentStatus: "idle",
     isAgentRunning: false,
@@ -483,16 +484,7 @@ export function WritingPage() {
         return false;
       }
 
-      if (pendingReadModeEntryRef.current) {
-        pendingReadModeEntryRef.current = null;
-        setPendingReadModeEntry(null);
-      }
-      if (isChapterReadMode) {
-        setChapterEditorMode("edit");
-        setReadModeEntry(null);
-        setReaderJumpRequest(null);
-      }
-
+      const jumpSeq = ++toolJumpSequenceRef.current;
       let resolvedTitle = target.title;
       if (target.kind === "chapter") {
         let matched = allChapters.find((chapter) => chapter.id === target.entityId);
@@ -501,6 +493,7 @@ export function WritingPage() {
             queryKey: ["volume-tree", projectId],
             queryFn: () => fetchChapters(projectId),
           });
+          if (jumpSeq !== toolJumpSequenceRef.current) return true;
           matched = latestTree.volumes
             .flatMap((volume) => volume.chapters)
             .find((chapter) => chapter.id === target.entityId);
@@ -517,6 +510,7 @@ export function WritingPage() {
             queryKey: ["note-tree", projectId],
             queryFn: () => fetchNoteTree(projectId),
           });
+          if (jumpSeq !== toolJumpSequenceRef.current) return true;
           const walk = (
             categories: typeof latestTree.categories,
           ): { id: string; title: string }[] =>
@@ -531,6 +525,18 @@ export function WritingPage() {
         resolvedTitle = matched.title;
       }
 
+      if (jumpSeq !== toolJumpSequenceRef.current) return true;
+
+      if (pendingReadModeEntryRef.current) {
+        pendingReadModeEntryRef.current = null;
+        setPendingReadModeEntry(null);
+      }
+      if (isChapterReadMode) {
+        setChapterEditorMode("edit");
+        setReadModeEntry(null);
+        setReaderJumpRequest(null);
+      }
+
       handleSelectItem(target.entityId, resolvedTitle, target.kind);
       if (target.scrollToLine != null && target.scrollToLine >= 1) {
         editorScrollSequenceRef.current += 1;
@@ -540,6 +546,8 @@ export function WritingPage() {
           line: target.scrollToLine,
           seq: editorScrollSequenceRef.current,
         });
+      } else {
+        setEditorScrollRequest(null);
       }
       if (isMobile) {
         closeAssistantSidebar();

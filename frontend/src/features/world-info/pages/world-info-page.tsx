@@ -117,6 +117,7 @@ export function WorldInfoPage() {
     (EditorScrollRequest & { entryId: string }) | null
   >(null);
   const editorScrollSequenceRef = useRef(0);
+  const toolJumpSequenceRef = useRef(0);
   const skipEntryRestoreWorldInfoIdRef = useRef<string | null>(null);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [assistantState, setAssistantState] = useState<AssistantSidebarState>({
@@ -619,18 +620,21 @@ export function WorldInfoPage() {
         return false;
       }
 
+      const jumpSeq = ++toolJumpSequenceRef.current;
       let matched = entries.find((entry) => entry.id === target.entityId);
       if (!matched && currentWorldInfoId) {
         const latestEntries = await queryClient.fetchQuery({
           queryKey: ["world-info-entries", currentWorldInfoId],
           queryFn: () => fetchWorldInfoEntries(currentWorldInfoId),
         });
+        if (jumpSeq !== toolJumpSequenceRef.current) return true;
         matched = latestEntries.items.find((entry) => entry.id === target.entityId);
       }
       if (!matched) {
         toast.error(t("rightSidebar.loadFailed"));
         return true;
       }
+      if (jumpSeq !== toolJumpSequenceRef.current) return true;
 
       setCurrentEntry(matched.id);
       if (target.scrollToLine != null && target.scrollToLine >= 1) {
@@ -640,6 +644,8 @@ export function WorldInfoPage() {
           line: target.scrollToLine,
           seq: editorScrollSequenceRef.current,
         });
+      } else {
+        setEditorScrollRequest(null);
       }
       if (isMobile) {
         closeAssistantSidebar();

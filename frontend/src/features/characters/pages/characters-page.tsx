@@ -110,6 +110,7 @@ export function CharactersPage() {
     (EditorScrollRequest & { characterId: string }) | null
   >(null);
   const editorScrollSequenceRef = useRef(0);
+  const toolJumpSequenceRef = useRef(0);
   const panelLayout = usePersistedPanelLayout(PANEL_LAYOUT_KEY, PANEL_IDS, !isMobile);
   const isCreatingCharacterRef = useRef(false);
   const skipCharacterRestoreProjectIdRef = useRef<string | null>(null);
@@ -434,18 +435,21 @@ export function CharactersPage() {
         return false;
       }
 
+      const jumpSeq = ++toolJumpSequenceRef.current;
       let matched = characters.find((character) => character.id === target.entityId);
       if (!matched && currentProjectId) {
         const latestCharacters = await queryClient.fetchQuery({
           queryKey: ["characters", currentProjectId],
           queryFn: () => fetchCharactersByProject(currentProjectId),
         });
+        if (jumpSeq !== toolJumpSequenceRef.current) return true;
         matched = latestCharacters.items.find((character) => character.id === target.entityId);
       }
       if (!matched) {
         toast.error(t("rightSidebar.loadFailed"));
         return true;
       }
+      if (jumpSeq !== toolJumpSequenceRef.current) return true;
 
       if (currentCharacterId !== matched.id) {
         setCurrentCharacter(matched.id);
@@ -459,6 +463,8 @@ export function CharactersPage() {
           line: target.scrollToLine,
           seq: editorScrollSequenceRef.current,
         });
+      } else {
+        setEditorScrollRequest(null);
       }
       if (isMobile) {
         closeAssistantSidebar();
