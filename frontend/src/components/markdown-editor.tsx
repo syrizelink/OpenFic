@@ -173,6 +173,11 @@ export interface MarkdownEditorController {
   flush: () => void;
 }
 
+export interface EditorScrollRequest {
+  line: number;
+  seq: number;
+}
+
 export interface MarkdownEditorProps {
   scope: Exclude<EditorStatusBarScope, "chapter">;
   title: string;
@@ -206,6 +211,9 @@ export interface MarkdownEditorProps {
   scrollTop?: number;
   onScrollPositionChange?: (scrollTop: number) => void;
   showLineNumbers?: boolean;
+  scrollRequest?: EditorScrollRequest | null;
+  isActive?: boolean;
+  onScrollRequestHandled?: (seq: number) => void;
 }
 
 interface HoveredEditorLink {
@@ -429,6 +437,9 @@ export function MarkdownEditor({
   scrollTop = 0,
   onScrollPositionChange,
   showLineNumbers: showLineNumbersProp,
+  scrollRequest = null,
+  isActive = true,
+  onScrollRequestHandled,
 }: MarkdownEditorProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -509,6 +520,9 @@ export function MarkdownEditor({
   const initialScrollTopRef = useRef(scrollTop);
   const latestScrollTopRef = useRef(scrollTop);
   const scrollPositionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastHandledScrollSeqRef = useRef(0);
+  const positionedScrollSeqRef = useRef(0);
+  const skipInitialScrollRestoreRef = useRef(Boolean(scrollRequest));
   const [sourceText, setSourceText] = useState(() =>
     isCollaborative ? initialCollaborativeContent : normalizedContent,
   );
@@ -1416,12 +1430,19 @@ export function MarkdownEditor({
     return flushScrollPosition;
   }, [flushScrollPosition, onScrollPositionChange]);
 
+  useLayoutEffect(() => {
+    if (scrollRequest && lastHandledScrollSeqRef.current !== scrollRequest.seq) {
+      skipInitialScrollRestoreRef.current = true;
+    }
+  }, [scrollRequest]);
+
   useEffect(() => {
-    if (!editor || !onScrollPositionChange) return;
+    if (!editor || !onScrollPositionChange || skipInitialScrollRestoreRef.current) return;
 
     let restoreFrameId: number | null = null;
     const frameId = window.requestAnimationFrame(() => {
       restoreFrameId = window.requestAnimationFrame(() => {
+        if (skipInitialScrollRestoreRef.current) return;
         const container = scrollContainerRef.current;
         if (!container) return;
 
@@ -1497,6 +1518,134 @@ export function MarkdownEditor({
     },
     [sharedDocument],
   );
+
+  useLayoutEffect(() => {
+    if (!scrollRequest || scrollRequest.line < 1 || !isActive) return;
+    if (lastHandledScrollSeqRef.current === scrollRequest.seq) return;
+    if (editorMode !== "source" && (!editor || editor.isDestroyed)) return;
+
+    let frameId: number | null = null;
+    let cancelled = false;
+
+    const attemptScroll = (commitAfterAsync = false): boolean => {
+      if (cancelled) return true;
+      const scrollContainer = scrollContainerRef.current;
+      const contentEl = editorContentRef.current;
+      if (!scrollContainer || !contentEl) return false;
+
+      if (scrollContainer.clientHeight <= 0) {
+        return false;
+      }
+
+      let targetTop: number | null = null;
+      const containerRect = scrollContainer.getBoundingClientRect();
+
+      if (editorMode === "source") {
+        const mirror = sourceMirrorRef.current;
+        if (!mirror || mirror.children.length === 0) {
+          return false;
+        }
+        const targetIndex = Math.max(
+          0,
+          Math.min(scrollRequest.line - 1, mirror.children.length - 1),
+        );
+        const lineEl = mirror.children[targetIndex] as HTMLElement | undefined;
+        if (!lineEl) return false;
+        const lineRect = lineEl.getBoundingClientRect();
+        const computedLineHeight =
+          Number.parseFloat(window.getComputedStyle(lineEl).lineHeight) || lineRect.height || 24;
+        const visualHeight = Math.min(lineRect.height || computedLineHeight, computedLineHeight);
+        const topInScroll = lineRect.top - containerRect.top + scrollContainer.scrollTop;
+        targetTop = Math.max(0, topInScroll - (scrollContainer.clientHeight - visualHeight) / 2);
+      } else if (editor && !editor.isDestroyed) {
+        if (!editor.view.dom.isConnected) {
+          return false;
+        }
+        const liveMarkdown = getLiveSourceMarkdown(editor);
+        const items = measureMarkdownEditorLines(editor, contentEl, liveMarkdown);
+        if (items.length === 0) {
+          if (liveMarkdown.trim().length > 0 && editor.state.doc.content.size > 0) {
+            return false;
+          }
+          targetTop = 0;
+        } else {
+          const targetItem =
+            items.find((item) => item.lineNumber === scrollRequest.line) ??
+            items.find((item) => item.lineNumber > scrollRequest.line) ??
+            items[items.length - 1];
+          if (targetItem) {
+            const contentRect = contentEl.getBoundingClientRect();
+            const topInScroll =
+              contentRect.top - containerRect.top + scrollContainer.scrollTop + targetItem.top;
+            targetTop = Math.max(
+              0,
+              topInScroll - (scrollContainer.clientHeight - targetItem.height) / 2,
+            );
+          }
+        }
+      }
+
+      if (targetTop === null) return false;
+      const maxScrollTop = Math.max(0, scrollContainer.scrollHeight - scrollContainer.clientHeight);
+      const clampedTop = Math.min(targetTop, maxScrollTop);
+      scrollContainer.scrollTop = clampedTop;
+      latestScrollTopRef.current = clampedTop;
+      positionedScrollSeqRef.current = scrollRequest.seq;
+      if (commitAfterAsync) {
+        onScrollPositionChange?.(clampedTop);
+        lastHandledScrollSeqRef.current = scrollRequest.seq;
+        onScrollRequestHandled?.(scrollRequest.seq);
+      }
+      return true;
+    };
+
+    let retryCount = 0;
+    const maxRetryFrames = 300;
+    const scheduleRetry = () => {
+      if (cancelled) return;
+      if (retryCount >= maxRetryFrames) {
+        lastHandledScrollSeqRef.current = scrollRequest.seq;
+        onScrollRequestHandled?.(scrollRequest.seq);
+        return;
+      }
+      retryCount += 1;
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null;
+        if (!attemptScroll(true)) {
+          scheduleRetry();
+        }
+      });
+    };
+
+    if (!attemptScroll(false)) {
+      scheduleRetry();
+    }
+
+    return () => {
+      cancelled = true;
+      if (frameId !== null) window.cancelAnimationFrame(frameId);
+    };
+  }, [
+    editor,
+    editorMode,
+    getLiveSourceMarkdown,
+    isActive,
+    normalizedContent,
+    onScrollPositionChange,
+    onScrollRequestHandled,
+    scrollRequest,
+    sourceText,
+  ]);
+
+  useEffect(() => {
+    if (!scrollRequest || scrollRequest.line < 1 || !isActive) return;
+    if (lastHandledScrollSeqRef.current === scrollRequest.seq) return;
+    if (positionedScrollSeqRef.current !== scrollRequest.seq) return;
+
+    onScrollPositionChange?.(latestScrollTopRef.current);
+    lastHandledScrollSeqRef.current = scrollRequest.seq;
+    onScrollRequestHandled?.(scrollRequest.seq);
+  }, [isActive, onScrollPositionChange, onScrollRequestHandled, scrollRequest]);
 
   useEffect(() => {
     if (!controllerRef) return;

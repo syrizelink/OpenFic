@@ -13,9 +13,11 @@ import {
   getChapterDiffDisplayLineNumber,
   summarizeChapterDiffSection,
 } from "@/features/assistant/lib/chapter-tool-preview";
+import { getToolJumpTarget } from "@/features/assistant/lib/tool-jump-target";
 import i18n from "@/i18n";
 import type { AgentMessage } from "@/lib/agent.types";
 
+import { ToolJumpPill } from "../shared/tool-jump-pill";
 import { ToolBody, ToolListBlock, ToolNotice, ToolTextBlock } from "../shared/tool-message-shared";
 import {
   asString,
@@ -85,6 +87,7 @@ function getCharacterDiffPreview(message: AgentMessage): CharacterDiffPreview | 
 export function CharacterToolMessage({ message }: CharacterToolMessageProps) {
   const character = getCharacterPayload(message);
   const diffPreview = getCharacterDiffPreview(message);
+  const jumpTarget = getToolJumpTarget(message);
   const copyFeedbackTimerRef = useRef<number | null>(null);
   const [isCopied, setIsCopied] = useState(false);
 
@@ -138,11 +141,23 @@ export function CharacterToolMessage({ message }: CharacterToolMessageProps) {
               gap="2"
               className="agent-chapter-diff-card-meta"
             >
-              <Text className="agent-chapter-diff-card-title">
-                {diffPreview.character_name ??
-                  character.name ??
-                  i18n.t("assistant.tools.character")}
-              </Text>
+              {jumpTarget ? (
+                <ToolJumpPill
+                  target={jumpTarget}
+                  label={
+                    diffPreview.character_name ??
+                    character.name ??
+                    i18n.t("assistant.tools.character")
+                  }
+                  className="agent-chapter-diff-card-title"
+                />
+              ) : (
+                <Text className="agent-chapter-diff-card-title">
+                  {diffPreview.character_name ??
+                    character.name ??
+                    i18n.t("assistant.tools.character")}
+                </Text>
+              )}
               <Flex
                 align="center"
                 gap="1"

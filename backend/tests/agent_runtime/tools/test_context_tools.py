@@ -233,6 +233,7 @@ async def test_read_character_reads_description_by_name() -> None:
         "name": "林舟",
         "description": "1|主角\n2|旧友",
         "relationships": [],
+        "metadata": {"character_id": "char-1"},
     }
 
 
@@ -594,6 +595,7 @@ async def test_read_world_entry_reads_content_by_title() -> None:
         "uid": 1,
         "order": 1,
         "content": "1|林舟\n2|旧友",
+        "metadata": {"world_info_id": "world-1", "entry_id": "e1"},
     }
 
 

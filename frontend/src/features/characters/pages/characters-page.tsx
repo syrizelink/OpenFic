@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { useSearchParams } from "react-router";
 
-import { PanelLayoutLoading } from "@/components";
+import { PanelLayoutLoading, type EditorScrollRequest } from "@/components";
 import {
   EditorSidebarControlsContext,
   useEditorSidebarControls,
@@ -17,7 +17,7 @@ import { EditorStatusBar } from "@/components/editor-status-bar";
 import { toast } from "@/components/toast";
 import { AssistantSidebarHost, MobileAppSidebarTrigger, useAppShell } from "@/features/app-shell";
 import { RightSidebarPanel } from "@/features/app-shell/components/right-sidebar-panel";
-import type { AssistantSidebarState } from "@/features/assistant";
+import type { AssistantSidebarState, ResolvedToolJumpTarget } from "@/features/assistant";
 import { EditorTabBar, EmptyEditorTabs } from "@/features/writing/components/editor-tabs";
 import { PageLoadingOverlay } from "@/features/writing/components/page-loading-overlay";
 import { useEntityTabs } from "@/features/writing/components/use-entity-tabs";
@@ -79,7 +79,7 @@ export function CharactersPage() {
   const editorSidebarControls = useEditorSidebarControls();
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
-  const { isMobile, openAssistantSidebar } = useAppShell();
+  const { closeAssistantSidebar, isMobile, openAssistantSidebar } = useAppShell();
   const {
     currentProjectId,
     currentCharacterId,
@@ -106,6 +106,11 @@ export function CharactersPage() {
   const assistantStateRef = useRef(assistantState);
   assistantStateRef.current = assistantState;
   const [selectedCharacterLoadVersion, setSelectedCharacterLoadVersion] = useState(0);
+  const [editorScrollRequest, setEditorScrollRequest] = useState<
+    (EditorScrollRequest & { characterId: string }) | null
+  >(null);
+  const editorScrollSequenceRef = useRef(0);
+  const toolJumpSequenceRef = useRef(0);
   const panelLayout = usePersistedPanelLayout(PANEL_LAYOUT_KEY, PANEL_IDS, !isMobile);
   const isCreatingCharacterRef = useRef(false);
   const skipCharacterRestoreProjectIdRef = useRef<string | null>(null);
@@ -420,6 +425,65 @@ export function CharactersPage() {
     setListOpen(false);
   };
 
+  const handleEditorScrollRequestHandled = useCallback((seq: number) => {
+    setEditorScrollRequest((current) => (current?.seq === seq ? null : current));
+  }, []);
+
+  const handleJumpToToolTarget = useCallback(
+    async (target: ResolvedToolJumpTarget): Promise<boolean> => {
+      if (target.kind !== "character") {
+        return false;
+      }
+
+      const jumpSeq = ++toolJumpSequenceRef.current;
+      let matched = characters.find((character) => character.id === target.entityId);
+      if (!matched && currentProjectId) {
+        const latestCharacters = await queryClient.fetchQuery({
+          queryKey: ["characters", currentProjectId],
+          queryFn: () => fetchCharactersByProject(currentProjectId),
+        });
+        if (jumpSeq !== toolJumpSequenceRef.current) return true;
+        matched = latestCharacters.items.find((character) => character.id === target.entityId);
+      }
+      if (!matched) {
+        toast.error(t("rightSidebar.loadFailed"));
+        return true;
+      }
+      if (jumpSeq !== toolJumpSequenceRef.current) return true;
+
+      if (currentCharacterId !== matched.id) {
+        setCurrentCharacter(matched.id);
+      }
+      setView("editor");
+      setListOpen(false);
+      if (target.scrollToLine != null && target.scrollToLine >= 1) {
+        editorScrollSequenceRef.current += 1;
+        setEditorScrollRequest({
+          characterId: matched.id,
+          line: target.scrollToLine,
+          seq: editorScrollSequenceRef.current,
+        });
+      } else {
+        setEditorScrollRequest(null);
+      }
+      if (isMobile) {
+        closeAssistantSidebar();
+      }
+      return true;
+    },
+    [
+      characters,
+      closeAssistantSidebar,
+      currentCharacterId,
+      currentProjectId,
+      isMobile,
+      queryClient,
+      setCurrentCharacter,
+      setListOpen,
+      t,
+    ],
+  );
+
   const list = (
     <CharacterList
       characters={characters}
@@ -479,6 +543,12 @@ export function CharactersPage() {
                   Boolean(selectedCharacter),
                   isCharacterLoading,
                 )}
+                scrollRequest={
+                  selectedCharacter && editorScrollRequest?.characterId === selectedCharacter.id
+                    ? { line: editorScrollRequest.line, seq: editorScrollRequest.seq }
+                    : null
+                }
+                onScrollRequestHandled={handleEditorScrollRequestHandled}
                 isAgentLocked={Boolean(currentProjectId && assistantState.isAgentRunning)}
                 canSave={() => !assistantStateRef.current.isAgentRunning}
                 onSave={async (data) => {
@@ -555,6 +625,7 @@ export function CharactersPage() {
               <AssistantSidebarHost
                 projectId={currentProjectId}
                 onStateChange={setAssistantState}
+                onJumpToToolTarget={handleJumpToToolTarget}
                 isMobileOverlay={false}
               />
             </Box>
@@ -651,6 +722,7 @@ export function CharactersPage() {
         <AssistantSidebarHost
           projectId={currentProjectId}
           onStateChange={setAssistantState}
+          onJumpToToolTarget={handleJumpToToolTarget}
           isMobileOverlay
         />
       )}

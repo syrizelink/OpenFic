@@ -232,6 +232,11 @@ export function AppLayout({
                       ? assistantSidebarHost.onOpenMentionChapter
                       : undefined
                   }
+                  onJumpToToolTarget={
+                    assistantSidebarHost.isActive
+                      ? assistantSidebarHost.onJumpToToolTarget
+                      : undefined
+                  }
                 />
               </div>
             ) : null}

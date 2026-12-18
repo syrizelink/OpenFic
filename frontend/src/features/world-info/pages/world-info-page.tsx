@@ -1,4 +1,4 @@
-﻿/**
+/**
  * World Info Page
  *
  * 世界书主页面，按项目展示对应世界书条目与编辑器。
@@ -15,7 +15,7 @@ import { useSearchParams } from "react-router";
 
 import "./world-info-page.css";
 
-import { PanelLayoutLoading } from "@/components";
+import { PanelLayoutLoading, type EditorScrollRequest } from "@/components";
 import {
   EditorSidebarControlsContext,
   useEditorSidebarControls,
@@ -24,7 +24,7 @@ import { EditorSidebarPanelContent } from "@/components/editor-sidebar-panel-con
 import { toast } from "@/components/toast";
 import { AssistantSidebarHost, MobileAppSidebarTrigger, useAppShell } from "@/features/app-shell";
 import { RightSidebarPanel } from "@/features/app-shell/components/right-sidebar-panel";
-import type { AssistantSidebarState } from "@/features/assistant";
+import type { AssistantSidebarState, ResolvedToolJumpTarget } from "@/features/assistant";
 import { EditorTabBar, EmptyEditorTabs } from "@/features/writing/components/editor-tabs";
 import { PageLoadingOverlay } from "@/features/writing/components/page-loading-overlay";
 import { useEntityTabs } from "@/features/writing/components/use-entity-tabs";
@@ -113,6 +113,11 @@ export function WorldInfoPage() {
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const [isCreatingEntry, setIsCreatingEntry] = useState(false);
   const [scrollToLine, setScrollToLine] = useState<number | null>(null);
+  const [editorScrollRequest, setEditorScrollRequest] = useState<
+    (EditorScrollRequest & { entryId: string }) | null
+  >(null);
+  const editorScrollSequenceRef = useRef(0);
+  const toolJumpSequenceRef = useRef(0);
   const skipEntryRestoreWorldInfoIdRef = useRef<string | null>(null);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [assistantState, setAssistantState] = useState<AssistantSidebarState>({
@@ -605,6 +610,51 @@ export function WorldInfoPage() {
     setScrollToLine(null);
   }, []);
 
+  const handleEditorScrollRequestHandled = useCallback((seq: number) => {
+    setEditorScrollRequest((current) => (current?.seq === seq ? null : current));
+  }, []);
+
+  const handleJumpToToolTarget = useCallback(
+    async (target: ResolvedToolJumpTarget): Promise<boolean> => {
+      if (target.kind !== "world_info_entry") {
+        return false;
+      }
+
+      const jumpSeq = ++toolJumpSequenceRef.current;
+      let matched = entries.find((entry) => entry.id === target.entityId);
+      if (!matched && currentWorldInfoId) {
+        const latestEntries = await queryClient.fetchQuery({
+          queryKey: ["world-info-entries", currentWorldInfoId],
+          queryFn: () => fetchWorldInfoEntries(currentWorldInfoId),
+        });
+        if (jumpSeq !== toolJumpSequenceRef.current) return true;
+        matched = latestEntries.items.find((entry) => entry.id === target.entityId);
+      }
+      if (!matched) {
+        toast.error(t("rightSidebar.loadFailed"));
+        return true;
+      }
+      if (jumpSeq !== toolJumpSequenceRef.current) return true;
+
+      setCurrentEntry(matched.id);
+      if (target.scrollToLine != null && target.scrollToLine >= 1) {
+        editorScrollSequenceRef.current += 1;
+        setEditorScrollRequest({
+          entryId: matched.id,
+          line: target.scrollToLine,
+          seq: editorScrollSequenceRef.current,
+        });
+      } else {
+        setEditorScrollRequest(null);
+      }
+      if (isMobile) {
+        closeAssistantSidebar();
+      }
+      return true;
+    },
+    [closeAssistantSidebar, currentWorldInfoId, entries, isMobile, queryClient, setCurrentEntry, t],
+  );
+
   // 当前选中的条目（从详情查询获取完整数据）
   // selectedEntry 来自 useQuery，已在上方声明
 
@@ -654,6 +704,7 @@ export function WorldInfoPage() {
     <AssistantSidebarHost
       projectId={currentProjectId}
       onStateChange={setAssistantState}
+      onJumpToToolTarget={handleJumpToToolTarget}
       isMobileOverlay={isMobile}
     />
   ) : (
@@ -717,6 +768,12 @@ export function WorldInfoPage() {
       entries={entries}
       scrollToLine={scrollToLine}
       onScrollComplete={handleScrollComplete}
+      scrollRequest={
+        editorScrollRequest?.entryId === selectedEntry.id
+          ? { line: editorScrollRequest.line, seq: editorScrollRequest.seq }
+          : null
+      }
+      onScrollRequestHandled={handleEditorScrollRequestHandled}
       isAgentLocked={isAgentLocked}
       canSave={() => !assistantStateRef.current.isAgentRunning}
     />

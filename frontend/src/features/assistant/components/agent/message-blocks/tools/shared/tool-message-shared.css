@@ -84,3 +84,72 @@
   color: var(--gray-11);
   line-height: 1.7;
 }
+
+:where(.agent-tool-jump-pill) {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+}
+
+.agent-tool-jump-pill {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  margin: -2px -6px;
+  padding: 2px 6px;
+  border-radius: 9999px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agent-tool-card .agent-tool-jump-pill,
+.agent-tool-jump-pill {
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out;
+}
+
+.agent-tool-jump-pill:hover,
+.agent-tool-card .agent-tool-jump-pill:hover {
+  background: var(--gray-a3);
+  color: var(--gray-12);
+}
+
+.agent-tool-jump-pill:active,
+.agent-tool-card .agent-tool-jump-pill:active {
+  background: var(--gray-a4);
+  color: var(--gray-12);
+}
+
+.agent-tool-jump-pill:focus-visible,
+.agent-tool-card .agent-tool-jump-pill:focus-visible {
+  outline: 1px solid var(--accent-8);
+  outline-offset: -1px;
+  background: var(--gray-a3);
+  color: var(--gray-12);
+}
+
+.agent-tool-jump-pill-label {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-tool-jump-tooltip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.agent-tool-jump-tooltip svg {
+  flex: 0 0 auto;
+}

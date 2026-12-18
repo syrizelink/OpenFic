@@ -13,9 +13,11 @@ import {
   getChapterDiffDisplayLineNumber,
   summarizeChapterDiffSection,
 } from "@/features/assistant/lib/chapter-tool-preview";
+import { getToolJumpTarget } from "@/features/assistant/lib/tool-jump-target";
 import i18n from "@/i18n";
 import type { AgentMessage } from "@/lib/agent.types";
 
+import { ToolJumpPill } from "../shared/tool-jump-pill";
 import { ToolBody, ToolNotice, ToolTextBlock } from "../shared/tool-message-shared";
 import { asString, getNotePayload, getToolResultMessage } from "../shared/tool-message-utils";
 
@@ -128,6 +130,7 @@ function NoteSummary({
 export function WriteNoteToolMessage({ message }: NoteToolMessageProps) {
   const note = getNotePayload(message);
   const diffPreview = getNoteDiffPreview(message);
+  const jumpTarget = getToolJumpTarget(message);
   const copyFeedbackTimerRef = useRef<number | null>(null);
   const [isCopied, setIsCopied] = useState(false);
 
@@ -180,9 +183,17 @@ export function WriteNoteToolMessage({ message }: NoteToolMessageProps) {
               gap="2"
               className="agent-chapter-diff-card-meta"
             >
-              <Text className="agent-chapter-diff-card-title">
-                {diffPreview.note_title ?? note.title}
-              </Text>
+              {jumpTarget && (diffPreview.note_title ?? note.title) ? (
+                <ToolJumpPill
+                  target={jumpTarget}
+                  label={diffPreview.note_title ?? note.title ?? ""}
+                  className="agent-chapter-diff-card-title"
+                />
+              ) : (
+                <Text className="agent-chapter-diff-card-title">
+                  {diffPreview.note_title ?? note.title}
+                </Text>
+              )}
               <Flex
                 align="center"
                 gap="1"
@@ -268,6 +279,7 @@ export function WriteNoteToolMessage({ message }: NoteToolMessageProps) {
 export function EditNoteToolMessage({ message }: NoteToolMessageProps) {
   const note = getNotePayload(message);
   const diffPreview = getNoteDiffPreview(message);
+  const jumpTarget = getToolJumpTarget(message);
   const copyFeedbackTimerRef = useRef<number | null>(null);
   const [isCopied, setIsCopied] = useState(false);
 
@@ -320,9 +332,17 @@ export function EditNoteToolMessage({ message }: NoteToolMessageProps) {
               gap="2"
               className="agent-chapter-diff-card-meta"
             >
-              <Text className="agent-chapter-diff-card-title">
-                {diffPreview.note_title ?? note.title}
-              </Text>
+              {jumpTarget && (diffPreview.note_title ?? note.title) ? (
+                <ToolJumpPill
+                  target={jumpTarget}
+                  label={diffPreview.note_title ?? note.title ?? ""}
+                  className="agent-chapter-diff-card-title"
+                />
+              ) : (
+                <Text className="agent-chapter-diff-card-title">
+                  {diffPreview.note_title ?? note.title}
+                </Text>
+              )}
               <Flex
                 align="center"
                 gap="1"

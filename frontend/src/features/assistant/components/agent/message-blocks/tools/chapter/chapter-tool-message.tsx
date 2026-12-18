@@ -12,11 +12,13 @@ import {
   summarizeChapterDiffSection,
   type ChapterDiffSection,
 } from "@/features/assistant/lib/chapter-tool-preview";
+import { getToolJumpTarget, type ToolJumpTarget } from "@/features/assistant/lib/tool-jump-target";
 import i18n from "@/i18n";
 import type { AgentMessage } from "@/lib/agent.types";
 
 import "./chapter-tool-message.css";
 
+import { ToolJumpPill } from "../shared/tool-jump-pill";
 import { ToolBody, ToolNotice, ToolTextBlock } from "../shared/tool-message-shared";
 import { getChapterPayload, getToolResultMessage } from "../shared/tool-message-utils";
 
@@ -30,6 +32,7 @@ export function ChapterToolMessage({ message }: ChapterToolMessageProps) {
   const chapter = getChapterPayload(message);
   const diffPreview = getChapterDiffPreview(message);
   const diffSection = getChapterDiffBodySection(diffPreview);
+  const jumpTarget = getToolJumpTarget(message);
   const isMutationTool =
     message.toolName === "write_chapter" || message.toolName === "edit_chapter";
   if (diffPreview) {
@@ -47,6 +50,7 @@ export function ChapterToolMessage({ message }: ChapterToolMessageProps) {
           title={chapterName}
           section={diffSection}
           isTitleOnlyChange={isTitleOnlyChange}
+          jumpTarget={jumpTarget}
         />
       </ToolBody>
     );
@@ -100,10 +104,12 @@ export function ChapterDiffCard({
   title,
   section,
   isTitleOnlyChange = false,
+  jumpTarget = null,
 }: {
   title: string;
   section: ChapterDiffSection | null;
   isTitleOnlyChange?: boolean;
+  jumpTarget?: ToolJumpTarget | null;
 }) {
   const copyFeedbackTimerRef = useRef<number | null>(null);
   const [isCopied, setIsCopied] = useState(false);
@@ -149,7 +155,15 @@ export function ChapterDiffCard({
           gap="2"
           className="agent-chapter-diff-card-meta"
         >
-          <Text className="agent-chapter-diff-card-title">{title}</Text>
+          {jumpTarget ? (
+            <ToolJumpPill
+              target={jumpTarget}
+              label={title}
+              className="agent-chapter-diff-card-title"
+            />
+          ) : (
+            <Text className="agent-chapter-diff-card-title">{title}</Text>
+          )}
           <Flex
             align="center"
             gap="1"

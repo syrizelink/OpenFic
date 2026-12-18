@@ -2,6 +2,7 @@ import json
 from collections import deque
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
@@ -167,6 +168,41 @@ def _format_content_with_line_numbers(content: str) -> str:
 
 
 def _diff_lines(before: str | None, after: str | None) -> list[dict]:
+    if before is not None and after is not None:
+        before_lines = before.splitlines()
+        after_lines = after.splitlines()
+        matcher = SequenceMatcher(a=before_lines, b=after_lines, autojunk=False)
+        lines: list[dict] = []
+        before_line_number = 1
+        after_line_number = 1
+        for tag, before_start, before_end, after_start, after_end in matcher.get_opcodes():
+            if tag == "equal":
+                before_line_number += before_end - before_start
+                after_line_number += after_end - after_start
+                continue
+            if tag in {"delete", "replace"}:
+                for line in before_lines[before_start:before_end]:
+                    lines.append(
+                        {
+                            "type": "removed",
+                            "before_line_number": before_line_number,
+                            "after_line_number": None,
+                            "text": line,
+                        }
+                    )
+                    before_line_number += 1
+            if tag in {"insert", "replace"}:
+                for line in after_lines[after_start:after_end]:
+                    lines.append(
+                        {
+                            "type": "added",
+                            "before_line_number": None,
+                            "after_line_number": after_line_number,
+                            "text": line,
+                        }
+                    )
+                    after_line_number += 1
+        return lines
     lines: list[dict] = []
     if before is not None:
         lines.extend(
@@ -300,6 +336,9 @@ class ReadCharacterTool(AgentTool):
                     "name": character.name,
                     "description": _format_content_with_line_numbers(character.description),
                     "relationships": _direct_relationships(relations, character.id, names),
+                    "metadata": {
+                        "character_id": character.id,
+                    },
                 },
                 ensure_ascii=False,
             )

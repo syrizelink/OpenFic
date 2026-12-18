@@ -31,6 +31,7 @@ export { StreamingMarkdown } from "./streaming-markdown";
 export { CircularProgress } from "./circular-progress";
 export { MarkdownEditor } from "./markdown-editor";
 export type {
+  EditorScrollRequest,
   MarkdownEditorController,
   MarkdownEditorProps,
   MarkdownEditorSelection,

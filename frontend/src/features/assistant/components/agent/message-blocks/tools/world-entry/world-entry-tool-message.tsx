@@ -13,9 +13,11 @@ import {
   getChapterDiffDisplayLineNumber,
   summarizeChapterDiffSection,
 } from "@/features/assistant/lib/chapter-tool-preview";
+import { getToolJumpTarget } from "@/features/assistant/lib/tool-jump-target";
 import i18n from "@/i18n";
 import type { AgentMessage } from "@/lib/agent.types";
 
+import { ToolJumpPill } from "../shared/tool-jump-pill";
 import { ToolBody, ToolNotice, ToolTextBlock } from "../shared/tool-message-shared";
 import {
   asString,
@@ -84,6 +86,7 @@ function getWorldEntryDiffPreview(message: AgentMessage): WorldEntryDiffPreview 
 export function WorldEntryToolMessage({ message }: WorldEntryToolMessageProps) {
   const entry = getWorldEntryPayload(message);
   const diffPreview = getWorldEntryDiffPreview(message);
+  const jumpTarget = getToolJumpTarget(message);
   const copyFeedbackTimerRef = useRef<number | null>(null);
   const [isCopied, setIsCopied] = useState(false);
 
@@ -137,9 +140,19 @@ export function WorldEntryToolMessage({ message }: WorldEntryToolMessageProps) {
               gap="2"
               className="agent-chapter-diff-card-meta"
             >
-              <Text className="agent-chapter-diff-card-title">
-                {diffPreview.entry_title ?? entry.title ?? i18n.t("assistant.tools.worldEntry")}
-              </Text>
+              {jumpTarget ? (
+                <ToolJumpPill
+                  target={jumpTarget}
+                  label={
+                    diffPreview.entry_title ?? entry.title ?? i18n.t("assistant.tools.worldEntry")
+                  }
+                  className="agent-chapter-diff-card-title"
+                />
+              ) : (
+                <Text className="agent-chapter-diff-card-title">
+                  {diffPreview.entry_title ?? entry.title ?? i18n.t("assistant.tools.worldEntry")}
+                </Text>
+              )}
               <Flex
                 align="center"
                 gap="1"

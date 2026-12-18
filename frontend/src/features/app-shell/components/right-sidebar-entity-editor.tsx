@@ -3,10 +3,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Spinner, toast } from "@/components";
+import { Spinner, toast, type EditorScrollRequest } from "@/components";
 import { CharacterEditor } from "@/features/characters/components/character-editor";
 import { EntryEditor } from "@/features/world-info/components/entry-editor";
 import { ChapterEditor } from "@/features/writing/components/chapter-editor";
+import { NoteEditor } from "@/features/writing/components/note-editor";
 import {
   fetchCharacter,
   fetchWorldInfoEntries,
@@ -14,13 +15,16 @@ import {
   updateCharacter,
 } from "@/lib/api-client";
 
-export type SidebarEntityKind = "chapter" | "character" | "world_info_entry";
+export type SidebarEntityKind = "chapter" | "note" | "character" | "world_info_entry";
 
 interface SidebarEntityEditorProps {
   kind: SidebarEntityKind;
   entityId: string;
   projectId: string;
   isAgentLocked: boolean;
+  isActive: boolean;
+  scrollRequest?: EditorScrollRequest | null;
+  onScrollRequestHandled?: (seq: number) => void;
   onCloseTab: () => void;
   onTitleChange: (title: string) => void;
   onAddToConversation: (markup: string) => void;
@@ -33,7 +37,25 @@ export function SidebarEntityEditor(props: SidebarEntityEditorProps) {
         chapterId={props.entityId}
         onCloseTab={props.onCloseTab}
         isAgentLocked={props.isAgentLocked}
+        isActive={props.isActive}
+        scrollRequest={props.scrollRequest}
+        onScrollRequestHandled={props.onScrollRequestHandled}
         onChapterUpdate={(chapter) => props.onTitleChange(chapter.title)}
+        onAddToConversation={props.onAddToConversation}
+      />
+    );
+  }
+  if (props.kind === "note") {
+    return (
+      <NoteEditor
+        noteId={props.entityId}
+        projectId={props.projectId}
+        onCloseTab={props.onCloseTab}
+        isAgentLocked={props.isAgentLocked}
+        isActive={props.isActive}
+        scrollRequest={props.scrollRequest}
+        onScrollRequestHandled={props.onScrollRequestHandled}
+        onNoteUpdate={(note) => props.onTitleChange(note.title)}
         onAddToConversation={props.onAddToConversation}
       />
     );
@@ -45,6 +67,9 @@ export function SidebarEntityEditor(props: SidebarEntityEditorProps) {
 function SidebarCharacterEditor({
   entityId,
   isAgentLocked,
+  isActive,
+  scrollRequest,
+  onScrollRequestHandled,
   onCloseTab,
   onTitleChange,
 }: SidebarEntityEditorProps) {
@@ -68,6 +93,9 @@ function SidebarCharacterEditor({
       key={entityId}
       character={query.data}
       isAgentLocked={isAgentLocked}
+      isActive={isActive}
+      scrollRequest={scrollRequest}
+      onScrollRequestHandled={onScrollRequestHandled}
       canSave={() => !lockRef.current}
       onCloseTab={onCloseTab}
       onSave={async (data) => {
@@ -92,6 +120,9 @@ function SidebarWorldInfoEditor({
   entityId,
   projectId,
   isAgentLocked,
+  isActive,
+  scrollRequest,
+  onScrollRequestHandled,
   onCloseTab,
   onTitleChange,
 }: SidebarEntityEditorProps) {
@@ -131,6 +162,9 @@ function SidebarWorldInfoEditor({
       projectId={projectId}
       entries={entriesQuery.data.items}
       isAgentLocked={isAgentLocked}
+      isActive={isActive}
+      scrollRequest={scrollRequest}
+      onScrollRequestHandled={onScrollRequestHandled}
       canSave={() => !lockRef.current}
       onCloseTab={onCloseTab}
     />

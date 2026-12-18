@@ -11,7 +11,12 @@ import type { Editor } from "@tiptap/react";
 import { useMemo, useCallback, useDeferredValue, useRef, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { CollaborationErrorOverlay, MarkdownEditor, Spinner } from "@/components";
+import {
+  CollaborationErrorOverlay,
+  MarkdownEditor,
+  Spinner,
+  type EditorScrollRequest,
+} from "@/components";
 import { toast } from "@/components/toast";
 import { fetchSettings } from "@/features/settings/lib/settings-api";
 import {
@@ -85,52 +90,51 @@ interface EntryEditorProps {
   scrollToLine?: number | null;
   /** 滚动完成后回调 */
   onScrollComplete?: () => void;
+  scrollRequest?: EditorScrollRequest | null;
+  isActive?: boolean;
+  onScrollRequestHandled?: (seq: number) => void;
   /** Agent 运行时锁定编辑 */
   isAgentLocked?: boolean;
   canSave: () => boolean;
   onCloseTab?: () => void;
 }
 
-function useScrollToLineEffect(
-  editorRef: React.MutableRefObject<Editor | null>,
-  entryId: string,
-  scrollToLine?: number | null,
-  onScrollComplete?: () => void,
+function useResolvedScrollRequest(
+  scrollRequest: EditorScrollRequest | null | undefined,
+  scrollToLine: number | null | undefined,
+  onScrollComplete: (() => void) | undefined,
+  onScrollRequestHandled: ((seq: number) => void) | undefined,
 ) {
-  const scrolledRef = useRef(false);
+  const seqRef = useRef(0);
+  const lastLegacyLineRef = useRef<number | null>(null);
+  const [legacyRequest, setLegacyRequest] = useState<EditorScrollRequest | null>(null);
 
   useEffect(() => {
-    if (scrollToLine == null || scrollToLine < 1 || scrolledRef.current) return;
-    const editor = editorRef.current;
-    if (!editor || editor.isDestroyed) return;
-
-    const timer = setTimeout(() => {
-      if (editor.isDestroyed) return;
-      try {
-        const totalLines = editor.state.doc.content.size;
-        const lineHeight = 24;
-        const targetPos = Math.min((scrollToLine - 1) * lineHeight, totalLines);
-        const resolvedPos = editor.state.doc.resolve(targetPos);
-        const node = editor.view.domAtPos(resolvedPos.pos);
-        if (node.node) {
-          const el =
-            node.node.nodeType === Node.TEXT_NODE
-              ? node.node.parentElement
-              : (node.node as HTMLElement);
-          el?.scrollIntoView({ behavior: "smooth", block: "center" });
-        }
-      } finally {
-        scrolledRef.current = true;
-        onScrollComplete?.();
+    if (scrollToLine != null && scrollToLine >= 1) {
+      if (lastLegacyLineRef.current !== scrollToLine) {
+        lastLegacyLineRef.current = scrollToLine;
+        seqRef.current -= 1;
+        setLegacyRequest({ line: scrollToLine, seq: seqRef.current });
       }
-    }, 200);
+    } else {
+      lastLegacyLineRef.current = null;
+    }
+  }, [scrollToLine]);
 
-    return () => clearTimeout(timer);
-  }, [editorRef, scrollToLine, onScrollComplete]);
+  const effectiveScrollRequest = scrollRequest ?? legacyRequest;
+  const handleHandled = useCallback(
+    (seq: number) => {
+      if (seq < 0) {
+        setLegacyRequest((current) => (current?.seq === seq ? null : current));
+        onScrollComplete?.();
+        return;
+      }
+      onScrollRequestHandled?.(seq);
+    },
+    [onScrollComplete, onScrollRequestHandled],
+  );
 
-  useEffect(() => {
-    scrolledRef.current = false;
-  }, [entryId]);
+  return { effectiveScrollRequest, handleHandled };
 }
 
 function EntryEditorLoading() {
@@ -176,6 +180,9 @@ function StandardEntryEditor({
   entries,
   scrollToLine,
   onScrollComplete,
+  scrollRequest,
+  isActive = true,
+  onScrollRequestHandled,
   isAgentLocked = false,
   canSave,
 }: EntryEditorProps) {
@@ -273,7 +280,12 @@ function StandardEntryEditor({
   const deferredContent = useDeferredValue(content);
   const tokenCount = useMemo(() => countTokens(deferredContent), [deferredContent]);
 
-  useScrollToLineEffect(editorRef, entry.id, scrollToLine, onScrollComplete);
+  const { effectiveScrollRequest, handleHandled } = useResolvedScrollRequest(
+    scrollRequest,
+    scrollToLine,
+    onScrollComplete,
+    onScrollRequestHandled,
+  );
 
   return (
     <MarkdownEditor
@@ -293,6 +305,9 @@ function StandardEntryEditor({
       wordCountLabel={t("worldInfo.tokenCount")}
       editorRef={editorRef}
       isLocked={isAgentLocked}
+      scrollRequest={effectiveScrollRequest}
+      isActive={isActive}
+      onScrollRequestHandled={handleHandled}
     />
   );
 }
@@ -330,6 +345,9 @@ function CollaborativeEntryEditorContent({
   entries,
   scrollToLine,
   onScrollComplete,
+  scrollRequest,
+  isActive = true,
+  onScrollRequestHandled,
   onCloseTab,
   collaboration,
 }: EntryEditorProps & { collaboration: DocumentCollaboration }) {
@@ -552,7 +570,12 @@ function CollaborativeEntryEditorContent({
     return invalidateSyncedEntry;
   }, [invalidateSyncedEntry]);
 
-  useScrollToLineEffect(editorRef, entry.id, scrollToLine, onScrollComplete);
+  const { effectiveScrollRequest, handleHandled } = useResolvedScrollRequest(
+    scrollRequest,
+    scrollToLine,
+    onScrollComplete,
+    onScrollRequestHandled,
+  );
 
   return (
     <MarkdownEditor
@@ -575,6 +598,9 @@ function CollaborativeEntryEditorContent({
       wordCountLabel={t("worldInfo.tokenCount")}
       editorRef={editorRef}
       isLocked={false}
+      scrollRequest={effectiveScrollRequest}
+      isActive={isActive}
+      onScrollRequestHandled={handleHandled}
     />
   );
 }
