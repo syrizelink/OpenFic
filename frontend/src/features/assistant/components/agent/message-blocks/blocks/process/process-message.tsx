@@ -12,7 +12,7 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AgentMessageRenderer } from "../../../agent-message-renderer";
@@ -115,83 +115,102 @@ export function ProcessMessageHeader({
   );
 }
 
-export function ProcessMessage({
-  messages,
-  detailed,
-  isClosed,
-  isParentCollapsed,
-  onAbortRetry,
-}: ProcessMessageProps) {
-  const { t } = useTranslation();
-  const [isExpanded, setIsExpanded] = useState(false);
-  const isSubagentGroup = messages.some(
-    (message) => message.type === "tool" && message.toolName === "dispatch_subagent",
-  );
-  useLayoutEffect(() => setIsExpanded(false), [detailed, isSubagentGroup, isParentCollapsed]);
-  const isRunning = messages.some((message) =>
-    Boolean(message.isStreaming || message.status === "running" || message.status === "pending"),
-  );
-  const hasError = messages.some((message) => message.status === "error");
-  const liveTitleKey = getLiveProcessTitleKey(messages);
-  const activity = isClosed
-    ? getCompletedProcessActivity(messages)
-    : getLiveProcessActivity(messages);
-  const [displayedTitleKey, setDisplayedTitleKey] = useState(liveTitleKey);
-  const titleChangedAt = useRef(Date.now());
-  useEffect(() => {
-    if (isClosed || displayedTitleKey === liveTitleKey) return;
-    const timer = setTimeout(
-      () => {
-        setDisplayedTitleKey(liveTitleKey);
-        titleChangedAt.current = Date.now();
-      },
-      Math.max(0, 150 - (Date.now() - titleChangedAt.current)),
-    );
-    return () => clearTimeout(timer);
-  }, [displayedTitleKey, liveTitleKey, isClosed]);
-  const title = isClosed ? getCompletedProcessTitle(messages, t) : t(displayedTitleKey);
-
-  return (
-    <MessageBlockShell
-      className="agent-process-card"
-      data-detailed={detailed}
-      expandable={!detailed}
-      flush
-      isStreaming={isRunning}
-      status={hasError ? "error" : isRunning ? "running" : "completed"}
-    >
-      {!detailed ? (
-        <ProcessMessageHeader
-          title={title}
-          expanded={isExpanded}
-          onToggle={() => setIsExpanded((value) => !value)}
-          isRunning={!isClosed}
-          activity={activity}
-          label={
-            isExpanded ? t("assistant.collapseProcessGroup") : t("assistant.expandProcessGroup")
-          }
-        />
-      ) : null}
-      <MessageBlockContent
-        keepMounted
-        marginTop={0}
-        motionKey="process-content"
-        visible={detailed || isExpanded}
-      >
-        <Box className="agent-process-content">
-          {messages.map((message) => (
-            <Box
-              key={message.id}
-              data-scroll-message-ids={JSON.stringify([message.id])}
-            >
-              <AgentMessageRenderer
-                message={message}
-                onAbortRetry={onAbortRetry}
-              />
-            </Box>
-          ))}
-        </Box>
-      </MessageBlockContent>
-    </MessageBlockShell>
-  );
+function areProcessMessagesEqual(
+  previous: AgentBlockDisplayMessage[],
+  next: AgentBlockDisplayMessage[],
+) {
+  if (previous === next) return true;
+  if (previous.length !== next.length) return false;
+  for (let index = 0; index < previous.length; index += 1) {
+    if (previous[index] !== next[index]) return false;
+  }
+  return true;
 }
+
+export const ProcessMessage = memo(
+  function ProcessMessage({
+    messages,
+    detailed,
+    isClosed,
+    isParentCollapsed,
+    onAbortRetry,
+  }: ProcessMessageProps) {
+    const { t } = useTranslation();
+    const [isExpanded, setIsExpanded] = useState(false);
+    const isSubagentGroup = messages.some(
+      (message) => message.type === "tool" && message.toolName === "dispatch_subagent",
+    );
+    useLayoutEffect(() => setIsExpanded(false), [detailed, isSubagentGroup, isParentCollapsed]);
+    const isRunning = messages.some((message) =>
+      Boolean(message.isStreaming || message.status === "running" || message.status === "pending"),
+    );
+    const hasError = messages.some((message) => message.status === "error");
+    const liveTitleKey = getLiveProcessTitleKey(messages);
+    const activity = isClosed
+      ? getCompletedProcessActivity(messages)
+      : getLiveProcessActivity(messages);
+    const [displayedTitleKey, setDisplayedTitleKey] = useState(liveTitleKey);
+    const titleChangedAt = useRef(Date.now());
+    useEffect(() => {
+      if (isClosed || displayedTitleKey === liveTitleKey) return;
+      const timer = setTimeout(
+        () => {
+          setDisplayedTitleKey(liveTitleKey);
+          titleChangedAt.current = Date.now();
+        },
+        Math.max(0, 150 - (Date.now() - titleChangedAt.current)),
+      );
+      return () => clearTimeout(timer);
+    }, [displayedTitleKey, liveTitleKey, isClosed]);
+    const title = isClosed ? getCompletedProcessTitle(messages, t) : t(displayedTitleKey);
+
+    return (
+      <MessageBlockShell
+        className="agent-process-card"
+        data-detailed={detailed}
+        expandable={!detailed}
+        flush
+        isStreaming={isRunning}
+        status={hasError ? "error" : isRunning ? "running" : "completed"}
+      >
+        {!detailed ? (
+          <ProcessMessageHeader
+            title={title}
+            expanded={isExpanded}
+            onToggle={() => setIsExpanded((value) => !value)}
+            isRunning={!isClosed}
+            activity={activity}
+            label={
+              isExpanded ? t("assistant.collapseProcessGroup") : t("assistant.expandProcessGroup")
+            }
+          />
+        ) : null}
+        <MessageBlockContent
+          marginTop={0}
+          motionKey="process-content"
+          visible={detailed || isExpanded}
+        >
+          <div className="agent-process-content">
+            {messages.map((message) => (
+              <Box
+                key={message.id}
+                data-scroll-message-ids={JSON.stringify([message.id])}
+              >
+                <AgentMessageRenderer
+                  message={message}
+                  onAbortRetry={onAbortRetry}
+                />
+              </Box>
+            ))}
+          </div>
+        </MessageBlockContent>
+      </MessageBlockShell>
+    );
+  },
+  (prev, next) =>
+    areProcessMessagesEqual(prev.messages, next.messages) &&
+    prev.detailed === next.detailed &&
+    prev.isClosed === next.isClosed &&
+    prev.isParentCollapsed === next.isParentCollapsed &&
+    prev.onAbortRetry === next.onAbortRetry,
+);

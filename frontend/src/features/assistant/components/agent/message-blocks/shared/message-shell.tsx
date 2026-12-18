@@ -1,13 +1,12 @@
 import { Box, Flex, IconButton } from "@radix-ui/themes";
 import { ChevronDown } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
-import { useMemo, useState } from "react";
-import type { ComponentPropsWithoutRef, ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ComponentPropsWithoutRef, CSSProperties, ReactNode, TransitionEvent } from "react";
 
 import { useAppShell } from "@/features/app-shell/components/app-shell-context";
 
 import "./message-shell.css";
-import { MessageDisclosureContext } from "./message-disclosure";
+import { createDisclosureStore, MessageDisclosureContext } from "./message-disclosure";
 import { joinClassNames } from "./message-shell-utils";
 
 interface MessageDisclosureProviderProps {
@@ -16,23 +15,17 @@ interface MessageDisclosureProviderProps {
 }
 
 export function MessageDisclosureProvider({ children, resetKey }: MessageDisclosureProviderProps) {
-  const [state, setState] = useState(() => ({ resetKey, expandedIds: new Set<string>() }));
-  if (state.resetKey !== resetKey) setState({ resetKey, expandedIds: new Set() });
-  const value = useMemo(
-    () => ({
-      expandedIds: state.expandedIds,
-      onToggle: (messageId: string) =>
-        setState((current) => {
-          const expandedIds = new Set(current.expandedIds);
-          if (expandedIds.has(messageId)) expandedIds.delete(messageId);
-          else expandedIds.add(messageId);
-          return { ...current, expandedIds };
-        }),
-    }),
-    [state.expandedIds],
-  );
+  const [store] = useState(() => createDisclosureStore());
+  const lastResetKeyRef = useRef(resetKey);
+
+  useLayoutEffect(() => {
+    if (lastResetKeyRef.current === resetKey) return;
+    lastResetKeyRef.current = resetKey;
+    store.reset();
+  }, [resetKey, store]);
+
   return (
-    <MessageDisclosureContext.Provider value={value}>{children}</MessageDisclosureContext.Provider>
+    <MessageDisclosureContext.Provider value={store}>{children}</MessageDisclosureContext.Provider>
   );
 }
 
@@ -216,61 +209,72 @@ export function MessageExpandButton({ className, expanded, label }: MessageExpan
   );
 }
 
+const COLLAPSE_SETTLE_FALLBACK_MS = 220;
+
 export function MessageBlockContent({
   children,
   className,
   contentClassName,
   keepMounted = false,
   marginTop = 8,
-  motionKey,
   visible,
 }: MessageBlockContentProps) {
-  const contentShellClassName = joinClassNames("agent-tool-content-shell", className);
-  const contentClassNames = joinClassNames("agent-tool-content", contentClassName);
-  const collapsedState = { height: 0, opacity: 0, marginTop: 0 };
-  const expandedState = { height: "auto", opacity: 1, marginTop };
+  const [hasOpened, setHasOpened] = useState(visible);
+  if (visible && !hasOpened) setHasOpened(true);
+  const isMounted = keepMounted || visible || hasOpened;
 
-  if (keepMounted) {
-    return (
-      <motion.div
-        key={motionKey}
-        className={contentShellClassName}
-        initial={false}
-        animate={visible ? expandedState : collapsedState}
-        transition={{
-          height: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
-          opacity: { duration: 0.14, ease: "easeOut" },
-          marginTop: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
-        }}
-        aria-hidden={!visible}
-        inert={keepMounted && !visible ? true : undefined}
-        style={keepMounted && !visible ? { pointerEvents: "none" } : undefined}
-      >
-        <Box className={contentClassNames}>{children}</Box>
-      </motion.div>
-    );
+  const [hasRenderedContent, setHasRenderedContent] = useState(isMounted);
+  const [visualVisible, setVisualVisible] = useState(visible);
+  const [isSettledHidden, setIsSettledHidden] = useState(!visible);
+
+  if (visible && isSettledHidden) setIsSettledHidden(false);
+  if (isMounted && hasRenderedContent && visualVisible !== visible) {
+    setVisualVisible(visible);
   }
 
+  useEffect(() => {
+    if (isMounted && !hasRenderedContent) {
+      const frameId = window.requestAnimationFrame(() => {
+        setHasRenderedContent(true);
+        if (visible) setVisualVisible(true);
+      });
+      return () => window.cancelAnimationFrame(frameId);
+    }
+    if (!isMounted) return undefined;
+    if (!visible && !isSettledHidden) {
+      const timerId = window.setTimeout(
+        () => setIsSettledHidden(true),
+        COLLAPSE_SETTLE_FALLBACK_MS,
+      );
+      return () => window.clearTimeout(timerId);
+    }
+    return undefined;
+  }, [hasRenderedContent, isMounted, isSettledHidden, visible]);
+
+  if (!isMounted) return null;
+
+  const contentShellClassName = joinClassNames("agent-tool-content-shell", className);
+  const contentClassNames = joinClassNames("agent-tool-content", contentClassName);
+  const shellStyle = { "--agent-content-margin-top": `${marginTop}px` } as CSSProperties;
+
+  const handleTransitionEnd = (event: TransitionEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget || event.propertyName !== "grid-template-rows") return;
+    if (!visible) setIsSettledHidden(true);
+  };
+
   return (
-    <AnimatePresence initial={false}>
-      {visible ? (
-        <motion.div
-          key={motionKey}
-          className={contentShellClassName}
-          initial={collapsedState}
-          animate={expandedState}
-          exit={collapsedState}
-          transition={{
-            height: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
-            opacity: { duration: 0.14, ease: "easeOut" },
-            marginTop: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
-          }}
-          aria-hidden={!visible}
-        >
-          <Box className={contentClassNames}>{children}</Box>
-        </motion.div>
-      ) : null}
-    </AnimatePresence>
+    <div
+      className={contentShellClassName}
+      style={shellStyle}
+      data-collapsible="true"
+      data-visible={visualVisible ? "true" : "false"}
+      data-settled-hidden={isSettledHidden ? "true" : undefined}
+      aria-hidden={!visible}
+      inert={!visible ? true : undefined}
+      onTransitionEnd={handleTransitionEnd}
+    >
+      <Box className={contentClassNames}>{children}</Box>
+    </div>
   );
 }
 

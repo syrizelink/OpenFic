@@ -1,3 +1,5 @@
+import { memo } from "react";
+
 import { StreamingMarkdown } from "@/components";
 
 import { VirtualizedMarkdownContent } from "./virtualized-message-content";
@@ -10,7 +12,7 @@ interface AgentMarkdownContentProps {
   className?: string;
 }
 
-export function AgentMarkdownContent({
+export const AgentMarkdownContent = memo(function AgentMarkdownContent({
   content,
   isStreaming = false,
   className,
@@ -31,4 +33,4 @@ export function AgentMarkdownContent({
       className={className}
     />
   );
-}
+});

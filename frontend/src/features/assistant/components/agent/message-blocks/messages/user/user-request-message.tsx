@@ -1,6 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { motion } from "motion/react";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PhotoProvider, PhotoView } from "react-photo-view";
 
@@ -35,7 +35,10 @@ interface UserMessageMeasurements {
   previewHeight: number;
 }
 
-export function UserRequestMessage({ message, onOpenMentionChapter }: UserRequestMessageProps) {
+export const UserRequestMessage = memo(function UserRequestMessage({
+  message,
+  onOpenMentionChapter,
+}: UserRequestMessageProps) {
   const { t } = useTranslation();
   const [isExpanded, setIsExpanded] = useState(false);
   const [isPointerInside, setIsPointerInside] = useState(false);
@@ -46,34 +49,36 @@ export function UserRequestMessage({ message, onOpenMentionChapter }: UserReques
 
   const updateMeasurements = useCallback(() => {
     const text = textRef.current;
-    if (!text || text.getClientRects().length === 0 || text.getBoundingClientRect().width === 0)
-      return;
+    if (!text || text.offsetWidth === 0) return;
 
     const lineHeight = Number.parseFloat(window.getComputedStyle(text).lineHeight);
     const contentHeight = text.scrollHeight;
     const previewHeight = Math.min(contentHeight, Math.ceil(lineHeight * 4));
+    const nextClamped = contentHeight > previewHeight;
 
     setMeasurements((current) => {
+      if (!nextClamped && current === null) return null;
       if (current?.contentHeight === contentHeight && current.previewHeight === previewHeight) {
         return current;
       }
-      return { contentHeight, previewHeight };
+      return nextClamped ? { contentHeight, previewHeight } : null;
     });
   }, []);
-
-  useLayoutEffect(() => {
-    const text = textRef.current;
-    if (!text) return;
-
-    updateMeasurements();
-    const resizeObserver = new ResizeObserver(updateMeasurements);
-    resizeObserver.observe(text);
-    return () => resizeObserver.disconnect();
-  }, [message.content, updateMeasurements]);
 
   const isClamped =
     measurements !== null && measurements.contentHeight > measurements.previewHeight;
   const canToggle = isClamped || isExpanded;
+
+  useEffect(() => {
+    const text = textRef.current;
+    if (!text) return;
+
+    const resizeObserver = new ResizeObserver(updateMeasurements);
+    resizeObserver.observe(text);
+    return () => {
+      resizeObserver.disconnect();
+    };
+  }, [canToggle, message.content, updateMeasurements]);
   const showCollapsedMask = isClamped && !isExpanded;
   const showExpandArrow = showCollapsedMask && isPointerInside && !suppressCollapsedOverlay;
   const targetHeight = measurements
@@ -184,59 +189,77 @@ export function UserRequestMessage({ message, onOpenMentionChapter }: UserReques
             </AgentAttachmentStrip>
           </PhotoProvider>
         ) : null}
-        <motion.div
-          className="agent-user-message-content-viewport"
-          initial={false}
-          animate={{ height: targetHeight }}
-          transition={shouldAnimateHeight ? USER_MESSAGE_LAYOUT_TRANSITION : { duration: 0 }}
-          onAnimationComplete={handleHeightAnimationComplete}
-        >
-          <InlineMentionText
-            ref={textRef}
-            text={message.content ?? ""}
-            className="agent-user-message-preview-text"
-            onOpenMentionChapter={onOpenMentionChapter}
-          />
-        </motion.div>
-        <motion.div
-          className="agent-user-message-expand-overlay"
-          initial={false}
-          animate={{ opacity: showCollapsedMask ? 1 : 0 }}
-          transition={USER_MESSAGE_AFFORDANCE_TRANSITION}
-          aria-hidden={!showCollapsedMask}
-        >
-          <motion.span
-            className="agent-user-message-chevron-motion"
-            animate={{ opacity: showExpandArrow ? 1 : 0, y: showExpandArrow ? 0 : 6 }}
-            transition={USER_MESSAGE_AFFORDANCE_TRANSITION}
+        {canToggle ? (
+          <motion.div
+            className="agent-user-message-content-viewport"
+            initial={false}
+            animate={{ height: targetHeight }}
+            transition={shouldAnimateHeight ? USER_MESSAGE_LAYOUT_TRANSITION : { duration: 0 }}
+            onAnimationComplete={handleHeightAnimationComplete}
           >
-            <ChevronDown
-              size={14}
-              className="agent-user-message-expand-icon"
+            <InlineMentionText
+              ref={textRef}
+              text={message.content ?? ""}
+              className="agent-user-message-preview-text"
+              onOpenMentionChapter={onOpenMentionChapter}
             />
-          </motion.span>
-        </motion.div>
-        <motion.div
-          className="agent-user-message-collapse-indicator"
-          initial={false}
-          animate={{
-            height: isExpanded ? "auto" : 0,
-            marginTop: isExpanded ? 6 : 0,
-            opacity: isExpanded ? 1 : 0,
-            y: isExpanded ? 0 : -4,
-          }}
-          transition={USER_MESSAGE_AFFORDANCE_TRANSITION}
-          aria-hidden={!isExpanded}
-        >
-          <motion.span
-            className="agent-user-message-chevron-motion"
-            animate={{ rotate: isExpanded ? 180 : 0 }}
-            transition={USER_MESSAGE_LAYOUT_TRANSITION}
+          </motion.div>
+        ) : (
+          <div
+            className="agent-user-message-content-viewport"
+            data-unmeasured-clamped={!isExpanded ? "true" : undefined}
           >
-            <ChevronDown size={14} />
-          </motion.span>
-        </motion.div>
+            <InlineMentionText
+              ref={textRef}
+              text={message.content ?? ""}
+              className="agent-user-message-preview-text"
+              onOpenMentionChapter={onOpenMentionChapter}
+            />
+          </div>
+        )}
+        {canToggle ? (
+          <>
+            <motion.div
+              className="agent-user-message-expand-overlay"
+              initial={false}
+              animate={{ opacity: showCollapsedMask ? 1 : 0 }}
+              transition={USER_MESSAGE_AFFORDANCE_TRANSITION}
+              aria-hidden={!showCollapsedMask}
+            >
+              <motion.span
+                className="agent-user-message-chevron-motion"
+                animate={{ opacity: showExpandArrow ? 1 : 0, y: showExpandArrow ? 0 : 6 }}
+                transition={USER_MESSAGE_AFFORDANCE_TRANSITION}
+              >
+                <ChevronDown
+                  size={14}
+                  className="agent-user-message-expand-icon"
+                />
+              </motion.span>
+            </motion.div>
+            <motion.div
+              className="agent-user-message-collapse-indicator"
+              initial={false}
+              animate={{
+                height: isExpanded ? "auto" : 0,
+                marginTop: isExpanded ? 6 : 0,
+                opacity: isExpanded ? 1 : 0,
+                y: isExpanded ? 0 : -4,
+              }}
+              transition={USER_MESSAGE_AFFORDANCE_TRANSITION}
+              aria-hidden={!isExpanded}
+            >
+              <motion.span
+                className="agent-user-message-chevron-motion"
+                animate={{ rotate: isExpanded ? 180 : 0 }}
+                transition={USER_MESSAGE_LAYOUT_TRANSITION}
+              >
+                <ChevronDown size={14} />
+              </motion.span>
+            </motion.div>
+          </>
+        ) : null}
       </MessageCardShell>
     </UserMessageShell>
   );
-}
+});

@@ -187,15 +187,28 @@ export function VirtualizedMarkdownContent({
       setRange(nextRange);
     };
 
+    let scrollRafId: number | null = null;
+    const handleScroll = () => {
+      if (scrollRafId !== null) return;
+      scrollRafId = window.requestAnimationFrame(() => {
+        scrollRafId = null;
+        compute();
+      });
+    };
+
     computeRef.current = compute;
     compute();
-    container.addEventListener("scroll", compute, { passive: true });
+    container.addEventListener("scroll", handleScroll, { passive: true });
     const resizeObserver = new ResizeObserver(compute);
     resizeObserver.observe(container);
     resizeObserver.observe(root);
     return () => {
       computeRef.current = () => {};
-      container.removeEventListener("scroll", compute);
+      if (scrollRafId !== null) {
+        window.cancelAnimationFrame(scrollRafId);
+        scrollRafId = null;
+      }
+      container.removeEventListener("scroll", handleScroll);
       resizeObserver.disconnect();
       if (heightsFlushRafRef.current !== null) {
         window.cancelAnimationFrame(heightsFlushRafRef.current);
