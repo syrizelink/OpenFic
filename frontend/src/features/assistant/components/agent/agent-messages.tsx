@@ -479,6 +479,40 @@ function DeferredTooltip({
   return <Tooltip content={content}>{children}</Tooltip>;
 }
 
+function useDeferredToolbarTooltips() {
+  const [tooltipsActive, setTooltipsActive] = useState(false);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const pendingRestoreFocusIndexRef = useRef<number | null>(null);
+
+  // Only activate Radix Tooltip on pointer hover, and preserve focus if a button was already focused.
+  const activateTooltips = useCallback(() => {
+    const container = toolbarRef.current;
+    if (
+      container &&
+      document.activeElement instanceof HTMLElement &&
+      container.contains(document.activeElement)
+    ) {
+      const buttons = Array.from(container.querySelectorAll<HTMLElement>("button"));
+      const activeIndex = buttons.indexOf(document.activeElement);
+      pendingRestoreFocusIndexRef.current = activeIndex >= 0 ? activeIndex : null;
+    } else {
+      pendingRestoreFocusIndexRef.current = null;
+    }
+    setTooltipsActive(true);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!tooltipsActive) return;
+    const focusIndex = pendingRestoreFocusIndexRef.current;
+    pendingRestoreFocusIndexRef.current = null;
+    if (focusIndex === null) return;
+    const buttons = toolbarRef.current?.querySelectorAll<HTMLElement>("button");
+    buttons?.[focusIndex]?.focus({ preventScroll: true });
+  }, [tooltipsActive]);
+
+  return { toolbarRef, tooltipsActive, activateTooltips };
+}
+
 const AgentRoundToolbar = memo(function AgentRoundToolbar({
   target,
   isCopied,
@@ -498,13 +532,12 @@ const AgentRoundToolbar = memo(function AgentRoundToolbar({
   onCopy: () => void;
   onFork: () => void;
 }) {
-  const [tooltipsActive, setTooltipsActive] = useState(false);
-  // Only activate Radix Tooltip on pointer hover so keyboard Tab never remounts focused buttons.
-  const activateTooltips = useCallback(() => setTooltipsActive(true), []);
+  const { toolbarRef, tooltipsActive, activateTooltips } = useDeferredToolbarTooltips();
   const timestampText = formatAgentToolbarTimestamp(target.timestamp);
 
   return (
     <div
+      ref={toolbarRef}
       className="agent-message-round-toolbar agent-message-block-toolbar"
       data-align="left"
       onPointerEnter={tooltipsActive ? undefined : activateTooltips}
@@ -573,13 +606,12 @@ const AgentUserToolbar = memo(function AgentUserToolbar({
   onCopy: () => void;
   onRollback: () => void;
 }) {
-  const [tooltipsActive, setTooltipsActive] = useState(false);
-  // Only activate Radix Tooltip on pointer hover so keyboard Tab never remounts focused buttons.
-  const activateTooltips = useCallback(() => setTooltipsActive(true), []);
+  const { toolbarRef, tooltipsActive, activateTooltips } = useDeferredToolbarTooltips();
   const timestampText = formatAgentToolbarTimestamp(timestamp);
 
   return (
     <div
+      ref={toolbarRef}
       className="agent-message-block-toolbar"
       data-align="right"
       data-visible={isCheckingThisRollback ? "true" : undefined}
@@ -1650,6 +1682,7 @@ export const AgentMessages = memo(function AgentMessages({
     activeNavigationStore.clamp(navigationItems.length);
   }, [activeNavigationStore, navigationItems.length]);
 
+  const syncActiveNavigationItemRef = useRef<() => void>(() => {});
   const hasVisibleMessageBlocks = visibleMessageBlocks.length > 0;
   useEffect(() => {
     const container = getScrollContainer();
@@ -1669,6 +1702,7 @@ export const AgentMessages = memo(function AgentMessages({
         getActiveMessageNavigationIndex(navigationBlockIndices, firstVisibleBlockIndex),
       );
     };
+    syncActiveNavigationItemRef.current = syncActiveNavigationItem;
 
     const intersectionObserver = new IntersectionObserver(
       (entries) => {
@@ -1741,6 +1775,7 @@ export const AgentMessages = memo(function AgentMessages({
     mutationObserver.observe(observedListTarget, { childList: true });
 
     return () => {
+      syncActiveNavigationItemRef.current = () => {};
       mutationObserver.disconnect();
       intersectionObserver.disconnect();
     };
@@ -1752,6 +1787,12 @@ export const AgentMessages = memo(function AgentMessages({
     navigationBlockIndices,
     scrollParent,
   ]);
+
+  useEffect(() => {
+    if (!isHistoryCommitting) {
+      syncActiveNavigationItemRef.current();
+    }
+  }, [isHistoryCommitting]);
 
   const toggleNodeCollapsed = useCallback((nodeId: string) => {
     setCollapsedNodeIds((current) => {
@@ -2180,7 +2221,9 @@ export const AgentMessages = memo(function AgentMessages({
       checkingRollbackMessageId,
       collapsedNodeIds,
       copiedActionId,
+      copyText,
       displayItemsByBlock,
+      handleRequestRollback,
       isRollbacking,
       isRunning,
       onAbortRetry,
@@ -2189,6 +2232,8 @@ export const AgentMessages = memo(function AgentMessages({
       onOpenMentionChapter,
       processDisplayMode,
       roundProcesses,
+      t,
+      toggleNodeCollapsed,
       toolbarTargetByAnchorId,
     ],
   );

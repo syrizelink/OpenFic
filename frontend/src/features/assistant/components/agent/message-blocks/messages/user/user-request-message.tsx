@@ -65,6 +65,10 @@ export const UserRequestMessage = memo(function UserRequestMessage({
     });
   }, []);
 
+  const isClamped =
+    measurements !== null && measurements.contentHeight > measurements.previewHeight;
+  const canToggle = isClamped || isExpanded;
+
   useEffect(() => {
     const text = textRef.current;
     if (!text) return;
@@ -74,11 +78,7 @@ export const UserRequestMessage = memo(function UserRequestMessage({
     return () => {
       resizeObserver.disconnect();
     };
-  }, [message.content, updateMeasurements]);
-
-  const isClamped =
-    measurements !== null && measurements.contentHeight > measurements.previewHeight;
-  const canToggle = isClamped || isExpanded;
+  }, [canToggle, message.content, updateMeasurements]);
   const showCollapsedMask = isClamped && !isExpanded;
   const showExpandArrow = showCollapsedMask && isPointerInside && !suppressCollapsedOverlay;
   const targetHeight = measurements
