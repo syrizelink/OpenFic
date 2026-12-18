@@ -1,6 +1,7 @@
 import { cjk } from "@streamdown/cjk";
 import { createMathPlugin } from "@streamdown/math";
 import { mermaid } from "@streamdown/mermaid";
+import { memo } from "react";
 import {
   Streamdown,
   type AnimateOptions,
@@ -40,7 +41,7 @@ const STREAMDOWN_PLUGINS: PluginConfig = {
   mermaid,
 };
 
-const STREAMDOWN_CONTROLS = {
+const STREAMDOWN_CONTROLS_BASE = {
   code: false,
   table: false,
   mermaid: {
@@ -51,12 +52,22 @@ const STREAMDOWN_CONTROLS = {
   },
 };
 
+const STREAMDOWN_CONTROLS_WITH_IMAGE = {
+  ...STREAMDOWN_CONTROLS_BASE,
+  image: true,
+};
+
+const STREAMDOWN_CONTROLS_NO_IMAGE = {
+  ...STREAMDOWN_CONTROLS_BASE,
+  image: false,
+};
+
 const STREAMDOWN_LINK_SAFETY: LinkSafetyConfig = {
   enabled: true,
   renderModal: (props) => <ExternalLinkSafetyDialog {...props} />,
 };
 
-export function StreamingMarkdown({
+export const StreamingMarkdown = memo(function StreamingMarkdown({
   content,
   isStreaming = false,
   className,
@@ -67,15 +78,15 @@ export function StreamingMarkdown({
 
   return (
     <Streamdown
-      animated={STREAMING_ANIMATION}
+      animated={isStreaming ? STREAMING_ANIMATION : false}
       className={markdownClassName}
-      controls={{ ...STREAMDOWN_CONTROLS, image: showImageDownload }}
+      controls={showImageDownload ? STREAMDOWN_CONTROLS_WITH_IMAGE : STREAMDOWN_CONTROLS_NO_IMAGE}
       data-streaming={isStreaming ? "true" : undefined}
       isAnimating={isStreaming}
       lineNumbers
       linkSafety={STREAMDOWN_LINK_SAFETY}
-      mode="streaming"
-      parseIncompleteMarkdown
+      mode={isStreaming ? "streaming" : "static"}
+      parseIncompleteMarkdown={isStreaming}
       plugins={STREAMDOWN_PLUGINS}
       remarkPlugins={STREAMDOWN_REMARK_PLUGINS}
       urlTransform={urlTransform}
@@ -83,4 +94,4 @@ export function StreamingMarkdown({
       {content}
     </Streamdown>
   );
-}
+});

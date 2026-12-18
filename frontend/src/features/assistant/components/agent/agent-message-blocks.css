@@ -163,6 +163,10 @@
   overflow: hidden;
 }
 
+.agent-user-message-content-viewport[data-unmeasured-clamped="true"] {
+  max-height: 5.4em;
+}
+
 .agent-user-message-expand-overlay {
   position: absolute;
   right: 0;

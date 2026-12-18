@@ -16,6 +16,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentPropsWithRef,
   type ReactNode,
 } from "react";
@@ -36,6 +37,7 @@ import { AgentMessageNavigation } from "./agent-message-navigation";
 import {
   buildAgentMessageNavigationItems,
   getActiveMessageNavigationIndex,
+  type AgentMessageNavigationItem,
 } from "./agent-message-navigation-utils";
 import { AgentMessageRenderer } from "./agent-message-renderer";
 import {
@@ -57,7 +59,7 @@ import {
   type AgentDisplayItemPlacement,
   type AgentRoundToolbarTarget,
 } from "./display/agent-message-blocks";
-import type { AgentMessageBlock } from "./display/agent-message-blocks";
+import type { AgentMessageBlock, AgentRoundProcess } from "./display/agent-message-blocks";
 
 import "./agent-message-blocks.css";
 
@@ -72,6 +74,11 @@ import {
   ProcessMessage,
   ProcessMessageHeader,
 } from "./message-blocks/blocks/process/process-message";
+import {
+  createDisclosureStore,
+  useDisclosureItem,
+  type DisclosureStore,
+} from "./message-blocks/shared/message-disclosure";
 import {
   MessageBlockContent,
   MessageBlockShell,
@@ -107,17 +114,33 @@ function estimateAgentBlockHeight(
   return 120 + block.messages.length * 90 + changeSummaryHeight;
 }
 
-function getTimestampParts(timestamp: number, timeZone?: string): Record<string, string> {
-  const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    hourCycle: "h23",
-  });
+const RESOLVED_TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const timestampFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const formattedTimestampCache = new Map<string, string>();
+
+function getTimestampFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = timestampFormatterCache.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+      hourCycle: "h23",
+    });
+    timestampFormatterCache.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
+function getTimestampParts(
+  timestamp: number,
+  timeZone = RESOLVED_TIME_ZONE,
+): Record<string, string> {
+  const formatter = getTimestampFormatter(timeZone);
   return formatter
     .formatToParts(new Date(timestamp))
     .reduce<Record<string, string>>((result, part) => {
@@ -128,17 +151,26 @@ function getTimestampParts(timestamp: number, timeZone?: string): Record<string,
 
 function formatAgentToolbarTimestamp(timestamp?: number, now = Date.now()): string {
   if (typeof timestamp !== "number" || !Number.isFinite(timestamp)) return "";
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timeZone = RESOLVED_TIME_ZONE;
+  const currentDayBucket = Math.floor(now / 60_000);
+  const minuteBucket = Math.floor(timestamp / 60_000);
+  const cacheKey = `${timeZone}:${currentDayBucket}:${minuteBucket}`;
+  const cached = formattedTimestampCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
   const value = getTimestampParts(timestamp, timeZone);
   const current = getTimestampParts(now, timeZone);
   const hourMinute = `${value.hour}:${value.minute}`;
+  let formatted = `${value.year}-${value.month}-${value.day} ${hourMinute}`;
   if (value.year === current.year && value.month === current.month && value.day === current.day) {
-    return hourMinute;
+    formatted = hourMinute;
+  } else if (value.year === current.year) {
+    formatted = `${value.month}-${value.day} ${hourMinute}`;
   }
-  if (value.year === current.year) {
-    return `${value.month}-${value.day} ${hourMinute}`;
-  }
-  return `${value.year}-${value.month}-${value.day} ${hourMinute}`;
+
+  if (formattedTimestampCache.size > 500) formattedTimestampCache.clear();
+  formattedTimestampCache.set(cacheKey, formatted);
+  return formatted;
 }
 
 interface AgentMessagesProps {
@@ -295,6 +327,143 @@ const AgentBlockContent = memo(
     prev.onOpenMentionChapter === next.onOpenMentionChapter &&
     prev.onAbortRetry === next.onAbortRetry,
 );
+
+interface AgentTurnProcessCardProps {
+  process: AgentRoundProcess;
+  processDisclosureStore: DisclosureStore;
+  roundBlocks: AgentMessageBlock[];
+  blockIndex: number;
+  finalMessageId?: string;
+  renderRoundMember: (
+    member: AgentMessageBlock,
+    blockIndex: number,
+    isProcessCollapsed: boolean,
+    excludedMessageId?: string,
+  ) => ReactNode;
+}
+
+const AgentTurnProcessCard = memo(function AgentTurnProcessCard({
+  process,
+  processDisclosureStore,
+  roundBlocks,
+  blockIndex,
+  finalMessageId,
+  renderRoundMember,
+}: AgentTurnProcessCardProps) {
+  const { t } = useTranslation();
+  const { isExpanded, toggleExpanded } = useDisclosureItem(processDisclosureStore, process.id);
+  const isProcessCollapsed = Boolean(process.canCollapse && !isExpanded);
+
+  return (
+    <MessageBlockShell
+      className="agent-process-card agent-turn-process-card"
+      expandable={process.canCollapse}
+      flush
+    >
+      {process.canCollapse ? (
+        <ProcessMessageHeader
+          key="turn-process-header"
+          title={getTurnProcessTitle(process.elapsedMs, t)}
+          showIcon={false}
+          expanded={!isProcessCollapsed}
+          label={
+            isProcessCollapsed
+              ? t("assistant.expandTurnProcess")
+              : t("assistant.collapseTurnProcess")
+          }
+          onToggle={toggleExpanded}
+        />
+      ) : null}
+      <MessageBlockContent
+        key="turn-process-content"
+        marginTop={process.canCollapse ? 16 : 0}
+        motionKey={`turn:${process.id}`}
+        visible={!isProcessCollapsed}
+      >
+        <Flex
+          direction="column"
+          gap="2"
+        >
+          {roundBlocks.map((member) => (
+            <Fragment key={member.id}>
+              {renderRoundMember(member, blockIndex, isProcessCollapsed, finalMessageId)}
+            </Fragment>
+          ))}
+        </Flex>
+      </MessageBlockContent>
+    </MessageBlockShell>
+  );
+});
+
+interface ActiveNavigationStore {
+  getIndex: () => number;
+  setIndex: (nextIndex: number) => void;
+  clamp: (itemCount: number) => void;
+  subscribe: (listener: () => void) => () => void;
+}
+
+function createActiveNavigationStore(): ActiveNavigationStore {
+  let index = 0;
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+  return {
+    getIndex: () => index,
+    setIndex: (nextIndex) => {
+      if (index === nextIndex) return;
+      index = nextIndex;
+      notify();
+    },
+    clamp: (itemCount) => {
+      const nextIndex = itemCount === 0 ? 0 : Math.min(index, itemCount - 1);
+      if (index === nextIndex) return;
+      index = nextIndex;
+      notify();
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+const AgentNavigationSection = memo(function AgentNavigationSection({
+  items,
+  store,
+  onNavigate,
+}: {
+  items: readonly AgentMessageNavigationItem[];
+  store: ActiveNavigationStore;
+  onNavigate: (blockIndex: number) => void;
+}) {
+  const activeIndex = useSyncExternalStore(store.subscribe, store.getIndex, store.getIndex);
+  return (
+    <AgentMessageNavigation
+      items={items}
+      activeIndex={activeIndex}
+      onNavigate={onNavigate}
+    />
+  );
+});
+
+const VIRTUOSO_INITIAL_TOP_MOST_ITEM_INDEX = { index: "LAST", align: "end" } as const;
+
+const AgentVirtuosoRow = memo(function AgentVirtuosoRow({
+  block,
+  blockIndex,
+  renderRow,
+}: {
+  block: AgentMessageBlock;
+  blockIndex: number;
+  renderRow: (block: AgentMessageBlock, blockIndex: number) => ReactNode;
+}) {
+  return renderRow(block, blockIndex);
+});
 
 interface AgentMessagesFooterContext {
   statusMessage: string;
@@ -511,7 +680,7 @@ export const AgentMessages = memo(function AgentMessages({
   const { t } = useTranslation();
   const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: fetchSettings });
   const processDisplayMode = settings?.agentProcessDisplayMode ?? "standard";
-  const [expandedProcessIds, setExpandedProcessIds] = useState<Set<string>>(() => new Set());
+  const [processDisclosureStore] = useState(() => createDisclosureStore());
   const contentRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const virtuosoRef = useRef<VirtuosoHandle | null>(null);
@@ -706,7 +875,7 @@ export const AgentMessages = memo(function AgentMessages({
   const rollbackPreviewRequestRef = useRef(0);
   const [pendingForkTarget, setPendingForkTarget] = useState<AgentRoundToolbarTarget | null>(null);
   const [collapsedNodeIds, setCollapsedNodeIds] = useState<Set<string>>(() => new Set());
-  const [activeNavigationIndex, setActiveNavigationIndex] = useState(0);
+  const [activeNavigationStore] = useState(() => createActiveNavigationStore());
   const streamFollowSignal = getStreamingFollowSignal(messages);
   const runningStatus = useMemo(() => getAgentRunningStatus(messages), [messages]);
   const roundStartedAt = useMemo(() => getCurrentRoundStartedAt(messages), [messages]);
@@ -767,6 +936,7 @@ export const AgentMessages = memo(function AgentMessages({
       scrollContainerRef.current ?? contentRef.current?.closest(".ai-sidebar-messages");
     if (!(container instanceof HTMLElement)) return;
 
+    let scrollAtBottomRafId: number | null = null;
     const handleScroll = () => {
       if (isHistoryCommittingRef.current) {
         syncHistoryPresentation();
@@ -780,17 +950,27 @@ export const AgentMessages = memo(function AgentMessages({
           captureHistoryAnchor();
         });
       }
-      if (container.scrollTop > 200) historyTopArmedRef.current = true;
-      if (container.scrollTop <= 200 && historyTopArmedRef.current) handleLoadEarlier();
-      const nextViewport = {
-        scrollHeight: container.scrollHeight,
-        scrollTop: container.scrollTop,
-        clientHeight: container.clientHeight,
-      };
-      const atBottom = shouldFollowBottomRef.current && shouldFollowBottom(nextViewport);
-      if (isAtBottomRef.current !== atBottom) {
-        isAtBottomRef.current = atBottom;
-        onAtBottomChange?.(atBottom);
+      if (onLoadEarlier && messagesHasMore) {
+        const currentScrollTop = container.scrollTop;
+        if (currentScrollTop > 200) historyTopArmedRef.current = true;
+        if (currentScrollTop <= 200 && historyTopArmedRef.current) handleLoadEarlier();
+      }
+      if (!shouldFollowBottomRef.current && !isAtBottomRef.current) return;
+      if (scrollAtBottomRafId === null) {
+        scrollAtBottomRafId = window.requestAnimationFrame(() => {
+          scrollAtBottomRafId = null;
+          if (!shouldFollowBottomRef.current && !isAtBottomRef.current) return;
+          const nextViewport = {
+            scrollHeight: container.scrollHeight,
+            scrollTop: container.scrollTop,
+            clientHeight: container.clientHeight,
+          };
+          const atBottom = shouldFollowBottomRef.current && shouldFollowBottom(nextViewport);
+          if (isAtBottomRef.current !== atBottom) {
+            isAtBottomRef.current = atBottom;
+            onAtBottomChange?.(atBottom);
+          }
+        });
       }
     };
 
@@ -887,6 +1067,10 @@ export const AgentMessages = memo(function AgentMessages({
     container.addEventListener("pointerdown", handleScrollbarPointerDown);
     container.addEventListener("keydown", handleScrollKeyDown);
     return () => {
+      if (scrollAtBottomRafId !== null) {
+        window.cancelAnimationFrame(scrollAtBottomRafId);
+        scrollAtBottomRafId = null;
+      }
       if (restoreScrollRafRef.current !== null) {
         window.cancelAnimationFrame(restoreScrollRafRef.current);
         restoreScrollRafRef.current = null;
@@ -907,6 +1091,8 @@ export const AgentMessages = memo(function AgentMessages({
     captureHistoryAnchor,
     handleLoadEarlier,
     isLoadingEarlier,
+    messagesHasMore,
+    onLoadEarlier,
     cancelFollowBottom,
   ]);
 
@@ -1289,18 +1475,16 @@ export const AgentMessages = memo(function AgentMessages({
   );
 
   useEffect(() => {
-    setActiveNavigationIndex((current) => {
-      if (navigationItems.length === 0) return 0;
-      return Math.min(current, navigationItems.length - 1);
-    });
-  }, [navigationItems.length]);
+    activeNavigationStore.clamp(navigationItems.length);
+  }, [activeNavigationStore, navigationItems.length]);
 
   useEffect(() => {
     const container = getScrollContainer();
     if (!(container instanceof HTMLElement)) return;
 
+    let navRafId: number | null = null;
     const updateActiveNavigationItem = () => {
-      if (navigationBlockIndices.length === 0) return;
+      if (navigationBlockIndices.length === 0 || isHistoryCommittingRef.current) return;
       const containerTop = container.getBoundingClientRect().top;
       const renderedBlocks = contentRef.current?.querySelectorAll<HTMLElement>(
         "[data-message-block-index]",
@@ -1322,15 +1506,27 @@ export const AgentMessages = memo(function AgentMessages({
         navigationBlockIndices,
         firstVisibleBlockIndex,
       );
-      setActiveNavigationIndex((current) =>
-        current === nextActiveIndex ? current : nextActiveIndex,
-      );
+      activeNavigationStore.setIndex(nextActiveIndex);
+    };
+
+    const scheduleNavigationUpdate = () => {
+      if (navRafId !== null) return;
+      navRafId = window.requestAnimationFrame(() => {
+        navRafId = null;
+        updateActiveNavigationItem();
+      });
     };
 
     updateActiveNavigationItem();
-    container.addEventListener("scroll", updateActiveNavigationItem, { passive: true });
-    return () => container.removeEventListener("scroll", updateActiveNavigationItem);
-  }, [getScrollContainer, navigationBlockIndices, visibleMessageBlocks]);
+    container.addEventListener("scroll", scheduleNavigationUpdate, { passive: true });
+    return () => {
+      if (navRafId !== null) {
+        window.cancelAnimationFrame(navRafId);
+        navRafId = null;
+      }
+      container.removeEventListener("scroll", scheduleNavigationUpdate);
+    };
+  }, [activeNavigationStore, getScrollContainer, navigationBlockIndices, visibleMessageBlocks]);
 
   const toggleNodeCollapsed = useCallback((nodeId: string) => {
     setCollapsedNodeIds((current) => {
@@ -1521,11 +1717,12 @@ export const AgentMessages = memo(function AgentMessages({
     blockIndex: number,
     isRoundMember = false,
     excludedMessageId?: string,
+    isParentProcessCollapsed = false,
   ): ReactNode => {
     const toolbarTarget = isRoundMember ? undefined : toolbarTargetByAnchorId.get(block.id);
     const changeSummary = isRoundMember ? undefined : changeSummaryByAnchorId.get(block.id);
     const process = block.agentRoundId ? roundProcesses.get(block.agentRoundId) : undefined;
-    const isProcessCollapsed = Boolean(process?.canCollapse && !expandedProcessIds.has(process.id));
+    const isProcessCollapsed = isRoundMember ? isParentProcessCollapsed : false;
     const displayItemPlacements = displayItemsByBlock.get(block.id);
     const hasRenderableDisplayItems =
       displayItemPlacements?.some(({ item }) => {
@@ -1682,56 +1879,16 @@ export const AgentMessages = memo(function AgentMessages({
         >
           {block.roundContent && process ? (
             <>
-              <MessageBlockShell
-                className="agent-process-card agent-turn-process-card"
-                expandable={process.canCollapse}
-                flush
-              >
-                {process.canCollapse ? (
-                  <ProcessMessageHeader
-                    key="turn-process-header"
-                    title={getTurnProcessTitle(process.elapsedMs, t)}
-                    showIcon={false}
-                    expanded={!isProcessCollapsed}
-                    label={
-                      isProcessCollapsed
-                        ? t("assistant.expandTurnProcess")
-                        : t("assistant.collapseTurnProcess")
-                    }
-                    onToggle={() =>
-                      setExpandedProcessIds((current) => {
-                        const next = new Set(current);
-                        if (next.has(process.id)) next.delete(process.id);
-                        else next.add(process.id);
-                        return next;
-                      })
-                    }
-                  />
-                ) : null}
-                <MessageBlockContent
-                  key="turn-process-content"
-                  keepMounted
-                  marginTop={process.canCollapse ? 16 : 0}
-                  motionKey={`turn:${process.id}`}
-                  visible={!isProcessCollapsed}
-                >
-                  <Flex
-                    direction="column"
-                    gap="2"
-                  >
-                    {block.roundContent.blocks.map((member) => (
-                      <Fragment key={member.id}>
-                        {renderBlock(
-                          member,
-                          blockIndex,
-                          true,
-                          block.roundContent?.finalMessage?.id,
-                        )}
-                      </Fragment>
-                    ))}
-                  </Flex>
-                </MessageBlockContent>
-              </MessageBlockShell>
+              <AgentTurnProcessCard
+                process={process}
+                processDisclosureStore={processDisclosureStore}
+                roundBlocks={block.roundContent.blocks}
+                blockIndex={blockIndex}
+                finalMessageId={block.roundContent.finalMessage?.id}
+                renderRoundMember={(member, memberBlockIndex, memberCollapsed, excludedId) =>
+                  renderBlock(member, memberBlockIndex, true, excludedId, memberCollapsed)
+                }
+              />
               {block.roundContent.finalMessage ? (
                 <Box data-scroll-message-ids={JSON.stringify([block.roundContent.finalMessage.id])}>
                   <AgentMessageRenderer
@@ -1792,11 +1949,11 @@ export const AgentMessages = memo(function AgentMessages({
           changeSummaryByAnchorId.has(block.id),
           Boolean(
             block.agentRoundId &&
-            expandedProcessIds.has(roundProcesses.get(block.agentRoundId)?.id ?? ""),
+            processDisclosureStore.isExpanded(roundProcesses.get(block.agentRoundId)?.id ?? ""),
           ),
         ),
       ),
-    [changeSummaryByAnchorId, visibleMessageBlocks, expandedProcessIds, roundProcesses],
+    [changeSummaryByAnchorId, visibleMessageBlocks, processDisclosureStore, roundProcesses],
   );
   const prependViewportBuffer =
     hasPendingHistoryPrepend && historyAnchorRef.current
@@ -1848,6 +2005,56 @@ export const AgentMessages = memo(function AgentMessages({
     ],
   );
 
+  const virtuosoIncreaseViewportBy = useMemo(
+    () => ({
+      top: isHistoryCommitting ? prependViewportBuffer : 600,
+      bottom: prependViewportBuffer,
+    }),
+    [isHistoryCommitting, prependViewportBuffer],
+  );
+  const virtuosoComponents = useMemo(
+    () => ({
+      List: AgentMessagesList,
+      Footer: AgentMessagesFooter,
+    }),
+    [],
+  );
+
+  const renderTopLevelBlock = useCallback(
+    (block: AgentMessageBlock, blockIndex: number) => renderBlock(block, blockIndex),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- recreated only when AgentMessages commits
+    [
+      changeSummaryByAnchorId,
+      checkingRollbackMessageId,
+      collapsedNodeIds,
+      copiedActionId,
+      displayItemsByBlock,
+      isRollbacking,
+      isRunning,
+      onAbortRetry,
+      onFork,
+      onOpenChanges,
+      onOpenMentionChapter,
+      processDisplayMode,
+      roundProcesses,
+      toolbarTargetByAnchorId,
+    ],
+  );
+  const virtuosoComputeItemKey = useCallback(
+    (_index: number, block: AgentMessageBlock) => block.id,
+    [],
+  );
+  const virtuosoItemContent = useCallback(
+    (index: number, block: AgentMessageBlock) => (
+      <AgentVirtuosoRow
+        block={block}
+        blockIndex={index - firstItemIndex}
+        renderRow={renderTopLevelBlock}
+      />
+    ),
+    [firstItemIndex, renderTopLevelBlock],
+  );
+
   return (
     <Box
       className="agent-messages-root"
@@ -1856,9 +2063,9 @@ export const AgentMessages = memo(function AgentMessages({
       aria-busy={isHistoryCommitting}
     >
       <AgentMessagesHistoryStatus context={footerContext} />
-      <AgentMessageNavigation
+      <AgentNavigationSection
         items={navigationItems}
-        activeIndex={activeNavigationIndex}
+        store={activeNavigationStore}
         onNavigate={navigateToMessage}
       />
       <Box
@@ -1874,19 +2081,13 @@ export const AgentMessages = memo(function AgentMessages({
             firstItemIndex={firstItemIndex}
             heightEstimates={heightEstimates}
             itemSize={measureHistoryItem}
-            initialTopMostItemIndex={{ index: "LAST", align: "end" }}
-            skipAnimationFrameInResizeObserver
-            computeItemKey={(_index, block) => block.id}
-            itemContent={(_index, block) => renderBlock(block, _index - firstItemIndex)}
-            increaseViewportBy={{
-              top: isHistoryCommitting ? prependViewportBuffer : 600,
-              bottom: prependViewportBuffer,
-            }}
+            initialTopMostItemIndex={VIRTUOSO_INITIAL_TOP_MOST_ITEM_INDEX}
+            skipAnimationFrameInResizeObserver={isHistoryCommitting}
+            computeItemKey={virtuosoComputeItemKey}
+            itemContent={virtuosoItemContent}
+            increaseViewportBy={virtuosoIncreaseViewportBy}
             context={footerContext}
-            components={{
-              List: AgentMessagesList,
-              Footer: AgentMessagesFooter,
-            }}
+            components={virtuosoComponents}
           />
         ) : null}
       </Box>
