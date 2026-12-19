@@ -1928,7 +1928,11 @@ class TestAgentAPI:
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
         assert data["session_id"] == session_id
-        assert data["state"] == {"agent_key": "build", "current_revision_id": None}
+        assert data["state"] == {
+            "agent_key": "build",
+            "model_record_id": target["model_id"],
+            "current_revision_id": None,
+        }
         assert data["is_running"] is True
         fake_registry.is_running.assert_awaited_once_with(session_id)
 
@@ -1962,7 +1966,88 @@ class TestAgentAPI:
             response = await client.get("/api/v1/agent/sessions/session-summary")
 
         assert response.status_code == status.HTTP_200_OK
-        assert response.json()["state"] == {"agent_key": "writer", "current_revision_id": None}
+        assert response.json()["state"] == {
+            "agent_key": "writer",
+            "current_revision_id": None,
+        }
+
+    async def test_get_session_state_exposes_model_record_id_and_reasoning_effort(
+        self,
+        client: AsyncClient,
+    ) -> None:
+        fake_checkpointer = SimpleNamespace(
+            aget_tuple=AsyncMock(
+                return_value=SimpleNamespace(
+                    checkpoint={
+                        "channel_values": {
+                            "agent_key": "writer",
+                            "model_config": {
+                                "model_record_id": "model-record-1",
+                                "reasoning_effort": "high",
+                                "model_id": "upstream-model",
+                                "api_key": "secret",
+                                "base_url": "https://example.com",
+                            },
+                        }
+                    },
+                    pending_writes=[],
+                )
+            )
+        )
+        fake_registry = SimpleNamespace(is_running=AsyncMock(return_value=False))
+
+        with patch(
+            "app.api.routers.agent_runtime.get_checkpointer",
+            new=AsyncMock(return_value=fake_checkpointer),
+        ), patch(
+            "app.api.routers.agent_runtime.get_agent_run_registry",
+            return_value=fake_registry,
+        ):
+            response = await client.get("/api/v1/agent/sessions/session-model-options")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["state"] == {
+            "agent_key": "writer",
+            "model_record_id": "model-record-1",
+            "reasoning_effort": "high",
+            "current_revision_id": None,
+        }
+
+    async def test_get_session_state_normalizes_off_and_ignores_invalid_reasoning_effort(
+        self,
+        client: AsyncClient,
+    ) -> None:
+        fake_registry = SimpleNamespace(is_running=AsyncMock(return_value=False))
+        for raw_effort, expected in (
+            ("off", {"agent_key": "build", "model_record_id": "m1", "reasoning_effort": "auto", "current_revision_id": None}),
+            ("invalid-value", {"agent_key": "build", "model_record_id": "m1", "current_revision_id": None}),
+        ):
+            fake_checkpointer = SimpleNamespace(
+                aget_tuple=AsyncMock(
+                    return_value=SimpleNamespace(
+                        checkpoint={
+                            "channel_values": {
+                                "agent_key": "build",
+                                "model_config": {
+                                    "model_record_id": "m1",
+                                    "reasoning_effort": raw_effort,
+                                },
+                            }
+                        },
+                        pending_writes=[],
+                    )
+                )
+            )
+            with patch(
+                "app.api.routers.agent_runtime.get_checkpointer",
+                new=AsyncMock(return_value=fake_checkpointer),
+            ), patch(
+                "app.api.routers.agent_runtime.get_agent_run_registry",
+                return_value=fake_registry,
+            ):
+                response = await client.get("/api/v1/agent/sessions/session-effort-edge")
+            assert response.status_code == status.HTTP_200_OK
+            assert response.json()["state"] == expected
 
     async def test_get_session_state_returns_pending_interrupts(
         self,
@@ -3420,7 +3505,11 @@ class TestAgentAPI:
         data = response.json()
         assert data["session_id"] == session_id
         assert data["is_running"] is False
-        assert data["state"] == {"agent_key": "build", "current_revision_id": None}
+        assert data["state"] == {
+            "agent_key": "build",
+            "model_record_id": target["model_id"],
+            "current_revision_id": None,
+        }
         assert session_id not in _SESSION_RUNNERS
 
     async def test_get_session_state_allows_deleted_model_without_runner(
@@ -3445,7 +3534,11 @@ class TestAgentAPI:
         response = await client.get(f"/api/v1/agent/sessions/{session_id}")
 
         assert response.status_code == status.HTTP_200_OK
-        assert response.json()["state"] == {"agent_key": "build", "current_revision_id": None}
+        assert response.json()["state"] == {
+            "agent_key": "build",
+            "model_record_id": target["model_id"],
+            "current_revision_id": None,
+        }
         assert session_id not in _SESSION_RUNNERS
 
     async def test_get_session_state_reads_legacy_model_config_without_record_id(
@@ -3508,7 +3601,11 @@ class TestAgentAPI:
         response = await client.get(f"/api/v1/agent/sessions/{session_id}")
 
         assert response.status_code == status.HTTP_200_OK
-        assert response.json()["state"] == {"agent_key": "build", "current_revision_id": None}
+        assert response.json()["state"] == {
+            "agent_key": "build",
+            "model_record_id": target["model_id"],
+            "current_revision_id": None,
+        }
 
     async def test_list_subagent_sessions_returns_only_active_state_rows(
         self,

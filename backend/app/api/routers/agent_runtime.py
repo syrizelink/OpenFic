@@ -96,7 +96,10 @@ from app.core.encryption import EncryptionService
 from app.core.errors import NotFoundError
 from app.core.ids import generate_id
 from app.models.services.openai_codex_service import OPENAI_CODEX_PROVIDER_TYPE
-from app.models.clients.model_params import normalize_reasoning_effort
+from app.models.clients.model_params import (
+    REASONING_EFFORT_VALUES,
+    normalize_reasoning_effort,
+)
 from app.models.repos import model_provider_repo, model_repo
 from app.models.services.model_provider_service import ModelProviderService
 from app.settings import settings
@@ -1551,6 +1554,17 @@ async def get_agent_session_state(
     agent_key = state_values.get("agent_key")
     if isinstance(agent_key, str) and agent_key:
         state_summary["agent_key"] = agent_key
+    model_config = state_values.get("model_config")
+    if isinstance(model_config, dict):
+        model_record_id = model_config.get("model_record_id")
+        if isinstance(model_record_id, str) and model_record_id:
+            state_summary["model_record_id"] = model_record_id
+        reasoning_effort = model_config.get("reasoning_effort")
+        if reasoning_effort == "off" or (
+            isinstance(reasoning_effort, str)
+            and reasoning_effort in REASONING_EFFORT_VALUES
+        ):
+            state_summary["reasoning_effort"] = normalize_reasoning_effort(reasoning_effort)
     revision_id = state_values.get("current_revision_id")
     state_summary["current_revision_id"] = revision_id if isinstance(revision_id, str) and revision_id else None
     is_cancelled = await _is_agent_session_cancelled(session, session_id)
