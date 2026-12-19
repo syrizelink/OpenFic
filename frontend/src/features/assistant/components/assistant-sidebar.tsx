@@ -420,6 +420,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
     const [currentTaskTitle, setCurrentTaskTitle] = useState<string>("");
     const [currentTaskId, setCurrentTaskId] = useState<string | null>(null);
     const currentTaskIdRef = useRef<string | null>(null);
+    const taskRenameSeqRef = useRef<Map<string, number>>(new Map());
     useLayoutEffect(() => {
       currentTaskIdRef.current = currentTaskId;
     }, [currentTaskId]);
@@ -1269,6 +1270,8 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
 
     const handleRenameTask = useCallback(
       async (taskId: string, title: string) => {
+        const nextSeq = (taskRenameSeqRef.current.get(taskId) ?? 0) + 1;
+        taskRenameSeqRef.current.set(taskId, nextSeq);
         await updateTaskMutation.mutateAsync({
           taskId,
           data: { title },
@@ -1288,7 +1291,12 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         }
         setIsSavingTaskTitle(true);
         try {
-          await handleRenameTask(submittedTaskId, trimmedTitle);
+          const renamePromise = handleRenameTask(submittedTaskId, trimmedTitle);
+          const submittedRenameSeq = taskRenameSeqRef.current.get(submittedTaskId);
+          await renamePromise;
+          if (taskRenameSeqRef.current.get(submittedTaskId) !== submittedRenameSeq) {
+            return;
+          }
           if (taskLoadGenerationRef.current === submittedGeneration) {
             handleAgentTaskTitleUpdated(submittedTaskId, trimmedTitle);
           } else {
