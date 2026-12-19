@@ -4964,3 +4964,104 @@ class TestAgentAPI:
         resolve_model_config.assert_awaited_once_with(session, "model-fork", "high")
         fork_task = await session.get(Task, data["task_id"])
         assert fork_task is not None
+        assert data["forked_from_task_id"] == "task-fork-source"
+        assert data["forked_from_task_title"] == "Source Task"
+
+    async def test_fork_session_accepts_custom_title_and_resolves_source_task(
+        self,
+        client: AsyncClient,
+        session,
+    ) -> None:
+        session.add(Project(id="proj-fork-custom", title="自定义分叉项目"))
+        await session.flush()
+        session.add(
+            Task(
+                id="task-fork-custom-source",
+                project_id="proj-fork-custom",
+                title="第三章讨论",
+                mode="agent",
+                agent_session_id="sess-fork-custom-source",
+            )
+        )
+        await session.commit()
+
+        user_message = await message_repo.insert_message(
+            session,
+            session_id="sess-fork-custom-source",
+            task_id="task-fork-custom-source",
+            project_id="proj-fork-custom",
+            role="user",
+            status="sent",
+            content="第一轮",
+        )
+        revision = await begin_user_revision(
+            session,
+            project_id="proj-fork-custom",
+            task_id="task-fork-custom-source",
+            agent_session_id="sess-fork-custom-source",
+            user_message_id=user_message.id,
+            user_message_seq=user_message.seq,
+            message="用户消息: 第一轮",
+            pre_run_checkpoint_id="cp-before-custom",
+            graph_thread_id="sess-fork-custom-source",
+        )
+        await message_repo.insert_message(
+            session,
+            session_id="sess-fork-custom-source",
+            task_id="task-fork-custom-source",
+            project_id="proj-fork-custom",
+            role="assistant",
+            status="complete",
+            content="第一轮回复",
+        )
+        await session.commit()
+
+        with patch(
+            "app.api.routers.agent_runtime._resolve_model_config",
+            AsyncMock(return_value={"max_context_tokens": 128000}),
+        ), patch(
+            "app.agent_runtime.runner.session_runner.SessionRunner.materialize_state",
+            AsyncMock(return_value="fork-custom-cp"),
+        ):
+            response = await client.post(
+                "/api/v1/agent/sessions/sess-fork-custom-source/fork",
+                json={
+                    "source_revision_id": revision.id,
+                    "model_id": "model-fork",
+                    "title": "第三章讨论（备选走向）",
+                },
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        fork_data = response.json()
+        assert fork_data["task_title"] == "第三章讨论（备选走向）"
+        assert fork_data["forked_from_task_id"] == "task-fork-custom-source"
+        assert fork_data["forked_from_task_title"] == "第三章讨论"
+
+        # Renaming the source task updates the live source title on GET /tasks/{id}.
+        rename_resp = await client.patch(
+            "/api/v1/tasks/task-fork-custom-source",
+            json={"title": "第三章最终讨论"},
+        )
+        assert rename_resp.status_code == status.HTTP_200_OK
+
+        task_resp = await client.get(f"/api/v1/tasks/{fork_data['task_id']}")
+        assert task_resp.status_code == status.HTTP_200_OK
+        task_data = task_resp.json()
+        assert task_data["title"] == "第三章讨论（备选走向）"
+        assert task_data["forked_from_task_id"] == "task-fork-custom-source"
+        assert task_data["forked_from_task_title"] == "第三章最终讨论"
+
+        # Deleting the source task clears the jump target ID while keeping the fallback title.
+        with patch(
+            "app.api.routers.tasks.delete_checkpoints_for_thread",
+            new=AsyncMock(return_value=0),
+        ):
+            delete_resp = await client.delete("/api/v1/tasks/task-fork-custom-source")
+        assert delete_resp.status_code == status.HTTP_204_NO_CONTENT
+
+        task_after_delete = await client.get(f"/api/v1/tasks/{fork_data['task_id']}")
+        assert task_after_delete.status_code == status.HTTP_200_OK
+        after_data = task_after_delete.json()
+        assert after_data["forked_from_task_id"] is None
+        assert after_data["forked_from_task_title"] == "第三章讨论"

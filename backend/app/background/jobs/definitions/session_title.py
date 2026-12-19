@@ -5,6 +5,8 @@ from datetime import UTC, datetime
 
 from loguru import logger
 from pydantic import BaseModel, Field
+from sqlalchemy import update
+from sqlmodel import col
 
 from app.audit import AuditContext
 from app.background.events.types import EVENT_TASK_TITLE_UPDATED
@@ -15,12 +17,14 @@ from app.background.llm.resolver import BackgroundModelUnavailableError, resolve
 from app.background.runtime.context import JobContext
 from app.agent_runtime.context.helpers.canonical_mentions import compile_canonical_mentions
 from app.memory.prompt_chain_runner import ChatRuntime, build_chat_messages
+from app.storage.models.task import Task
 from app.storage.repos import task_repo
 
 
 class SessionTitleInput(BaseModel):
     task_id: str
     seed_message: str = Field(min_length=1)
+    expected_title: str | None = None
 
 
 class SessionTitleContext(BaseModel):
@@ -132,9 +136,29 @@ async def handle_session_title(context: JobContext) -> dict[str, str] | None:
             )
             return None
 
-        task.title = title
-        task.updated_at = datetime.now(UTC)
-        await task_repo.update_task(session, task)
+        updated_at = datetime.now(UTC)
+        if payload.expected_title is not None:
+            update_result = await session.execute(
+                update(Task)
+                .where(
+                    col(Task.id) == payload.task_id,
+                    col(Task.title) == payload.expected_title,
+                )
+                .values(title=title, updated_at=updated_at)
+            )
+            if int(getattr(update_result, "rowcount", 0) or 0) == 0:
+                await job_service.mark_skipped(
+                    session,
+                    context.publisher,
+                    job,
+                    reason="会话标题已被修改，跳过自动命名",
+                )
+                return None
+            await session.refresh(task)
+        else:
+            task.title = title
+            task.updated_at = updated_at
+            await task_repo.update_task(session, task)
         await job_service.append_event(
             session,
             context.publisher,

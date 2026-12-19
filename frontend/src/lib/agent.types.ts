@@ -326,6 +326,8 @@ export interface AgentForkResponse {
   task_title: string;
   task_created_at: string;
   task_updated_at: string;
+  forked_from_task_id?: string | null;
+  forked_from_task_title?: string | null;
 }
 
 export interface AgentSessionStateResponse {

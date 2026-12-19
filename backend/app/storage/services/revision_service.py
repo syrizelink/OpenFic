@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy import Select, and_, delete, or_, select
+from sqlalchemy import Select, and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
 
@@ -111,6 +111,12 @@ async def _delete_revision_data(
     deleted_rows, blob_ids = await _delete_children_and_collect_blobs(
         session,
         lambda model: model.revision_id.in_(revision_ids_subquery),
+    )
+
+    await session.execute(
+        update(Task)
+        .where(col(Task.current_revision_id).in_(revision_ids_subquery))
+        .values(current_revision_id=None)
     )
 
     result = await session.execute(

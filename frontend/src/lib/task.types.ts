@@ -32,6 +32,8 @@ export interface TaskListItem {
   tokenCache: number;
   contextInputTokens: number;
   cost: number;
+  forkedFromTaskId?: string | null;
+  forkedFromTaskTitle?: string | null;
   isRunning: boolean;
   isFavorited: boolean;
   createdAt: string;
@@ -55,6 +57,8 @@ export interface Task {
   currentRevisionId?: string | null;
   currentMessageId?: string | null;
   agentSessionId?: string | null;
+  forkedFromTaskId?: string | null;
+  forkedFromTaskTitle?: string | null;
   isFavorited: boolean;
   createdAt: string;
   updatedAt: string;

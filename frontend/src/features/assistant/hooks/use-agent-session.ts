@@ -2393,7 +2393,7 @@ export function useAgentSession({
   );
 
   const forkFromRevision = useCallback(
-    async (sourceRevisionId: string): Promise<AgentForkResponse | null> => {
+    async (sourceRevisionId: string, title?: string): Promise<AgentForkResponse | null> => {
       const activeSessionId = sessionIdRef.current ?? sessionId;
       if (!activeSessionId || isRollbacking || isRunning || isCompactingRef.current) {
         toast.error(i18n.t("assistant.forkImpossible"));
@@ -2415,6 +2415,7 @@ export function useAgentSession({
           sourceRevisionId,
           modelId,
           reasoningEffort,
+          title,
         );
         if (generation !== getPaginationGeneration()) return null;
         queryClient.invalidateQueries({ queryKey: ["tasks", projectId], exact: false });

@@ -32,6 +32,7 @@ async def enqueue_session_title_job(
         payload={
             "task_id": task.id,
             "seed_message": seed,
+            "expected_title": task.title,
         },
         context={
             "project_id": task.project_id,

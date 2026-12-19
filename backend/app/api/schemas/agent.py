@@ -421,6 +421,11 @@ class AgentForkRequest(BaseModel):
         default=None,
         description="Fork 会话后续使用的推理强度",
     )
+    title: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Fork 后新会话的标题",
+    )
 
     model_config = {"extra": "forbid"}
 
@@ -433,6 +438,8 @@ class AgentForkResponse(BaseModel):
     task_title: str = Field(..., description="新 Task 标题")
     task_created_at: str = Field(..., description="新 Task 创建时间")
     task_updated_at: str = Field(..., description="新 Task 更新时间")
+    forked_from_task_id: str | None = Field(default=None, description="来源 Task ID")
+    forked_from_task_title: str | None = Field(default=None, description="来源 Task 标题")
 
 
 class AgentCancelResponse(BaseModel):

@@ -1104,7 +1104,11 @@ async def send_agent_message(
     registry = get_agent_run_registry()
     task = await task_service.get_task(session, runner.task_id)
     status_session_factory = _make_status_session_factory(session)
-    if _is_pending_agent_session_title(task.title):
+    if (
+        _is_pending_agent_session_title(task.title)
+        and not getattr(task, "forked_from_task_id", None)
+        and not getattr(task, "forked_from_task_title", None)
+    ):
         await enqueue_session_title_job(session, task, body.message)
         await background_service.commit_and_notify(session)
     async with _agent_session_lifecycle_lock(registry, session_id):
@@ -1951,6 +1955,7 @@ async def fork_agent_session(
             source_session_id=session_id,
             source_revision_id=request.source_revision_id,
             model_config=model_config,
+            title=request.title,
         )
         runner = SessionRunner(
             session_id=result.session_id,
@@ -1968,6 +1973,8 @@ async def fork_agent_session(
             task_title=result.task.title,
             task_created_at=result.task.created_at.isoformat(),
             task_updated_at=result.task.updated_at.isoformat(),
+            forked_from_task_id=result.task.forked_from_task_id,
+            forked_from_task_title=result.task.forked_from_task_title,
         )
     except NotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))

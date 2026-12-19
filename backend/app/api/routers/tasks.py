@@ -24,6 +24,8 @@ from app.api.schemas.task import (
 from app.core.errors import NotFoundError
 from app.storage.database import get_session
 from app.storage.models.revision import Revision
+from app.storage.models.task import Task
+from app.storage.repos import task_repo
 from app.storage.services import task_service
 
 router = APIRouter(tags=["Tasks"])
@@ -82,6 +84,50 @@ async def _delete_checkpoint_threads(
         )
 
 
+async def _resolve_fork_source(
+    session: AsyncSession,
+    task: Task,
+) -> tuple[str | None, str | None]:
+    if not task.forked_from_task_id and not task.forked_from_task_title:
+        return None, None
+    if task.forked_from_task_id:
+        source_task = await task_repo.get_by_id(session, task.forked_from_task_id)
+        if source_task is not None and source_task.project_id == task.project_id:
+            return source_task.id, source_task.title
+    return None, task.forked_from_task_title
+
+
+async def _build_task_response(
+    session: AsyncSession,
+    task: Task,
+    page,
+) -> TaskResponse:
+    forked_from_task_id, forked_from_task_title = await _resolve_fork_source(session, task)
+    return TaskResponse(
+        id=task.id,
+        project_id=task.project_id,
+        title=task.title,
+        mode=_require_agent_mode(task.mode),
+        messages=page.messages,
+        messages_cursor=page.cursor,
+        messages_has_more=page.has_more,
+        token_input=task.token_input,
+        token_output=task.token_output,
+        token_cache=task.token_cache,
+        context_input_tokens=task.context_input_tokens,
+        cost=task.cost,
+        current_revision_id=task.current_revision_id,
+        current_message_id=task.current_message_id,
+        agent_session_id=task.agent_session_id,
+        forked_from_task_id=forked_from_task_id,
+        forked_from_task_title=forked_from_task_title,
+        is_running=task.is_running,
+        is_favorited=task.is_favorited,
+        created_at=task.created_at,
+        updated_at=task.updated_at,
+    )
+
+
 @router.get("/tasks/{task_id}", response_model=TaskResponse)
 async def get_task(
     task_id: str,
@@ -95,27 +141,7 @@ async def get_task(
             session, task.agent_session_id, cursor=cursor, page_size=page_size,
         )
 
-        return TaskResponse(
-            id=task.id,
-            project_id=task.project_id,
-            title=task.title,
-            mode=_require_agent_mode(task.mode),
-            messages=page.messages,
-            messages_cursor=page.cursor,
-            messages_has_more=page.has_more,
-            token_input=task.token_input,
-            token_output=task.token_output,
-            token_cache=task.token_cache,
-            context_input_tokens=task.context_input_tokens,
-            cost=task.cost,
-            current_revision_id=task.current_revision_id,
-            current_message_id=task.current_message_id,
-            agent_session_id=task.agent_session_id,
-            is_running=task.is_running,
-            is_favorited=task.is_favorited,
-            created_at=task.created_at,
-            updated_at=task.updated_at,
-        )
+        return await _build_task_response(session, task, page)
     except NotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
@@ -165,28 +191,55 @@ async def list_tasks(
             )
             cancelled_revision_ids = set(cancelled_revision_result.scalars().all())
 
-        items = [
-            TaskListItem(
-                id=task.id,
-                project_id=task.project_id,
-                title=task.title,
-                mode=_require_agent_mode(task.mode),
-                token_input=task.token_input,
-                token_output=task.token_output,
-                token_cache=task.token_cache,
-                context_input_tokens=task.context_input_tokens,
-                cost=task.cost,
-                is_running=task.is_running
-                or (
-                    pending_interrupts[task.id]
-                    and task.current_revision_id not in cancelled_revision_ids
-                ),
-                is_favorited=task.is_favorited,
-                created_at=task.created_at,
-                updated_at=task.updated_at,
-            )
+        fork_source_ids = {
+            task.forked_from_task_id
             for task in result.items
-        ]
+            if task.forked_from_task_id is not None
+        }
+        fork_source_map: dict[str, Task] = {}
+        if fork_source_ids:
+            fork_source_result = await session.execute(
+                select(Task).where(
+                    col(Task.id).in_(fork_source_ids),
+                    col(Task.project_id) == project_id,
+                )
+            )
+            fork_source_map = {source.id: source for source in fork_source_result.scalars().all()}
+
+        items = []
+        for task in result.items:
+            source_task = (
+                fork_source_map.get(task.forked_from_task_id)
+                if task.forked_from_task_id is not None
+                else None
+            )
+            forked_from_task_id = source_task.id if source_task is not None else None
+            forked_from_task_title = (
+                source_task.title if source_task is not None else task.forked_from_task_title
+            )
+            items.append(
+                TaskListItem(
+                    id=task.id,
+                    project_id=task.project_id,
+                    title=task.title,
+                    mode=_require_agent_mode(task.mode),
+                    token_input=task.token_input,
+                    token_output=task.token_output,
+                    token_cache=task.token_cache,
+                    context_input_tokens=task.context_input_tokens,
+                    cost=task.cost,
+                    forked_from_task_id=forked_from_task_id,
+                    forked_from_task_title=forked_from_task_title,
+                    is_running=task.is_running
+                    or (
+                        pending_interrupts[task.id]
+                        and task.current_revision_id not in cancelled_revision_ids
+                    ),
+                    is_favorited=task.is_favorited,
+                    created_at=task.created_at,
+                    updated_at=task.updated_at,
+                )
+            )
 
         return TaskListResponse(items=items, total=result.total)
     except NotFoundError as e:
@@ -209,27 +262,7 @@ async def update_task(
         await session.commit()
         page = await load_task_message_page_for_agent_session(session, task.agent_session_id)
 
-        return TaskResponse(
-            id=task.id,
-            project_id=task.project_id,
-            title=task.title,
-            mode=_require_agent_mode(task.mode),
-            messages=page.messages,
-            messages_cursor=page.cursor,
-            messages_has_more=page.has_more,
-            token_input=task.token_input,
-            token_output=task.token_output,
-            token_cache=task.token_cache,
-            context_input_tokens=task.context_input_tokens,
-            cost=task.cost,
-            current_revision_id=task.current_revision_id,
-            current_message_id=task.current_message_id,
-            agent_session_id=task.agent_session_id,
-            is_running=task.is_running,
-            is_favorited=task.is_favorited,
-            created_at=task.created_at,
-            updated_at=task.updated_at,
-        )
+        return await _build_task_response(session, task, page)
     except NotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception as e:

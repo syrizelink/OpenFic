@@ -30,7 +30,11 @@ class AgentForkResult:
     cloned_message_count: int
 
 
-def _fork_title(title: str) -> str:
+def _fork_title(title: str, custom_title: str | None = None) -> str:
+    if custom_title is not None:
+        trimmed = custom_title.strip()
+        if trimmed:
+            return trimmed[:200]
     suffix = "(Fork)"
     base = title or "Agent Session"
     return f"{base[: 200 - len(suffix)]}{suffix}"
@@ -123,6 +127,7 @@ async def fork_agent_session_at_revision(
     source_revision_id: str,
     model_config: dict[str, Any],
     new_session_id: str | None = None,
+    title: str | None = None,
 ) -> AgentForkResult:
     target_revision = await revision_repo.get_by_id(session, source_revision_id)
     if target_revision is None:
@@ -159,9 +164,11 @@ async def fork_agent_session_at_revision(
     fork_task = await task_service.create_task(
         session=session,
         project_id=source_task.project_id,
-        title=_fork_title(source_task.title),
+        title=_fork_title(source_task.title, title),
         mode=cast(Literal["agent"], source_task.mode),
         agent_session_id=fork_session_id,
+        forked_from_task_id=source_task.id,
+        forked_from_task_title=(source_task.title or "")[:200] or None,
     )
     source_attachment_ids = {
         attachment.get("id")

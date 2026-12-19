@@ -271,3 +271,67 @@ async def test_fork_copies_only_compactions_fully_inside_forked_message_range(fo
             "完整落入 fork 范围",
         ),
     ]
+
+
+@pytest.mark.asyncio
+async def test_fork_uses_custom_title_and_records_source_task(fork_db):
+    from app.agent_runtime.fork import fork_agent_session_at_revision
+    from app.agent_runtime.revisions import begin_user_revision
+
+    async with fork_db() as session:
+        user_message = await message_repo.insert_message(
+            session,
+            session_id="sess-1",
+            task_id="task-1",
+            project_id="proj-1",
+            role="user",
+            status="sent",
+            content="第一轮",
+        )
+        revision = await begin_user_revision(
+            session,
+            project_id="proj-1",
+            task_id="task-1",
+            agent_session_id="sess-1",
+            user_message_id=user_message.id,
+            user_message_seq=user_message.seq,
+            message="用户消息: 第一轮",
+            pre_run_checkpoint_id="cp-before-1",
+            graph_thread_id="sess-1",
+        )
+        await message_repo.insert_message(
+            session,
+            session_id="sess-1",
+            task_id="task-1",
+            project_id="proj-1",
+            role="assistant",
+            status="complete",
+            content="第一轮回复",
+        )
+        await session.commit()
+
+    async with fork_db() as session:
+        custom_result = await fork_agent_session_at_revision(
+            session,
+            source_session_id="sess-1",
+            source_revision_id=revision.id,
+            model_config={"max_context_tokens": 128000},
+            new_session_id="sess-fork-custom",
+            title="  第三章讨论（备选走向）  ",
+        )
+        blank_result = await fork_agent_session_at_revision(
+            session,
+            source_session_id="sess-1",
+            source_revision_id=revision.id,
+            model_config={"max_context_tokens": 128000},
+            new_session_id="sess-fork-blank",
+            title="   ",
+        )
+        await session.commit()
+
+    assert custom_result.task.title == "第三章讨论（备选走向）"
+    assert custom_result.task.forked_from_task_id == "task-1"
+    assert custom_result.task.forked_from_task_title == "Agent Session"
+    assert blank_result.task.title == "Agent Session(Fork)"
+    assert blank_result.task.forked_from_task_id == "task-1"
+    assert blank_result.task.forked_from_task_title == "Agent Session"
