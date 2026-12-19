@@ -27,7 +27,14 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import { CircularProgress, ConfirmDialog, Spinner, toast, getModelValue } from "@/components";
+import {
+  CircularProgress,
+  ConfirmDialog,
+  Spinner,
+  toast,
+  getModelValue,
+  type ModelIdSelectOption,
+} from "@/components";
 import { AgentBrandIcon } from "@/components/agent-brand-icon";
 import { useAppShell } from "@/features/app-shell";
 import { appendMentionMarkup } from "@/features/assistant/lib/mention-text";
@@ -206,25 +213,89 @@ function buildSubagentChanges(
   };
 }
 
-function getStoredReasoningEffort(modelId: string): ReasoningEffort | null {
-  if (typeof window === "undefined" || !modelId) return null;
+interface SessionComposerOptions {
+  sessionId: string;
+  agentKey: string | null;
+  modelId: string | null;
+  reasoningEffort: ReasoningEffort | null;
+}
+
+function parseStoredReasoningEffort(value: unknown): ReasoningEffort | null {
+  if (typeof value !== "string") return null;
+  if (value === "off" || REASONING_EFFORT_VALUES.includes(value as ReasoningEffort)) {
+    return normalizeReasoningEffort(value);
+  }
+  return null;
+}
+
+function readStoredReasoningEfforts(): Record<string, ReasoningEffort> {
+  if (typeof window === "undefined") return {};
   try {
-    const stored = JSON.parse(
+    const raw = JSON.parse(
       window.localStorage.getItem(ASSISTANT_REASONING_EFFORT_STORAGE_KEY) ?? "{}",
-    ) as Record<string, string>;
-    const value = stored[modelId];
-    if (value === "off" || REASONING_EFFORT_VALUES.includes(value as ReasoningEffort)) {
-      return normalizeReasoningEffort(value);
+    ) as unknown;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const parsed: Record<string, ReasoningEffort> = {};
+    for (const [modelId, value] of Object.entries(raw)) {
+      const normalized = parseStoredReasoningEffort(value);
+      if (normalized) parsed[modelId] = normalized;
     }
-    return null;
+    return parsed;
   } catch {
-    return null;
+    return {};
   }
 }
 
-function getInitialReasoningEffort(modelId: string, settings?: Settings): ReasoningEffort {
-  const stored = getStoredReasoningEffort(modelId);
-  if (stored) return stored;
+function extractSessionComposerOptions(
+  sessionId: string,
+  state: Record<string, unknown> | undefined,
+): SessionComposerOptions | null {
+  if (!state) return null;
+  const agentKey = typeof state.agent_key === "string" && state.agent_key ? state.agent_key : null;
+  const modelId =
+    typeof state.model_record_id === "string" && state.model_record_id
+      ? state.model_record_id
+      : null;
+  const reasoningEffort = parseStoredReasoningEffort(state.reasoning_effort);
+  if (!agentKey && !modelId && !reasoningEffort) return null;
+  return {
+    sessionId,
+    agentKey,
+    modelId,
+    reasoningEffort,
+  };
+}
+
+function resolveEffectiveModelId(
+  llmModelOptions: ModelIdSelectOption[],
+  sessionModelId: string | null | undefined,
+  selectedModelId: string,
+  defaultModelId: string | undefined,
+): string {
+  if (sessionModelId && llmModelOptions.some((model) => getModelValue(model) === sessionModelId)) {
+    return sessionModelId;
+  }
+  if (
+    selectedModelId &&
+    llmModelOptions.some((model) => getModelValue(model) === selectedModelId)
+  ) {
+    return selectedModelId;
+  }
+  if (defaultModelId && llmModelOptions.some((model) => getModelValue(model) === defaultModelId)) {
+    return defaultModelId;
+  }
+  if (llmModelOptions.length > 0) return getModelValue(llmModelOptions[0]);
+  return "";
+}
+
+function getInitialReasoningEffort(
+  modelId: string,
+  settings: Settings | undefined,
+  storedEfforts: Record<string, ReasoningEffort>,
+): ReasoningEffort {
+  if (modelId && storedEfforts[modelId]) {
+    return storedEfforts[modelId];
+  }
   if (modelId && modelId === settings?.defaultModel) {
     return settings.defaultModelReasoningEffort;
   }
@@ -345,6 +416,11 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
       if (typeof window === "undefined") return "";
       return window.localStorage.getItem(ASSISTANT_AGENT_STORAGE_KEY) ?? "";
     });
+    const [storedReasoningEfforts, setStoredReasoningEfforts] = useState<
+      Record<string, ReasoningEffort>
+    >(() => readStoredReasoningEfforts());
+    const [sessionComposerOptions, setSessionComposerOptions] =
+      useState<SessionComposerOptions | null>(null);
     const [conversationState, setConversationState] = useState<AssistantConversationStackState>(
       () => createConversationStackState(""),
     );
@@ -462,6 +538,10 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
     );
 
     const effectiveAgentKey = useMemo(() => {
+      if (sessionComposerOptions?.agentKey) {
+        const matched = primaryAgents.find((d) => d.key === sessionComposerOptions.agentKey);
+        if (matched) return matched.key;
+      }
       if (selectedAgentKey) {
         const matched = primaryAgents.find((d) => d.key === selectedAgentKey);
         if (matched) return matched.key;
@@ -470,7 +550,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
       if (fallback) return fallback.key;
       if (primaryAgents.length > 0) return primaryAgents[0].key;
       return "";
-    }, [selectedAgentKey, primaryAgents]);
+    }, [sessionComposerOptions?.agentKey, selectedAgentKey, primaryAgents]);
 
     const { data: settings } = useQuery({
       queryKey: ["settings"],
@@ -492,31 +572,53 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         },
       });
 
-    const effectiveModelId = useMemo(() => {
-      if (
-        selectedModelId &&
-        llmModelOptions.some((model) => getModelValue(model) === selectedModelId)
-      ) {
-        return selectedModelId;
-      }
-      const defaultModelId = settings?.defaultModel;
-      if (
-        defaultModelId &&
-        llmModelOptions.some((model) => getModelValue(model) === defaultModelId)
-      ) {
-        return defaultModelId;
-      }
-      if (llmModelOptions.length > 0) return getModelValue(llmModelOptions[0]);
-      return "";
-    }, [selectedModelId, llmModelOptions, settings?.defaultModel]);
+    const effectiveModelId = useMemo(
+      () =>
+        resolveEffectiveModelId(
+          llmModelOptions,
+          sessionComposerOptions?.modelId,
+          selectedModelId,
+          settings?.defaultModel,
+        ),
+      [sessionComposerOptions?.modelId, selectedModelId, llmModelOptions, settings?.defaultModel],
+    );
 
     const currentModel = useMemo(
       () => llmModelOptions.find((model) => getModelValue(model) === effectiveModelId),
       [effectiveModelId, llmModelOptions],
     );
-    const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(() =>
-      getInitialReasoningEffort(effectiveModelId, settings),
-    );
+    const reasoningEffort = useMemo<ReasoningEffort>(() => {
+      if (
+        sessionComposerOptions?.reasoningEffort &&
+        sessionComposerOptions.modelId &&
+        sessionComposerOptions.modelId === effectiveModelId
+      ) {
+        return sessionComposerOptions.reasoningEffort;
+      }
+      return getInitialReasoningEffort(effectiveModelId, settings, storedReasoningEfforts);
+    }, [
+      effectiveModelId,
+      sessionComposerOptions?.modelId,
+      sessionComposerOptions?.reasoningEffort,
+      settings,
+      storedReasoningEfforts,
+    ]);
+    const latestComposerSelectionRef = useRef<{
+      agentKey: string;
+      modelId: string;
+      reasoningEffort: ReasoningEffort | null;
+    }>({
+      agentKey: effectiveAgentKey,
+      modelId: effectiveModelId,
+      reasoningEffort,
+    });
+    useLayoutEffect(() => {
+      latestComposerSelectionRef.current = {
+        agentKey: effectiveAgentKey,
+        modelId: effectiveModelId,
+        reasoningEffort,
+      };
+    }, [effectiveAgentKey, effectiveModelId, reasoningEffort]);
     const isToolApprovalBypassEnabled = settings?.agentBypassToolApproval ?? false;
     const agentSidebarRef = useRef<ReturnType<typeof useAgentSidebar> | null>(null);
     const taskLoadGenerationRef = useRef(0);
@@ -553,17 +655,6 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         window.localStorage.setItem(ASSISTANT_AGENT_STORAGE_KEY, selectedAgentKey);
       }
     }, [selectedAgentKey]);
-
-    useEffect(() => {
-      setReasoningEffort(getInitialReasoningEffort(effectiveModelId, settings));
-    }, [
-      effectiveModelId,
-      settings?.defaultModel,
-      settings?.defaultModelReasoningEffort,
-      settings?.lightModel,
-      settings?.lightModelReasoningEffort,
-      settings,
-    ]);
 
     const updateTaskTitleCache = useCallback(
       (taskId: string, title: string, updatedAt?: string) => {
@@ -651,6 +742,13 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
           setCurrentTaskTitle(fullTask.title);
           setForkedFromTaskId(fullTask.forkedFromTaskId ?? null);
           setForkedFromTaskTitle(fullTask.forkedFromTaskTitle ?? null);
+          const latestSelection = latestComposerSelectionRef.current;
+          setSessionComposerOptions({
+            sessionId,
+            agentKey: latestSelection.agentKey || null,
+            modelId: latestSelection.modelId || null,
+            reasoningEffort: latestSelection.reasoningEffort,
+          });
           setSessionTotalUsage({
             sessionId,
             taskId: fullTask.id,
@@ -691,6 +789,13 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         setCurrentTaskTitle(response.task_title);
         setForkedFromTaskId(null);
         setForkedFromTaskTitle(null);
+        const latestSelection = latestComposerSelectionRef.current;
+        setSessionComposerOptions({
+          sessionId: response.session_id,
+          agentKey: latestSelection.agentKey || null,
+          modelId: latestSelection.modelId || null,
+          reasoningEffort: latestSelection.reasoningEffort,
+        });
         setSessionTotalUsage(createSessionTotalUsageState(response.session_id, response.task_id));
         setConversationUsageBySession((current) => ({
           ...current,
@@ -956,6 +1061,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         setActiveSubagents([]);
         setSessionTotalUsage(createSessionTotalUsageState());
         setConversationUsageBySession({});
+        setSessionComposerOptions(null);
       });
       return () => {
         cancelled = true;
@@ -1163,6 +1269,19 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
           );
 
           const isRemoteRunning = bundle.sessionState?.isRunning ?? false;
+          const restoredComposerOptions = extractSessionComposerOptions(
+            sessionId,
+            bundle.sessionState?.state,
+          );
+          const targetModelId = resolveEffectiveModelId(
+            llmModelOptions,
+            restoredComposerOptions?.modelId,
+            selectedModelId,
+            settings?.defaultModel,
+          );
+          const targetModelOption = llmModelOptions.find(
+            (model) => getModelValue(model) === targetModelId,
+          );
 
           agentSidebar.loadSession(sessionId, agentMessages, {
             taskId: fullTask.id,
@@ -1183,6 +1302,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
                 : undefined,
             initialChanges: bundle.sessionChanges,
           });
+          setSessionComposerOptions(restoredComposerOptions);
           setActiveSubagents(bundle.activeSubagentRows);
           setCurrentTaskId(fullTask.id);
           setCurrentTaskTitle(fullTask.title);
@@ -1215,7 +1335,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
             ...current,
             [sessionId]: buildTaskConversationUsage(
               fullTask,
-              currentModel?.contextWindow ?? DEFAULT_CONTEXT_LENGTH,
+              targetModelOption?.contextWindow ?? DEFAULT_CONTEXT_LENGTH,
             ),
           }));
 
@@ -1232,7 +1352,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
           return false;
         }
       },
-      [agentSidebar, currentModel?.contextWindow, t],
+      [agentSidebar, llmModelOptions, selectedModelId, settings?.defaultModel, t],
     );
 
     const loadTask = useCallback(
@@ -1344,6 +1464,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
       taskLoadGenerationRef.current += 1;
       setSessionTotalUsage(createSessionTotalUsageState());
       setConversationUsageBySession({});
+      setSessionComposerOptions(null);
 
       agentSidebar.resetSession();
 
@@ -1486,33 +1607,72 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
     }, [canOpenSessionChanges]);
 
     const handleModelChange = useCallback((nextModelId: string) => {
+      latestComposerSelectionRef.current = {
+        ...latestComposerSelectionRef.current,
+        modelId: nextModelId,
+        reasoningEffort: null,
+      };
       setSelectedModelId(nextModelId);
+      setSessionComposerOptions((current) => {
+        const sessionId = current?.sessionId ?? agentSidebarRef.current?.sessionId;
+        if (!sessionId) return null;
+        return {
+          sessionId,
+          agentKey: current?.agentKey ?? null,
+          modelId: nextModelId,
+          reasoningEffort: null,
+        };
+      });
       window.localStorage.setItem(ASSISTANT_MODEL_STORAGE_KEY, nextModelId);
     }, []);
 
     const handleReasoningEffortChange = useCallback(
       (nextReasoningEffort: ReasoningEffort) => {
         if (!effectiveModelId) return;
-        setReasoningEffort(nextReasoningEffort);
-        const stored = (() => {
-          try {
-            return JSON.parse(
-              window.localStorage.getItem(ASSISTANT_REASONING_EFFORT_STORAGE_KEY) ?? "{}",
-            ) as Record<string, ReasoningEffort>;
-          } catch {
-            return {};
-          }
-        })();
+        latestComposerSelectionRef.current = {
+          ...latestComposerSelectionRef.current,
+          modelId: effectiveModelId,
+          reasoningEffort: nextReasoningEffort,
+        };
+        setSessionComposerOptions((current) => {
+          const sessionId = current?.sessionId ?? agentSidebarRef.current?.sessionId;
+          if (!sessionId) return null;
+          return {
+            sessionId,
+            agentKey: current?.agentKey ?? null,
+            modelId: effectiveModelId,
+            reasoningEffort: nextReasoningEffort,
+          };
+        });
+        const nextStoredEfforts = {
+          ...readStoredReasoningEfforts(),
+          [effectiveModelId]: nextReasoningEffort,
+        };
+        setStoredReasoningEfforts(nextStoredEfforts);
         window.localStorage.setItem(
           ASSISTANT_REASONING_EFFORT_STORAGE_KEY,
-          JSON.stringify({ ...stored, [effectiveModelId]: nextReasoningEffort }),
+          JSON.stringify(nextStoredEfforts),
         );
       },
       [effectiveModelId],
     );
 
     const handleAgentChange = useCallback((nextAgentKey: string) => {
+      latestComposerSelectionRef.current = {
+        ...latestComposerSelectionRef.current,
+        agentKey: nextAgentKey,
+      };
       setSelectedAgentKey(nextAgentKey);
+      setSessionComposerOptions((current) => {
+        const sessionId = current?.sessionId ?? agentSidebarRef.current?.sessionId;
+        if (!sessionId) return null;
+        return {
+          sessionId,
+          agentKey: nextAgentKey,
+          modelId: current?.modelId ?? null,
+          reasoningEffort: current?.reasoningEffort ?? null,
+        };
+      });
       window.localStorage.setItem(ASSISTANT_AGENT_STORAGE_KEY, nextAgentKey);
     }, []);
 
