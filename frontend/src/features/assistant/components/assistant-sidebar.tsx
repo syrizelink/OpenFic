@@ -558,10 +558,8 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
       settings,
     ]);
 
-    const handleAgentTaskTitleUpdated = useCallback(
+    const updateTaskTitleCache = useCallback(
       (taskId: string, title: string, updatedAt?: string) => {
-        setCurrentTaskId(taskId);
-        setCurrentTaskTitle(title);
         queryClient.setQueriesData({ queryKey: ["tasks", projectId], exact: false }, (current) => {
           if (!current || typeof current !== "object" || !("items" in current)) return current;
           const response = current as { items: TaskListItem[]; total: number };
@@ -584,6 +582,15 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         });
       },
       [projectId, queryClient],
+    );
+
+    const handleAgentTaskTitleUpdated = useCallback(
+      (taskId: string, title: string, updatedAt?: string) => {
+        setCurrentTaskId(taskId);
+        setCurrentTaskTitle(title);
+        updateTaskTitleCache(taskId, title, updatedAt);
+      },
+      [updateTaskTitleCache],
     );
 
     const handleAgentForkCreated = useCallback(
@@ -1263,22 +1270,36 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
     const handleCommitHeaderTitleEdit = useCallback(
       async (nextTitle: string) => {
         const trimmedTitle = nextTitle.trim();
-        if (!currentTaskId || !trimmedTitle || trimmedTitle === currentTaskTitle) {
+        const submittedTaskId = currentTaskId;
+        const submittedGeneration = taskLoadGenerationRef.current;
+        if (!submittedTaskId || !trimmedTitle || trimmedTitle === currentTaskTitle) {
           setIsEditingTaskTitle(false);
           return;
         }
         setIsSavingTaskTitle(true);
         try {
-          await handleRenameTask(currentTaskId, trimmedTitle);
-          handleAgentTaskTitleUpdated(currentTaskId, trimmedTitle);
+          await handleRenameTask(submittedTaskId, trimmedTitle);
+          if (taskLoadGenerationRef.current === submittedGeneration) {
+            handleAgentTaskTitleUpdated(submittedTaskId, trimmedTitle);
+          } else {
+            updateTaskTitleCache(submittedTaskId, trimmedTitle);
+          }
         } catch {
           // useUpdateTask already surfaces the error toast.
         } finally {
-          setIsSavingTaskTitle(false);
-          setIsEditingTaskTitle(false);
+          if (taskLoadGenerationRef.current === submittedGeneration) {
+            setIsSavingTaskTitle(false);
+            setIsEditingTaskTitle(false);
+          }
         }
       },
-      [currentTaskId, currentTaskTitle, handleAgentTaskTitleUpdated, handleRenameTask],
+      [
+        currentTaskId,
+        currentTaskTitle,
+        handleAgentTaskTitleUpdated,
+        handleRenameTask,
+        updateTaskTitleCache,
+      ],
     );
 
     const handleJumpToForkSource = useCallback(() => {

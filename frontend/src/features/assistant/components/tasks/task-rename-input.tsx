@@ -30,21 +30,23 @@ export function TaskRenameInput({
   }, []);
 
   const handleSubmit = useCallback(() => {
-    if (submittedRef.current) return;
+    if (disabled || submittedRef.current) return;
     submittedRef.current = true;
     const trimmedValue = value.trim();
     if (trimmedValue && trimmedValue !== initialValue) {
-      void onConfirm(trimmedValue);
+      Promise.resolve(onConfirm(trimmedValue)).catch(() => {
+        submittedRef.current = false;
+      });
       return;
     }
     onCancel();
-  }, [initialValue, onCancel, onConfirm, value]);
+  }, [disabled, initialValue, onCancel, onConfirm, value]);
 
   const handleCancel = useCallback(() => {
-    if (submittedRef.current) return;
+    if (disabled || submittedRef.current) return;
     submittedRef.current = true;
     onCancel();
-  }, [onCancel]);
+  }, [disabled, onCancel]);
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLInputElement>) => {

@@ -1104,7 +1104,11 @@ async def send_agent_message(
     registry = get_agent_run_registry()
     task = await task_service.get_task(session, runner.task_id)
     status_session_factory = _make_status_session_factory(session)
-    if _is_pending_agent_session_title(task.title):
+    if (
+        not task.forked_from_task_id
+        and not task.forked_from_task_title
+        and _is_pending_agent_session_title(task.title)
+    ):
         await enqueue_session_title_job(session, task, body.message)
         await background_service.commit_and_notify(session)
     async with _agent_session_lifecycle_lock(registry, session_id):

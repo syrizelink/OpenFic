@@ -105,7 +105,15 @@ const FORK_TITLE_SUFFIX = "(Fork)";
 
 function buildDefaultForkTitle(sourceTitle?: string): string {
   const base = sourceTitle?.trim() || "Agent Session";
-  return `${base.slice(0, FORK_TITLE_MAX_LENGTH - FORK_TITLE_SUFFIX.length)}${FORK_TITLE_SUFFIX}`;
+  let maxBaseLength = FORK_TITLE_MAX_LENGTH - FORK_TITLE_SUFFIX.length;
+  if (maxBaseLength < base.length && maxBaseLength > 0) {
+    const prevCode = base.charCodeAt(maxBaseLength - 1);
+    const nextCode = base.charCodeAt(maxBaseLength);
+    if (prevCode >= 0xd800 && prevCode <= 0xdbff && nextCode >= 0xdc00 && nextCode <= 0xdfff) {
+      maxBaseLength -= 1;
+    }
+  }
+  return `${base.slice(0, maxBaseLength)}${FORK_TITLE_SUFFIX}`;
 }
 
 function shouldShowAgentMessagesLoading(isListHidden: boolean, hasMessages: boolean): boolean {
