@@ -1,7 +1,7 @@
 /**
  * Search and Replace Extension
  *
- * Tiptap 查找和替换扩展
+ * Tiptap 查找和替换扩展及通用文本匹配工具
  * 基于 MIT 许可的 sereneinserenade/tiptap-search-and-replace 实现
  * https://github.com/sereneinserenade/tiptap-search-and-replace
  */
@@ -40,24 +40,76 @@ interface TextNodesWithPosition {
   pos: number;
 }
 
-/** 获取搜索正则表达式 */
-function getRegex(searchTerm: string): RegExp {
-  // 转义特殊字符，不区分大小写
+/** 通用匹配区间 */
+export interface SearchMatchRange {
+  from: number;
+  to: number;
+}
+
+/** 获取搜索正则表达式（转义特殊字符，不区分大小写） */
+export function getSearchRegex(searchTerm: string): RegExp | null {
+  if (!searchTerm) return null;
   const escaped = searchTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(escaped, "gui");
+}
+
+/** 在纯文本中查找所有非空白匹配区间 */
+export function findTextMatches(text: string, searchTerm: string, basePos = 0): SearchMatchRange[] {
+  const regex = getSearchRegex(searchTerm);
+  if (!regex || !text) return [];
+
+  const results: SearchMatchRange[] = [];
+  const matches = Array.from(text.matchAll(regex)).filter(([matchText]) => matchText.trim());
+
+  for (const m of matches) {
+    if (m[0] === "") break;
+    if (m.index !== undefined) {
+      results.push({
+        from: basePos + m.index,
+        to: basePos + m.index + m[0].length,
+      });
+    }
+  }
+
+  return results;
+}
+
+/** 替换纯文本中的单个匹配区间 */
+export function replaceMatchAt(text: string, match: SearchMatchRange, replaceTerm: string): string {
+  return text.slice(0, match.from) + replaceTerm + text.slice(match.to);
+}
+
+/** 替换纯文本中的所有匹配区间 */
+export function replaceAllMatchesInText(
+  text: string,
+  matches: SearchMatchRange[],
+  replaceTerm: string,
+): string {
+  if (matches.length === 0) return text;
+  let result = "";
+  let cursor = 0;
+  for (const match of matches) {
+    if (match.from < cursor) continue;
+    result += text.slice(cursor, match.from) + replaceTerm;
+    cursor = match.to;
+  }
+  result += text.slice(cursor);
+  return result;
 }
 
 interface ProcessedSearches {
   decorationsToReturn: DecorationSet;
   results: Range[];
+  clampedIndex: number;
 }
 
 /** 处理搜索，生成装饰和结果 */
 function processSearches(
   doc: PMNode,
-  searchTerm: RegExp,
+  searchTerm: string,
   searchResultClass: string,
   resultIndex: number,
+  getSkippedNodePositions?: (doc: PMNode) => Set<number>,
 ): ProcessedSearches {
   const decorations: Decoration[] = [];
   const results: Range[] = [];
@@ -69,20 +121,35 @@ function processSearches(
     return {
       decorationsToReturn: DecorationSet.empty,
       results: [],
+      clampedIndex: 0,
     };
   }
 
-  // 收集所有文本节点及其位置
+  const skippedPositions = getSkippedNodePositions?.(doc);
+
+  // 收集所有文本节点及其位置（仅合并位置连续的相邻文本节点，并跳过 footnoteReference 标签及调用方指定的隐藏节点）
   doc?.descendants((node, pos) => {
+    if (skippedPositions?.has(pos)) {
+      index += 1;
+      return false;
+    }
+    if (node.type.name === "footnoteReference") {
+      index += 1;
+      return false;
+    }
     if (node.isText) {
-      if (textNodesWithPosition[index]) {
+      const text = node.text ?? "";
+      if (!text) return;
+      const current = textNodesWithPosition[index];
+      if (current && current.pos + current.text.length === pos) {
         textNodesWithPosition[index] = {
-          text: textNodesWithPosition[index].text + node.text,
-          pos: textNodesWithPosition[index].pos,
+          text: current.text + text,
+          pos: current.pos,
         };
       } else {
+        if (current) index += 1;
         textNodesWithPosition[index] = {
-          text: `${node.text}`,
+          text,
           pos,
         };
       }
@@ -93,28 +160,22 @@ function processSearches(
 
   textNodesWithPosition = textNodesWithPosition.filter(Boolean);
 
-  // 查找所有匹配项
+  // 查找所有匹配项（逐项追加，避免展开大量参数触发引擎参数上限）
   for (const element of textNodesWithPosition) {
     const { text, pos } = element;
-    const matches = Array.from(text.matchAll(searchTerm)).filter(([matchText]) => matchText.trim());
-
-    for (const m of matches) {
-      if (m[0] === "") break;
-
-      if (m.index !== undefined) {
-        results.push({
-          from: pos + m.index,
-          to: pos + m.index + m[0].length,
-        });
-      }
+    for (const match of findTextMatches(text, searchTerm, pos)) {
+      results.push(match);
     }
   }
+
+  const clampedIndex =
+    results.length === 0 ? 0 : Math.min(Math.max(0, resultIndex), results.length - 1);
 
   // 为每个结果创建装饰
   for (let i = 0; i < results.length; i += 1) {
     const r = results[i];
     const className =
-      i === resultIndex ? `${searchResultClass} ${searchResultClass}-current` : searchResultClass;
+      i === clampedIndex ? `${searchResultClass} ${searchResultClass}-current` : searchResultClass;
     const decoration: Decoration = Decoration.inline(r.from, r.to, {
       class: className,
     });
@@ -125,6 +186,7 @@ function processSearches(
   return {
     decorationsToReturn: DecorationSet.create(doc, decorations),
     results,
+    clampedIndex,
   };
 }
 
@@ -202,6 +264,8 @@ export const searchAndReplacePluginKey = new PluginKey("searchAndReplacePlugin")
 export interface SearchAndReplaceOptions {
   /** 搜索结果的 CSS 类名 */
   searchResultClass: string;
+  /** 返回需要从搜索和替换中排除的节点文档位置 */
+  getSkippedNodePositions?: (doc: PMNode) => Set<number>;
 }
 
 export interface SearchAndReplaceStorage {
@@ -224,6 +288,7 @@ export const SearchAndReplace = Extension.create<SearchAndReplaceOptions, Search
   addOptions() {
     return {
       searchResultClass: "search-result",
+      getSkippedNodePositions: undefined,
     };
   },
 
@@ -243,7 +308,12 @@ export const SearchAndReplace = Extension.create<SearchAndReplaceOptions, Search
       setSearchTerm:
         (searchTerm: string) =>
         ({ editor, dispatch, tr }) => {
-          getStorage(editor).searchTerm = searchTerm;
+          const storage = getStorage(editor);
+          if (storage.searchTerm === searchTerm) {
+            return true;
+          }
+          storage.searchTerm = searchTerm;
+          storage.resultIndex = 0;
           // 触发插件重新计算
           if (dispatch) {
             dispatch(tr.setMeta(searchAndReplacePluginKey, { updated: true }));
@@ -294,7 +364,7 @@ export const SearchAndReplace = Extension.create<SearchAndReplaceOptions, Search
           if (results[prevIndex]) {
             storage.resultIndex = prevIndex;
           } else {
-            storage.resultIndex = results.length - 1;
+            storage.resultIndex = results.length > 0 ? results.length - 1 : 0;
           }
 
           // 使用 setMeta 标记事务以触发插件重新计算
@@ -307,6 +377,7 @@ export const SearchAndReplace = Extension.create<SearchAndReplaceOptions, Search
       replace:
         () =>
         ({ editor, state, dispatch }) => {
+          if (!editor.isEditable) return false;
           const { replaceTerm, results, resultIndex } = getStorage(editor);
 
           replaceFirst(replaceTerm, results, resultIndex, { state, dispatch });
@@ -316,6 +387,7 @@ export const SearchAndReplace = Extension.create<SearchAndReplaceOptions, Search
       replaceAll:
         () =>
         ({ editor, tr, dispatch }) => {
+          if (!editor.isEditable) return false;
           const { replaceTerm, results } = getStorage(editor);
 
           replaceAllMatches(replaceTerm, results, { tr, dispatch });
@@ -327,7 +399,7 @@ export const SearchAndReplace = Extension.create<SearchAndReplaceOptions, Search
 
   addProseMirrorPlugins() {
     const editor = this.editor;
-    const { searchResultClass } = this.options;
+    const { searchResultClass, getSkippedNodePositions } = this.options;
 
     const setLastSearchTerm = (t: string) => (getStorage(editor).lastSearchTerm = t);
     const setLastResultIndex = (t: number) => (getStorage(editor).lastResultIndex = t);
@@ -354,21 +426,25 @@ export const SearchAndReplace = Extension.create<SearchAndReplaceOptions, Search
               return oldState;
 
             setLastSearchTerm(searchTerm);
-            setLastResultIndex(resultIndex);
 
             if (!searchTerm) {
               storage.results = [];
+              storage.resultIndex = 0;
+              setLastResultIndex(0);
               return DecorationSet.empty;
             }
 
-            const { decorationsToReturn, results } = processSearches(
+            const { decorationsToReturn, results, clampedIndex } = processSearches(
               doc,
-              getRegex(searchTerm),
+              searchTerm,
               searchResultClass,
               resultIndex,
+              getSkippedNodePositions,
             );
 
             storage.results = results;
+            storage.resultIndex = clampedIndex;
+            setLastResultIndex(clampedIndex);
 
             return decorationsToReturn;
           },

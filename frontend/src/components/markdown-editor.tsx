@@ -1,13 +1,16 @@
 import { Box, Tooltip } from "@radix-ui/themes";
 import { useQuery } from "@tanstack/react-query";
 import type { JSONContent } from "@tiptap/core";
+import type { Node as PMNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { useEditor, EditorContent } from "@tiptap/react";
 import type { Editor } from "@tiptap/react";
 import { CornerDownLeft } from "lucide-react";
+import { AnimatePresence } from "motion/react";
 import {
   Fragment,
+  memo,
   startTransition,
   useCallback,
   useDeferredValue,
@@ -37,6 +40,7 @@ import { useMarkdownEditorModeStore, type MarkdownEditorMode } from "@/stores";
 
 import { CollaborationErrorOverlay } from "./collaboration-error-overlay";
 import { ContextMenu } from "./context-menu";
+import { shouldHandleScopedEditorHotkey } from "./editor-shortcuts";
 import { EditorStatusBar, type EditorStatusBarScope } from "./editor-status-bar";
 import {
   EditorToolbar,
@@ -44,6 +48,7 @@ import {
   type EditorToolbarExtraAction,
 } from "./editor-toolbar";
 import { ExternalLinkSafetyDialog } from "./external-link-safety-dialog";
+import { FindReplacePanel } from "./find-replace-panel";
 import {
   applyEditsToYText,
   computeTextEdits,
@@ -84,10 +89,14 @@ import {
   type SourceTextEditResult,
 } from "./markdown-source-commands";
 import {
+  applySearchHighlightsToLines,
   ensureMarkdownSourceHighlighter,
   highlightMarkdownSourceLines,
   isMarkdownSourceHighlighterReady,
+  type HighlightedSourcePart,
+  type HighlightedSourceToken,
 } from "./markdown-source-highlight";
+import { findTextMatches, replaceAllMatchesInText, replaceMatchAt } from "./search-and-replace";
 import { TitleInput } from "./title-input";
 
 const MARKDOWN_LOCAL_ORIGIN = "openfic-markdown-local";
@@ -231,9 +240,194 @@ interface HoveredFootnote {
   bottom: number;
 }
 
+interface FootnoteSearchRange {
+  from: number;
+  to: number;
+  isCurrent: boolean;
+}
+
+interface FootnoteSearchEntry {
+  ranges: FootnoteSearchRange[];
+  leadingTrim: number;
+}
+
+const EMPTY_FOOTNOTE_SEARCH_MAP = new Map<number, FootnoteSearchEntry>();
+
+function areFootnoteSearchMapsEqual(
+  a: Map<number, FootnoteSearchEntry>,
+  b: Map<number, FootnoteSearchEntry>,
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const [defPos, aEntry] of a) {
+    const bEntry = b.get(defPos);
+    if (
+      !bEntry ||
+      aEntry.leadingTrim !== bEntry.leadingTrim ||
+      aEntry.ranges.length !== bEntry.ranges.length
+    ) {
+      return false;
+    }
+    for (let i = 0; i < aEntry.ranges.length; i += 1) {
+      if (
+        aEntry.ranges[i].from !== bEntry.ranges[i].from ||
+        aEntry.ranges[i].to !== bEntry.ranges[i].to ||
+        aEntry.ranges[i].isCurrent !== bEntry.ranges[i].isCurrent
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function buildFootnoteSearchMap(
+  doc: PMNode,
+  results: Array<{ from: number; to: number }>,
+  resultIndex: number,
+): { map: Map<number, FootnoteSearchEntry>; activeDefPos: number | null } {
+  const map = new Map<number, FootnoteSearchEntry>();
+  let activeDefPos: number | null = null;
+  if (results.length === 0) return { map, activeDefPos };
+
+  let matchCursor = 0;
+  doc.descendants((defNode, defPos) => {
+    if (defNode.type.name !== "footnoteDefinition") return;
+    const defEnd = defPos + defNode.nodeSize;
+
+    while (matchCursor < results.length && results[matchCursor].to <= defPos) {
+      matchCursor += 1;
+    }
+    if (matchCursor >= results.length || results[matchCursor].from >= defEnd) {
+      return false;
+    }
+
+    const rawText = defNode.textContent;
+    const leadingTrim = rawText.length - rawText.trimStart().length;
+    const ranges: FootnoteSearchRange[] = [];
+    let flatOffset = 0;
+    let localMatchIdx = matchCursor;
+
+    defNode.descendants((node, relPos) => {
+      const nodeDocStart = defPos + 1 + relPos;
+      if (node.type.name === "footnoteReference") {
+        flatOffset += node.textContent.length;
+        return false;
+      }
+      if (!node.isText || !node.text) return;
+
+      const textStart = nodeDocStart;
+      const textEnd = textStart + node.text.length;
+
+      while (localMatchIdx < results.length && results[localMatchIdx].to <= textStart) {
+        localMatchIdx += 1;
+      }
+
+      let scanIdx = localMatchIdx;
+      while (scanIdx < results.length && results[scanIdx].from < textEnd) {
+        const match = results[scanIdx];
+        const overlapStart = Math.max(textStart, match.from);
+        const overlapEnd = Math.min(textEnd, match.to);
+        if (overlapEnd > overlapStart) {
+          const isCurrent = scanIdx === resultIndex;
+          if (isCurrent) activeDefPos = defPos;
+          const mappedFrom = flatOffset + (overlapStart - textStart) - leadingTrim;
+          const mappedTo = flatOffset + (overlapEnd - textStart) - leadingTrim;
+          const prev = ranges[ranges.length - 1];
+          // Merge contiguous slices belonging to the same match across adjacent mark nodes.
+          if (
+            prev &&
+            prev.to === mappedFrom &&
+            prev.isCurrent === isCurrent &&
+            match.from < overlapStart
+          ) {
+            prev.to = mappedTo;
+          } else {
+            ranges.push({ from: mappedFrom, to: mappedTo, isCurrent });
+          }
+        }
+        if (match.to <= textEnd) {
+          scanIdx += 1;
+        } else {
+          break;
+        }
+      }
+
+      flatOffset += node.text.length;
+    });
+
+    if (ranges.length > 0) {
+      map.set(defPos, { ranges, leadingTrim });
+    }
+    return false;
+  });
+
+  return { map, activeDefPos };
+}
+
+function getFootnoteJsonTextLength(node: JSONContent): number {
+  if (typeof node.text === "string") return node.text.length;
+  if (!node.content?.length) return 0;
+  let length = 0;
+  for (const child of node.content) {
+    length += getFootnoteJsonTextLength(child);
+  }
+  return length;
+}
+
+function renderTextWithSearchRanges(
+  text: string,
+  ranges: FootnoteSearchRange[],
+  baseOffset = 0,
+): ReactNode {
+  if (!text || ranges.length === 0) return text;
+
+  const textEnd = baseOffset + text.length;
+  const nodes: ReactNode[] = [];
+  let cursor = baseOffset;
+  let key = 0;
+
+  for (let i = 0; i < ranges.length; i += 1) {
+    const range = ranges[i];
+    if (range.to <= cursor) continue;
+    if (range.from >= textEnd) break;
+
+    const overlapStart = Math.max(cursor, range.from);
+    const overlapEnd = Math.min(textEnd, range.to);
+
+    if (overlapStart > cursor) {
+      nodes.push(text.slice(cursor - baseOffset, overlapStart - baseOffset));
+    }
+    if (overlapEnd > overlapStart) {
+      const isCurrentStart = range.isCurrent && overlapStart === range.from;
+      nodes.push(
+        <span
+          key={key++}
+          className={`search-result${range.isCurrent ? " search-result-current" : ""}`}
+          data-search-current={isCurrentStart ? "true" : undefined}
+        >
+          {text.slice(overlapStart - baseOffset, overlapEnd - baseOffset)}
+        </span>,
+      );
+      cursor = overlapEnd;
+    }
+  }
+
+  if (cursor === baseOffset) return text;
+  if (cursor < textEnd) {
+    nodes.push(text.slice(cursor - baseOffset));
+  }
+  return nodes;
+}
+
+interface FootnoteSearchHighlight {
+  ranges: FootnoteSearchRange[];
+  offsetState: { current: number };
+}
+
 function renderFootnoteInlineNodes(
   nodes: JSONContent[],
   onLinkClick?: (href: string, event: React.MouseEvent<HTMLAnchorElement>) => void,
+  searchHighlight?: FootnoteSearchHighlight,
 ): ReactNode[] {
   return nodes.map((node, index) => {
     if (node.type === "hardBreak") {
@@ -241,6 +435,10 @@ function renderFootnoteInlineNodes(
     }
     if (node.type === "footnoteReference") {
       const label = String(node.attrs?.label ?? "");
+      if (searchHighlight) {
+        const refTextLen = getFootnoteJsonTextLength(node) || label.length;
+        searchHighlight.offsetState.current += refTextLen;
+      }
       return (
         <sup
           key={index}
@@ -252,11 +450,19 @@ function renderFootnoteInlineNodes(
     }
     if (node.type !== "text" || typeof node.text !== "string") {
       return node.content ? (
-        <Fragment key={index}>{renderFootnoteInlineNodes(node.content, onLinkClick)}</Fragment>
+        <Fragment key={index}>
+          {renderFootnoteInlineNodes(node.content, onLinkClick, searchHighlight)}
+        </Fragment>
       ) : null;
     }
 
-    let content: ReactNode = node.text;
+    const baseOffset = searchHighlight ? searchHighlight.offsetState.current : 0;
+    if (searchHighlight) {
+      searchHighlight.offsetState.current += node.text.length;
+    }
+    let content: ReactNode = searchHighlight
+      ? renderTextWithSearchRanges(node.text, searchHighlight.ranges, baseOffset)
+      : node.text;
     for (const mark of node.marks ?? []) {
       switch (mark.type) {
         case "bold":
@@ -331,11 +537,13 @@ function EditableFootnoteField({
   value,
   placeholder,
   ariaLabel,
+  searchRanges,
   onCommit,
 }: {
   value: string;
   placeholder: string;
   ariaLabel: string;
+  searchRanges?: FootnoteSearchRange[];
   onCommit: (nextValue: string) => void;
 }) {
   const [draft, setDraft] = useState(value);
@@ -355,13 +563,19 @@ function EditableFootnoteField({
     }
   };
 
+  const hasSearchHighlight = draft === value && Boolean(searchRanges?.length) && draft.length > 0;
+
   return (
     <div className="markdown-footnotes__editor">
       <div
         className="markdown-footnotes__mirror"
+        data-search-active={hasSearchHighlight ? "true" : undefined}
         aria-hidden="true"
       >
-        {`${draft || placeholder}\n`}
+        {hasSearchHighlight && searchRanges
+          ? renderTextWithSearchRanges(draft, searchRanges)
+          : draft || placeholder}
+        {"\n"}
       </div>
       <textarea
         rows={1}
@@ -381,6 +595,52 @@ function EditableFootnoteField({
     </div>
   );
 }
+
+function renderSourceToken(token: HighlightedSourceToken, key: number) {
+  return (
+    <span
+      key={key}
+      className="markdown-source-editor__token"
+      data-bold={token.isBold ? "true" : undefined}
+      data-italic={token.isItalic ? "true" : undefined}
+      data-decoration={token.textDecoration}
+      style={
+        {
+          "--shiki-light": token.lightColor,
+          "--shiki-dark": token.darkColor,
+        } as React.CSSProperties
+      }
+    >
+      {token.text}
+    </span>
+  );
+}
+
+const SourceHighlightLine = memo(function SourceHighlightLine({
+  parts,
+}: {
+  parts: HighlightedSourcePart[];
+}) {
+  return (
+    <div className="markdown-source-editor__mirror-line">
+      {parts.length === 0
+        ? "\u200b"
+        : parts.map((part, partIndex) =>
+            "tokens" in part ? (
+              <span
+                key={partIndex}
+                className={`search-result${part.searchMatch === "current" ? " search-result-current" : ""}`}
+                data-search-current={part.searchMatch === "current" ? "true" : undefined}
+              >
+                {part.tokens.map((token, tokenIndex) => renderSourceToken(token, tokenIndex))}
+              </span>
+            ) : (
+              renderSourceToken(part, partIndex)
+            ),
+          )}
+    </div>
+  );
+});
 
 function EditorLinkTooltip({ link, hint }: { link: HoveredEditorLink | null; hint?: string }) {
   if (!link) return null;
@@ -515,8 +775,14 @@ export function MarkdownEditor({
   const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
   const sourceUndoStackRef = useRef<SourceTextEditResult[]>([]);
   const sourceRedoStackRef = useRef<SourceTextEditResult[]>([]);
+  const shellRef = useRef<HTMLDivElement>(null);
   const editorContentRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const openFindRef = useRef<() => void>(() => {});
+  const openReplaceRef = useRef<() => void>(() => {});
+  const pendingSourceScrollRef = useRef(false);
+  const searchTermRef = useRef("");
+  const activeFootnoteDefPosRef = useRef<number | null>(null);
   const initialScrollTopRef = useRef(scrollTop);
   const latestScrollTopRef = useRef(scrollTop);
   const scrollPositionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -539,6 +805,15 @@ export function MarkdownEditor({
   const [, setRemoteSyncTick] = useState(0);
   const [lineNumbers, setLineNumbers] = useState<MarkdownLineNumberItem[]>([]);
   const [lineNumberDigits, setLineNumberDigits] = useState(1);
+  const [findReplaceMode, setFindReplaceMode] = useState<"closed" | "find" | "replace">("closed");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [replaceTerm, setReplaceTerm] = useState("");
+  const [sourceResultIndex, setSourceResultIndex] = useState(0);
+  const [editSearchStats, setEditSearchStats] = useState({ count: 0, current: 0 });
+  const [footnoteSearchMap, setFootnoteSearchMap] =
+    useState<Map<number, FootnoteSearchEntry>>(EMPTY_FOOTNOTE_SEARCH_MAP);
+  const [findFocusTrigger, setFindFocusTrigger] = useState(0);
+  const [findResetTrigger, setFindResetTrigger] = useState(0);
 
   onSaveRef.current = onSave;
   onLockedActionRef.current = onLockedAction;
@@ -812,6 +1087,12 @@ export function MarkdownEditor({
             }
           : undefined,
         shortcuts: {
+          onFind: () => {
+            openFindRef.current();
+          },
+          onReplace: () => {
+            openReplaceRef.current();
+          },
           onSave: () => {
             if (hasCollaborationErrorRef.current || isCollaborationReadOnlyRef.current) return;
             if (isLockedRef.current) {
@@ -879,6 +1160,115 @@ export function MarkdownEditor({
       setHoveredEditorLink(null);
     }
   }, [isSourceMode]);
+
+  const closeFindReplace = useCallback(() => {
+    searchTermRef.current = "";
+    activeFootnoteDefPosRef.current = null;
+    setFindReplaceMode("closed");
+    setSearchTerm("");
+    setReplaceTerm("");
+    setSourceResultIndex(0);
+    setFootnoteSearchMap(EMPTY_FOOTNOTE_SEARCH_MAP);
+    setFindResetTrigger((count) => count + 1);
+  }, []);
+
+  const openFind = useCallback(() => {
+    if (editorModeRef.current === "read" || hasCollaborationErrorRef.current) return;
+    if (isLockedRef.current) {
+      onLockedActionRef.current?.();
+      return;
+    }
+    setFindReplaceMode("find");
+    setFindFocusTrigger((count) => count + 1);
+  }, []);
+
+  const openReplace = useCallback(() => {
+    if (
+      editorModeRef.current === "read" ||
+      hasCollaborationErrorRef.current ||
+      isCollaborationReadOnlyRef.current
+    ) {
+      return;
+    }
+    if (isLockedRef.current) {
+      onLockedActionRef.current?.();
+      return;
+    }
+    setFindReplaceMode("replace");
+    setFindFocusTrigger((count) => count + 1);
+  }, []);
+
+  openFindRef.current = openFind;
+  openReplaceRef.current = openReplace;
+
+  useEffect(() => {
+    if (isLocked || hasCollaborationError || isReadMode) {
+      closeFindReplace();
+    } else if (isCollaborationReadOnly && findReplaceMode === "replace") {
+      setFindReplaceMode("find");
+    }
+  }, [
+    closeFindReplace,
+    findReplaceMode,
+    hasCollaborationError,
+    isCollaborationReadOnly,
+    isLocked,
+    isReadMode,
+  ]);
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    if (findReplaceMode === "closed" || editorMode !== "edit") {
+      editor.commands.setSearchTerm("");
+      editor.commands.setReplaceTerm("");
+      return;
+    }
+    editor.commands.setSearchTerm(searchTerm);
+  }, [editor, editorMode, findReplaceMode, searchTerm]);
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || editorMode !== "edit" || findReplaceMode === "closed") {
+      activeFootnoteDefPosRef.current = null;
+      setEditSearchStats((prev) =>
+        prev.count === 0 && prev.current === 0 ? prev : { count: 0, current: 0 },
+      );
+      setFootnoteSearchMap((prev) => (prev.size === 0 ? prev : EMPTY_FOOTNOTE_SEARCH_MAP));
+      return;
+    }
+
+    const syncStats = () => {
+      if (editor.isDestroyed) return;
+      const storage = (editor as any).storage.searchAndReplace as
+        | {
+            results: Array<{ from: number; to: number }>;
+            resultIndex: number;
+          }
+        | undefined;
+      const results = storage?.results ?? [];
+      const resultIndex = storage?.resultIndex ?? 0;
+      const nextCount = results.length;
+      const nextCurrent = nextCount > 0 ? resultIndex + 1 : 0;
+      setEditSearchStats((prev) =>
+        prev.count === nextCount && prev.current === nextCurrent
+          ? prev
+          : { count: nextCount, current: nextCurrent },
+      );
+
+      const { map: nextMap, activeDefPos } = buildFootnoteSearchMap(
+        editor.state.doc,
+        results,
+        resultIndex,
+      );
+      activeFootnoteDefPosRef.current = activeDefPos;
+      setFootnoteSearchMap((prev) => (areFootnoteSearchMapsEqual(prev, nextMap) ? prev : nextMap));
+    };
+
+    syncStats();
+    editor.on("transaction", syncStats);
+    return () => {
+      editor.off("transaction", syncStats);
+    };
+  }, [editor, editorMode, findReplaceMode]);
 
   useEffect(() => {
     if (!isCollaborative) return;
@@ -1494,6 +1884,33 @@ export function MarkdownEditor({
     { enableOnFormTags: true },
   );
 
+  const shouldHandleFindHotkey = useCallback(
+    (event: KeyboardEvent) =>
+      editorModeRef.current !== "read" &&
+      shouldHandleScopedEditorHotkey(event, shellRef.current, isActive),
+    [isActive],
+  );
+
+  useHotkeys(
+    "mod+f",
+    (event) => {
+      if (!shouldHandleFindHotkey(event)) return;
+      event.preventDefault();
+      openFind();
+    },
+    { enableOnFormTags: true, enabled: isActive && !isReadMode },
+  );
+
+  useHotkeys(
+    "mod+h",
+    (event) => {
+      if (!shouldHandleFindHotkey(event)) return;
+      event.preventDefault();
+      openReplace();
+    },
+    { enableOnFormTags: true, enabled: isActive && !isReadMode },
+  );
+
   const getLiveSourceMarkdown = useCallback(
     (currentEditor: Editor): string => {
       if (editorModeRef.current === "source") {
@@ -1964,6 +2381,248 @@ export function MarkdownEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [highlightSourceInput, isSourceHighlighterReady, isSourceMode],
   );
+  const isSourceSearchActive =
+    isSourceMode && findReplaceMode !== "closed" && searchTerm.length > 0;
+  const sourceSearchMatches = useMemo(
+    () => (isSourceSearchActive ? findTextMatches(highlightSourceInput, searchTerm) : []),
+    [highlightSourceInput, isSourceSearchActive, searchTerm],
+  );
+  const clampedSourceResultIndex =
+    sourceSearchMatches.length === 0
+      ? 0
+      : Math.min(Math.max(0, sourceResultIndex), sourceSearchMatches.length - 1);
+  const highlightedSourceDisplayLines = useMemo(
+    () =>
+      isSourceSearchActive
+        ? applySearchHighlightsToLines(
+            highlightedSourceLines,
+            sourceSearchMatches,
+            clampedSourceResultIndex,
+          )
+        : highlightedSourceLines,
+    [clampedSourceResultIndex, highlightedSourceLines, isSourceSearchActive, sourceSearchMatches],
+  );
+
+  const handleSearchTermChange = useCallback((value: string) => {
+    searchTermRef.current = value;
+    startTransition(() => {
+      setSearchTerm(value);
+      setSourceResultIndex(0);
+    });
+  }, []);
+
+  const handleReplaceTermChange = useCallback((value: string) => {
+    setReplaceTerm(value);
+  }, []);
+
+  const scrollToCurrentEditResult = useCallback(() => {
+    const currentEditor = editorRef.current;
+    if (!currentEditor || currentEditor.isDestroyed) return;
+    const footnoteDefPos = activeFootnoteDefPosRef.current;
+    if (footnoteDefPos !== null && editorContentRef.current) {
+      const targetEl =
+        editorContentRef.current.querySelector<HTMLElement>(
+          `.markdown-footnotes [data-footnote-def-pos="${footnoteDefPos}"] [data-search-current="true"]`,
+        ) ??
+        editorContentRef.current.querySelector<HTMLElement>(
+          `.markdown-footnotes [data-footnote-def-pos="${footnoteDefPos}"]`,
+        );
+      const editorElement = scrollContainerRef.current;
+      if (targetEl && editorElement) {
+        const editorRect = editorElement.getBoundingClientRect();
+        const targetRect = targetEl.getBoundingClientRect();
+        const relativeTop = targetRect.top - editorRect.top + editorElement.scrollTop;
+        editorElement.scrollTo({
+          top: Math.max(0, relativeTop - editorRect.height / 2),
+          behavior: "smooth",
+        });
+        return;
+      }
+    }
+    const storage = (currentEditor as any).storage.searchAndReplace as
+      | {
+          results: Array<{ from: number; to: number }>;
+          resultIndex: number;
+        }
+      | undefined;
+    const results = storage?.results ?? [];
+    const resultIndex = storage?.resultIndex ?? 0;
+    const currentResult = results[resultIndex];
+    if (!currentResult) return;
+
+    const coords = currentEditor.view.coordsAtPos(currentResult.from);
+    const editorElement = scrollContainerRef.current;
+    if (editorElement && coords) {
+      const editorRect = editorElement.getBoundingClientRect();
+      const relativeTop = coords.top - editorRect.top + editorElement.scrollTop;
+      editorElement.scrollTo({
+        top: Math.max(0, relativeTop - editorRect.height / 2),
+        behavior: "smooth",
+      });
+    }
+  }, []);
+
+  const scrollToCurrentSourceResult = useCallback(() => {
+    const scrollContainer = scrollContainerRef.current;
+    const currentEl = sourceMirrorRef.current?.querySelector<HTMLElement>(
+      '[data-search-current="true"]',
+    );
+    if (!scrollContainer || !currentEl) return;
+    const containerRect = scrollContainer.getBoundingClientRect();
+    const targetRect = currentEl.getBoundingClientRect();
+    const relativeTop = targetRect.top - containerRect.top + scrollContainer.scrollTop;
+    scrollContainer.scrollTo({
+      top: Math.max(0, relativeTop - scrollContainer.clientHeight / 2),
+      behavior: "smooth",
+    });
+  }, []);
+
+  const handleFindPrevious = useCallback(() => {
+    if (isSourceMode) {
+      const count = sourceSearchMatches.length;
+      if (count === 0) return;
+      if (count === 1) {
+        scrollToCurrentSourceResult();
+        return;
+      }
+      pendingSourceScrollRef.current = true;
+      setSourceResultIndex((prev) => {
+        const current = Math.min(Math.max(0, prev), count - 1);
+        return (current - 1 + count) % count;
+      });
+      return;
+    }
+    if (!editor || editor.isDestroyed) return;
+    editor.commands.previousSearchResult();
+    setTimeout(scrollToCurrentEditResult, 10);
+  }, [
+    editor,
+    isSourceMode,
+    scrollToCurrentEditResult,
+    scrollToCurrentSourceResult,
+    sourceSearchMatches.length,
+  ]);
+
+  const handleFindNext = useCallback(() => {
+    if (isSourceMode) {
+      const count = sourceSearchMatches.length;
+      if (count === 0) return;
+      if (count === 1) {
+        scrollToCurrentSourceResult();
+        return;
+      }
+      pendingSourceScrollRef.current = true;
+      setSourceResultIndex((prev) => {
+        const current = Math.min(Math.max(0, prev), count - 1);
+        return (current + 1) % count;
+      });
+      return;
+    }
+    if (!editor || editor.isDestroyed) return;
+    editor.commands.nextSearchResult();
+    setTimeout(scrollToCurrentEditResult, 10);
+  }, [
+    editor,
+    isSourceMode,
+    scrollToCurrentEditResult,
+    scrollToCurrentSourceResult,
+    sourceSearchMatches.length,
+  ]);
+
+  useEffect(() => {
+    if (!pendingSourceScrollRef.current || !isSourceMode) return;
+    pendingSourceScrollRef.current = false;
+    scrollToCurrentSourceResult();
+  }, [
+    clampedSourceResultIndex,
+    highlightedSourceDisplayLines,
+    isSourceMode,
+    scrollToCurrentSourceResult,
+  ]);
+
+  const handleFindReplace = useCallback(() => {
+    if (isEditorLockedRef.current) return;
+    const liveSearchTerm = searchTermRef.current;
+    if (isSourceMode) {
+      const currentText = sourceMarkdownRef.current;
+      const matches =
+        highlightSourceInput === currentText && searchTerm === liveSearchTerm
+          ? sourceSearchMatches
+          : findTextMatches(currentText, liveSearchTerm);
+      const matchIndex =
+        matches.length === 0 ? 0 : Math.min(Math.max(0, sourceResultIndex), matches.length - 1);
+      const match = matches[matchIndex];
+      if (!match) return;
+      const textarea = sourceTextareaRef.current;
+      pushSourceUndoSnapshot(
+        currentText,
+        textarea?.selectionStart ?? sourceSelection.start,
+        textarea?.selectionEnd ?? sourceSelection.end,
+      );
+      commitSourceText(replaceMatchAt(currentText, match, replaceTerm));
+      return;
+    }
+    if (!editor || editor.isDestroyed) return;
+    editor.commands.setSearchTerm(liveSearchTerm);
+    editor.commands.setReplaceTerm(replaceTerm);
+    editor.commands.replace();
+  }, [
+    commitSourceText,
+    editor,
+    highlightSourceInput,
+    isSourceMode,
+    pushSourceUndoSnapshot,
+    replaceTerm,
+    searchTerm,
+    sourceResultIndex,
+    sourceSearchMatches,
+    sourceSelection.end,
+    sourceSelection.start,
+  ]);
+
+  const handleFindReplaceAll = useCallback(() => {
+    if (isEditorLockedRef.current) return;
+    const liveSearchTerm = searchTermRef.current;
+    if (isSourceMode) {
+      const currentText = sourceMarkdownRef.current;
+      const matches =
+        highlightSourceInput === currentText && searchTerm === liveSearchTerm
+          ? sourceSearchMatches
+          : findTextMatches(currentText, liveSearchTerm);
+      if (matches.length === 0) return;
+      const textarea = sourceTextareaRef.current;
+      pushSourceUndoSnapshot(
+        currentText,
+        textarea?.selectionStart ?? sourceSelection.start,
+        textarea?.selectionEnd ?? sourceSelection.end,
+      );
+      commitSourceText(replaceAllMatchesInText(currentText, matches, replaceTerm));
+      setSourceResultIndex(0);
+      return;
+    }
+    if (!editor || editor.isDestroyed) return;
+    editor.commands.setSearchTerm(liveSearchTerm);
+    editor.commands.setReplaceTerm(replaceTerm);
+    editor.commands.replaceAll();
+  }, [
+    commitSourceText,
+    editor,
+    highlightSourceInput,
+    isSourceMode,
+    pushSourceUndoSnapshot,
+    replaceTerm,
+    searchTerm,
+    sourceSearchMatches,
+    sourceSelection.end,
+    sourceSelection.start,
+  ]);
+
+  const findResultCount = isSourceMode ? sourceSearchMatches.length : editSearchStats.count;
+  const findCurrentIndex = isSourceMode
+    ? sourceSearchMatches.length > 0
+      ? clampedSourceResultIndex + 1
+      : 0
+    : editSearchStats.current;
   const sourceSelectionState = useMemo(
     () =>
       isSourceMode
@@ -2067,6 +2726,7 @@ export function MarkdownEditor({
 
   return (
     <Box
+      ref={shellRef}
       className="chapter-editor-shell"
       data-markdown-mode={editorMode}
       data-link-modifier-pressed={isLinkModifierPressed ? "true" : undefined}
@@ -2085,6 +2745,8 @@ export function MarkdownEditor({
             hasChanges={hasUnsavedChanges}
             isAgentLocked={isLocked || isCollaborationReadOnly}
             onLockedAction={isLocked ? onLockedAction : undefined}
+            onOpenFind={openFind}
+            onOpenReplace={isCollaborationReadOnly ? undefined : openReplace}
             extraActions={extraToolbarActions}
             toolbarPrefix={toolbarPrefix}
             toolbarActions={toolbarActions}
@@ -2092,6 +2754,33 @@ export function MarkdownEditor({
             sourceAdapter={sourceToolbarAdapter}
           />
         )}
+
+        <AnimatePresence>
+          {findReplaceMode !== "closed" &&
+            !isReadMode &&
+            !isLocked &&
+            !hasCollaborationError &&
+            (isSourceMode || editor) && (
+              <FindReplacePanel
+                key="find-replace-panel"
+                replaceTerm={replaceTerm}
+                onSearchTermChange={handleSearchTermChange}
+                onReplaceTermChange={handleReplaceTermChange}
+                resultCount={findResultCount}
+                currentIndex={findCurrentIndex}
+                onPrevious={handleFindPrevious}
+                onNext={handleFindNext}
+                onReplace={handleFindReplace}
+                onReplaceAll={handleFindReplaceAll}
+                clearOnUnmount={false}
+                focusTrigger={findFocusTrigger}
+                resetTrigger={findResetTrigger}
+                maxWidth={maxWidth}
+                showReplace={findReplaceMode === "replace" && !isCollaborationReadOnly}
+                onClose={closeFindReplace}
+              />
+            )}
+        </AnimatePresence>
 
         <Box
           ref={scrollContainerRef}
@@ -2156,31 +2845,11 @@ export function MarkdownEditor({
                     className="markdown-source-editor__highlight"
                     aria-hidden="true"
                   >
-                    {highlightedSourceLines.map((tokens, index) => (
-                      <div
+                    {highlightedSourceDisplayLines.map((parts, index) => (
+                      <SourceHighlightLine
                         key={index}
-                        className="markdown-source-editor__mirror-line"
-                      >
-                        {tokens.length === 0
-                          ? "\u200b"
-                          : tokens.map((token, tokenIndex) => (
-                              <span
-                                key={tokenIndex}
-                                className="markdown-source-editor__token"
-                                data-bold={token.isBold ? "true" : undefined}
-                                data-italic={token.isItalic ? "true" : undefined}
-                                data-decoration={token.textDecoration}
-                                style={
-                                  {
-                                    "--shiki-light": token.lightColor,
-                                    "--shiki-dark": token.darkColor,
-                                  } as React.CSSProperties
-                                }
-                              >
-                                {token.text}
-                              </span>
-                            ))}
-                      </div>
+                        parts={parts}
+                      />
                     ))}
                   </div>
                   <textarea
@@ -2221,6 +2890,7 @@ export function MarkdownEditor({
                               key={item.label}
                               className="markdown-footnotes__item"
                               data-footnote-def={item.label}
+                              data-footnote-def-pos={item.defPos}
                             >
                               {editorMode === "edit" && !isEditorLocked ? (
                                 <div className="markdown-footnotes__item-row">
@@ -2228,6 +2898,7 @@ export function MarkdownEditor({
                                     value={item.text}
                                     placeholder={t("editor.footnoteContentEditPlaceholder")}
                                     ariaLabel={`${t("editor.footnotes")} ${item.label}`}
+                                    searchRanges={footnoteSearchMap.get(item.defPos)?.ranges}
                                     onCommit={(nextValue) =>
                                       handleFootnoteContentUpdate(item.label, nextValue)
                                     }
@@ -2270,12 +2941,27 @@ export function MarkdownEditor({
                               ) : (
                                 <>
                                   <span className="markdown-footnotes__text">
-                                    {item.content.length > 0
-                                      ? renderFootnoteInlineNodes(
+                                    {(() => {
+                                      const entry =
+                                        editorMode === "edit" && findReplaceMode !== "closed"
+                                          ? footnoteSearchMap.get(item.defPos)
+                                          : undefined;
+                                      if (item.content.length > 0) {
+                                        return renderFootnoteInlineNodes(
                                           item.content,
                                           handleFootnoteLinkClick,
-                                        )
-                                      : item.text}
+                                          entry
+                                            ? {
+                                                ranges: entry.ranges,
+                                                offsetState: { current: -entry.leadingTrim },
+                                              }
+                                            : undefined,
+                                        );
+                                      }
+                                      return entry
+                                        ? renderTextWithSearchRanges(item.text, entry.ranges)
+                                        : item.text;
+                                    })()}
                                   </span>
                                   {item.refCount > 0 && (
                                     <span className="markdown-footnotes__backrefs">

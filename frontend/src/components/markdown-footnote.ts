@@ -98,6 +98,28 @@ export function extractDocumentFootnotes(doc: ProseMirrorNode): CollectedFootnot
   });
 }
 
+export function getHiddenFootnoteDefinitionPositions(doc: ProseMirrorNode): Set<number> {
+  const latestPosByLabel = new Map<string, number>();
+  const hidden = new Set<number>();
+
+  doc.descendants((node, pos) => {
+    if (node.type.name !== "footnoteDefinition") return;
+    const label = String(node.attrs.label ?? "").trim();
+    if (!label) {
+      hidden.add(pos);
+      return false;
+    }
+    const prevPos = latestPosByLabel.get(label);
+    if (prevPos !== undefined) {
+      hidden.add(prevPos);
+    }
+    latestPosByLabel.set(label, pos);
+    return false;
+  });
+
+  return hidden;
+}
+
 export function getMaxFootnoteNumberFromDoc(doc: ProseMirrorNode): number {
   let maxNum = 0;
   doc.descendants((node) => {
