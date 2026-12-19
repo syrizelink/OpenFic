@@ -124,17 +124,21 @@ function processSearches(
     };
   }
 
-  // 收集所有文本节点及其位置
+  // 收集所有文本节点及其位置（仅合并位置连续的相邻文本节点，避免跨过嵌套行内节点如 FootnoteReference）
   doc?.descendants((node, pos) => {
     if (node.isText) {
-      if (textNodesWithPosition[index]) {
+      const text = node.text ?? "";
+      if (!text) return;
+      const current = textNodesWithPosition[index];
+      if (current && current.pos + current.text.length === pos) {
         textNodesWithPosition[index] = {
-          text: textNodesWithPosition[index].text + node.text,
-          pos: textNodesWithPosition[index].pos,
+          text: current.text + text,
+          pos: current.pos,
         };
       } else {
+        if (current) index += 1;
         textNodesWithPosition[index] = {
-          text: `${node.text}`,
+          text,
           pos,
         };
       }
@@ -145,10 +149,12 @@ function processSearches(
 
   textNodesWithPosition = textNodesWithPosition.filter(Boolean);
 
-  // 查找所有匹配项
+  // 查找所有匹配项（逐项追加，避免展开大量参数触发引擎参数上限）
   for (const element of textNodesWithPosition) {
     const { text, pos } = element;
-    results.push(...findTextMatches(text, searchTerm, pos));
+    for (const match of findTextMatches(text, searchTerm, pos)) {
+      results.push(match);
+    }
   }
 
   const clampedIndex =

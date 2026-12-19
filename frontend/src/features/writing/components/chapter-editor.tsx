@@ -19,6 +19,7 @@ import {
   toast,
   type EditorScrollRequest,
 } from "@/components";
+import { shouldHandleScopedEditorHotkey } from "@/components/editor-shortcuts";
 import { EditorStatusBar, type ChapterEditorMode } from "@/components/editor-status-bar";
 import { FindReplacePanel } from "@/components/find-replace-panel";
 import {
@@ -202,6 +203,7 @@ function ChapterEditorContent({
   const queryClient = useQueryClient();
   const { mutateAsync: updateChapter } = useUpdateChapter();
   const { containerRef, scrollbarProps } = useScrollbarAutoHide();
+  const shellRef = useRef<HTMLDivElement>(null);
   const editorContentRef = useRef<HTMLDivElement>(null);
   const initialScrollTopRef = useRef(scrollTop);
   const latestScrollTopRef = useRef(scrollTop);
@@ -1006,6 +1008,7 @@ function ChapterEditorContent({
   useHotkeys(
     "mod+f",
     (event) => {
+      if (!shouldHandleScopedEditorHotkey(event, shellRef.current, isActive)) return;
       event.preventDefault();
       if (hasCollaborationError) return;
       if (isAgentLocked) {
@@ -1014,12 +1017,13 @@ function ChapterEditorContent({
       }
       setFindReplaceMode("find");
     },
-    { enableOnFormTags: true },
+    { enableOnFormTags: true, enabled: isActive },
   );
 
   useHotkeys(
     "mod+h",
     (event) => {
+      if (!shouldHandleScopedEditorHotkey(event, shellRef.current, isActive)) return;
       event.preventDefault();
       if (hasCollaborationError || isCollaborationReadOnly) return;
       if (isAgentLocked) {
@@ -1028,7 +1032,7 @@ function ChapterEditorContent({
       }
       setFindReplaceMode("replace");
     },
-    { enableOnFormTags: true },
+    { enableOnFormTags: true, enabled: isActive },
   );
 
   const handleTitleChange = (newTitle: string) => {
@@ -1211,7 +1215,10 @@ function ChapterEditorContent({
   );
 
   return (
-    <Box className="chapter-editor-shell">
+    <Box
+      ref={shellRef}
+      className="chapter-editor-shell"
+    >
       <div
         style={{ display: "contents" }}
         inert={hasCollaborationError || undefined}
