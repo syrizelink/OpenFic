@@ -21,9 +21,10 @@ interface AllTasksPageProps {
   projectId: string;
   onBack: () => void;
   onTaskClick: (task: TaskListItem) => void;
+  onRenameTask: (taskId: string, title: string) => Promise<void>;
 }
 
-export function AllTasksPage({ projectId, onBack, onTaskClick }: AllTasksPageProps) {
+export function AllTasksPage({ projectId, onBack, onTaskClick, onRenameTask }: AllTasksPageProps) {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -76,10 +77,7 @@ export function AllTasksPage({ projectId, onBack, onTaskClick }: AllTasksPagePro
 
     setSavingTaskId(taskId);
     try {
-      await updateMutation.mutateAsync({
-        taskId,
-        data: { title: trimmedTitle },
-      });
+      await onRenameTask(taskId, trimmedTitle);
       handleCancelEdit();
     } finally {
       setSavingTaskId(null);

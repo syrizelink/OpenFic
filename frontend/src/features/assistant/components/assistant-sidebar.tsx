@@ -1276,6 +1276,12 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
           taskId,
           data: { title },
         });
+        if (
+          taskRenameSeqRef.current.get(taskId) === nextSeq &&
+          currentTaskIdRef.current === taskId
+        ) {
+          setCurrentTaskTitle(title);
+        }
       },
       [updateTaskMutation],
     );
@@ -1991,6 +1997,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
               void refetchRecentTasks();
             }}
             onTaskClick={loadTask}
+            onRenameTask={handleRenameTask}
           />
         ) : (
           <>
