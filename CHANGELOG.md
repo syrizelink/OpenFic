@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.15.0](https://github.com/syrizelink/OpenFic/compare/v0.14.0...v0.15.0) (2026-12-19)
+
+
+### ✨ 新功能
+
+* **agent:** 支持 Agent 工具消息的点击跳转与定位 ([#547](https://github.com/syrizelink/OpenFic/issues/547)) ([@syrizelink](https://github.com/syrizelink)) ([78ee59e](https://github.com/syrizelink/OpenFic/commit/78ee59e68612a0a3db52cd2e673a87c22896d65d))
+* **collaboration:** 支持章节与 Markdown 编辑器的人机实时协同编辑 ([#541](https://github.com/syrizelink/OpenFic/issues/541)) ([@syrizelink](https://github.com/syrizelink)) ([28e29b4](https://github.com/syrizelink/OpenFic/commit/28e29b4a91178cf44ea9ba68c824aa7aecd5634c))
+* **frontend:** 为 Markdown 编辑器添加源码模式与阅读模式 ([#543](https://github.com/syrizelink/OpenFic/issues/543)) ([@syrizelink](https://github.com/syrizelink)) ([f86e677](https://github.com/syrizelink/OpenFic/commit/f86e677c3c459999689da39535ecea8c925b14c9))
+* **frontend:** 为章节编辑器添加无极滚动的阅读模式 ([#544](https://github.com/syrizelink/OpenFic/issues/544)) ([@syrizelink](https://github.com/syrizelink)) ([974f13c](https://github.com/syrizelink/OpenFic/commit/974f13c8d840ed12619b073acc5521c7f1ef5ad1))
+
+
+### 🐛 问题修复
+
+* **agent:** 修复 web_fetch 工具拒绝 text/* 类型内容的问题 ([#513](https://github.com/syrizelink/OpenFic/issues/513)) ([@syrizelink](https://github.com/syrizelink)) ([9d7376e](https://github.com/syrizelink/OpenFic/commit/9d7376e9814846135323a52ef34b350c73625185))
+* **agent:** 修复压缩和子代理调用覆盖上下文占用的问题 ([#524](https://github.com/syrizelink/OpenFic/issues/524)) ([@syrizelink](https://github.com/syrizelink)) ([a8dea74](https://github.com/syrizelink/OpenFic/commit/a8dea74e383ea6fcb96de0fce6f510238b2f3fdd))
+* **agent:** 修复消息导航预览直接显示引用标记的问题 ([#552](https://github.com/syrizelink/OpenFic/issues/552)) ([@syrizelink](https://github.com/syrizelink)) ([c41946e](https://github.com/syrizelink/OpenFic/commit/c41946e93c7977965c886f40ca9080b0cae48c9e))
+* **agent:** 修正默认上下文压缩提示词中的两处笔误 ([#525](https://github.com/syrizelink/OpenFic/issues/525)) ([@mzyas](https://github.com/mzyas)) ([ad0e2ee](https://github.com/syrizelink/OpenFic/commit/ad0e2ee81b5054ebf3a0492376d7cd070ba527a1))
+* **backend:** 修复流式累计用量导致 usage_metadata 重复统计的问题 ([#523](https://github.com/syrizelink/OpenFic/issues/523)) ([@syrizelink](https://github.com/syrizelink)) ([2cfc5d8](https://github.com/syrizelink/OpenFic/commit/2cfc5d8d0e631a35af5e16e6615e8d8a13b7e9da))
+* **desktop:** 修复 macOS 桌面端返回按钮与红绿灯重叠的问题 ([#546](https://github.com/syrizelink/OpenFic/issues/546)) ([@syrizelink](https://github.com/syrizelink)) ([cfb4cae](https://github.com/syrizelink/OpenFic/commit/cfb4caeee5e79c47acd25bd85dc9392808309ff0))
+
+
+### 🧩 插件
+
+* **sdk:** 完善插件选区 SDK 上下文信息与光标位置引用能力 ([#545](https://github.com/syrizelink/OpenFic/issues/545)) ([@syrizelink](https://github.com/syrizelink)) ([9d46283](https://github.com/syrizelink/OpenFic/commit/9d4628306d59471853f9d7f9da8123416c2c0f1e))
+
+
+### ⚡ 性能优化
+
+* **agent:** 优化 Agent 消息列表折叠展开与滚动渲染性能 ([#548](https://github.com/syrizelink/OpenFic/issues/548)) ([@syrizelink](https://github.com/syrizelink)) ([96a3fa4](https://github.com/syrizelink/OpenFic/commit/96a3fa44f36fa14f5369a8fdaa7cb694e9a19e32))
+
+
+### 🔧 杂项
+
+* **agent:** 切换或打开已有会话时自动恢复上次使用的智能体、模型和思考强度 ([#553](https://github.com/syrizelink/OpenFic/issues/553)) ([@syrizelink](https://github.com/syrizelink)) ([50e498d](https://github.com/syrizelink/OpenFic/commit/50e498db22e6e2b419c88989da23f85b03c2aed0))
+* **assistant:** 允许分叉会话时指定名称并为相关会话添加分叉标识 ([#551](https://github.com/syrizelink/OpenFic/issues/551)) ([@syrizelink](https://github.com/syrizelink)) ([df060af](https://github.com/syrizelink/OpenFic/commit/df060af661a376d6ba7a827bc3068a8f51e725c7))
+* **frontend:** 为 Markdown 编辑器添加文内查找与替换功能 ([#554](https://github.com/syrizelink/OpenFic/issues/554)) ([@syrizelink](https://github.com/syrizelink)) ([44862de](https://github.com/syrizelink/OpenFic/commit/44862de62c864b29f945ffb1cf20999d64ab4927))
+* **frontend:** 全面优化各个页面的 UI/UX 细节问题 ([#530](https://github.com/syrizelink/OpenFic/issues/530)) ([@syrizelink](https://github.com/syrizelink)) ([e2b7c4b](https://github.com/syrizelink/OpenFic/commit/e2b7c4b0aa9b5183365a39307fa323bcb31172a3))
+
 ## [0.14.0](https://github.com/syrizelink/OpenFic/compare/v0.13.0...v0.14.0) (2026-11-27)
 
 
