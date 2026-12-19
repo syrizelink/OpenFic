@@ -20,6 +20,7 @@ import {
   type EditorScrollRequest,
 } from "@/components";
 import { EditorStatusBar, type ChapterEditorMode } from "@/components/editor-status-bar";
+import { FindReplacePanel } from "@/components/find-replace-panel";
 import {
   buildChapterMentionTag,
   buildLineRangeMentionTag,
@@ -74,7 +75,6 @@ import {
   isRemoteWritingEntityNewer,
 } from "../lib/writing-working-copy";
 import { useTabsStore } from "../store/use-tabs-store";
-import { FindReplacePanel } from "./find-replace-panel";
 
 const MANUAL_SAVE_EVENT = "openfic:chapter-editor-manual-save";
 const COLLAB_TITLE_DRAFT_PREFIX = "openfic-collaboration:title-draft:";

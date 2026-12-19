@@ -817,12 +817,14 @@
   text-indent: 0;
 }
 
-.tiptap-editor .search-result {
+.tiptap-editor .search-result,
+.markdown-source-editor__highlight .search-result {
   background-color: var(--yellow-a5);
   border-radius: 2px;
 }
 
-.tiptap-editor .search-result-current {
+.tiptap-editor .search-result-current,
+.markdown-source-editor__highlight .search-result-current {
   background-color: var(--orange-a7);
 }
 

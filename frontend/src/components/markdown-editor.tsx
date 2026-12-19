@@ -6,8 +6,10 @@ import type { EditorView } from "@tiptap/pm/view";
 import { useEditor, EditorContent } from "@tiptap/react";
 import type { Editor } from "@tiptap/react";
 import { CornerDownLeft } from "lucide-react";
+import { AnimatePresence } from "motion/react";
 import {
   Fragment,
+  memo,
   startTransition,
   useCallback,
   useDeferredValue,
@@ -44,6 +46,7 @@ import {
   type EditorToolbarExtraAction,
 } from "./editor-toolbar";
 import { ExternalLinkSafetyDialog } from "./external-link-safety-dialog";
+import { FindReplacePanel } from "./find-replace-panel";
 import {
   applyEditsToYText,
   computeTextEdits,
@@ -84,10 +87,14 @@ import {
   type SourceTextEditResult,
 } from "./markdown-source-commands";
 import {
+  applySearchHighlightsToLines,
   ensureMarkdownSourceHighlighter,
   highlightMarkdownSourceLines,
   isMarkdownSourceHighlighterReady,
+  type HighlightedSourcePart,
+  type HighlightedSourceToken,
 } from "./markdown-source-highlight";
+import { findTextMatches, replaceAllMatchesInText, replaceMatchAt } from "./search-and-replace";
 import { TitleInput } from "./title-input";
 
 const MARKDOWN_LOCAL_ORIGIN = "openfic-markdown-local";
@@ -382,6 +389,52 @@ function EditableFootnoteField({
   );
 }
 
+function renderSourceToken(token: HighlightedSourceToken, key: number) {
+  return (
+    <span
+      key={key}
+      className="markdown-source-editor__token"
+      data-bold={token.isBold ? "true" : undefined}
+      data-italic={token.isItalic ? "true" : undefined}
+      data-decoration={token.textDecoration}
+      style={
+        {
+          "--shiki-light": token.lightColor,
+          "--shiki-dark": token.darkColor,
+        } as React.CSSProperties
+      }
+    >
+      {token.text}
+    </span>
+  );
+}
+
+const SourceHighlightLine = memo(function SourceHighlightLine({
+  parts,
+}: {
+  parts: HighlightedSourcePart[];
+}) {
+  return (
+    <div className="markdown-source-editor__mirror-line">
+      {parts.length === 0
+        ? "\u200b"
+        : parts.map((part, partIndex) =>
+            "tokens" in part ? (
+              <span
+                key={partIndex}
+                className={`search-result${part.searchMatch === "current" ? " search-result-current" : ""}`}
+                data-search-current={part.searchMatch === "current" ? "true" : undefined}
+              >
+                {part.tokens.map((token, tokenIndex) => renderSourceToken(token, tokenIndex))}
+              </span>
+            ) : (
+              renderSourceToken(part, partIndex)
+            ),
+          )}
+    </div>
+  );
+});
+
 function EditorLinkTooltip({ link, hint }: { link: HoveredEditorLink | null; hint?: string }) {
   if (!link) return null;
 
@@ -515,8 +568,14 @@ export function MarkdownEditor({
   const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
   const sourceUndoStackRef = useRef<SourceTextEditResult[]>([]);
   const sourceRedoStackRef = useRef<SourceTextEditResult[]>([]);
+  const shellRef = useRef<HTMLDivElement>(null);
   const editorContentRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const openFindRef = useRef<() => void>(() => {});
+  const openReplaceRef = useRef<() => void>(() => {});
+  const pendingSourceScrollRef = useRef(false);
+  const searchTermRef = useRef("");
+  const replaceTermRef = useRef("");
   const initialScrollTopRef = useRef(scrollTop);
   const latestScrollTopRef = useRef(scrollTop);
   const scrollPositionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -539,6 +598,11 @@ export function MarkdownEditor({
   const [, setRemoteSyncTick] = useState(0);
   const [lineNumbers, setLineNumbers] = useState<MarkdownLineNumberItem[]>([]);
   const [lineNumberDigits, setLineNumberDigits] = useState(1);
+  const [findReplaceMode, setFindReplaceMode] = useState<"closed" | "find" | "replace">("closed");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [sourceResultIndex, setSourceResultIndex] = useState(0);
+  const [editSearchStats, setEditSearchStats] = useState({ count: 0, current: 0 });
+  const [findFocusTrigger, setFindFocusTrigger] = useState(0);
 
   onSaveRef.current = onSave;
   onLockedActionRef.current = onLockedAction;
@@ -812,6 +876,12 @@ export function MarkdownEditor({
             }
           : undefined,
         shortcuts: {
+          onFind: () => {
+            openFindRef.current();
+          },
+          onReplace: () => {
+            openReplaceRef.current();
+          },
           onSave: () => {
             if (hasCollaborationErrorRef.current || isCollaborationReadOnlyRef.current) return;
             if (isLockedRef.current) {
@@ -879,6 +949,102 @@ export function MarkdownEditor({
       setHoveredEditorLink(null);
     }
   }, [isSourceMode]);
+
+  const closeFindReplace = useCallback(() => {
+    searchTermRef.current = "";
+    replaceTermRef.current = "";
+    setFindReplaceMode("closed");
+    setSearchTerm("");
+    setSourceResultIndex(0);
+  }, []);
+
+  const openFind = useCallback(() => {
+    if (editorModeRef.current === "read" || hasCollaborationErrorRef.current) return;
+    if (isLockedRef.current) {
+      onLockedActionRef.current?.();
+      return;
+    }
+    setFindReplaceMode("find");
+    setFindFocusTrigger((count) => count + 1);
+  }, []);
+
+  const openReplace = useCallback(() => {
+    if (
+      editorModeRef.current === "read" ||
+      hasCollaborationErrorRef.current ||
+      isCollaborationReadOnlyRef.current
+    ) {
+      return;
+    }
+    if (isLockedRef.current) {
+      onLockedActionRef.current?.();
+      return;
+    }
+    setFindReplaceMode("replace");
+    setFindFocusTrigger((count) => count + 1);
+  }, []);
+
+  openFindRef.current = openFind;
+  openReplaceRef.current = openReplace;
+
+  useEffect(() => {
+    if (isLocked || hasCollaborationError || isReadMode) {
+      closeFindReplace();
+    } else if (isCollaborationReadOnly && findReplaceMode === "replace") {
+      setFindReplaceMode("find");
+    }
+  }, [
+    closeFindReplace,
+    findReplaceMode,
+    hasCollaborationError,
+    isCollaborationReadOnly,
+    isLocked,
+    isReadMode,
+  ]);
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    if (findReplaceMode === "closed" || editorMode !== "edit") {
+      editor.commands.setSearchTerm("");
+      editor.commands.setReplaceTerm("");
+      return;
+    }
+    editor.commands.setSearchTerm(searchTerm);
+  }, [editor, editorMode, findReplaceMode, searchTerm]);
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || editorMode !== "edit" || findReplaceMode === "closed") {
+      setEditSearchStats((prev) =>
+        prev.count === 0 && prev.current === 0 ? prev : { count: 0, current: 0 },
+      );
+      return;
+    }
+
+    const syncStats = () => {
+      if (editor.isDestroyed) return;
+      const storage = (editor as any).storage.searchAndReplace as
+        | {
+            results: Array<{ from: number; to: number }>;
+            resultIndex: number;
+          }
+        | undefined;
+      const results = storage?.results ?? [];
+      const resultIndex = storage?.resultIndex ?? 0;
+      const nextCount = results.length;
+      const nextCurrent = nextCount > 0 ? resultIndex + 1 : 0;
+      setEditSearchStats((prev) =>
+        prev.count === nextCount && prev.current === nextCurrent
+          ? prev
+          : { count: nextCount, current: nextCurrent },
+      );
+    };
+
+    syncStats();
+    editor.on("transaction", syncStats);
+    return () => {
+      editor.off("transaction", syncStats);
+    };
+  }, [editor, editorMode, findReplaceMode]);
 
   useEffect(() => {
     if (!isCollaborative) return;
@@ -1494,6 +1660,40 @@ export function MarkdownEditor({
     { enableOnFormTags: true },
   );
 
+  const shouldHandleFindHotkey = useCallback(
+    (event: KeyboardEvent) => {
+      if (!isActive || editorModeRef.current === "read" || event.defaultPrevented) {
+        return false;
+      }
+      const shell = shellRef.current;
+      if (!shell) return true;
+      const target = event.target instanceof Element ? event.target : null;
+      const targetShell = target?.closest(".chapter-editor-shell");
+      return !targetShell || targetShell === shell;
+    },
+    [isActive],
+  );
+
+  useHotkeys(
+    "mod+f",
+    (event) => {
+      if (!shouldHandleFindHotkey(event)) return;
+      event.preventDefault();
+      openFind();
+    },
+    { enableOnFormTags: true, enabled: isActive && !isReadMode },
+  );
+
+  useHotkeys(
+    "mod+h",
+    (event) => {
+      if (!shouldHandleFindHotkey(event)) return;
+      event.preventDefault();
+      openReplace();
+    },
+    { enableOnFormTags: true, enabled: isActive && !isReadMode },
+  );
+
   const getLiveSourceMarkdown = useCallback(
     (currentEditor: Editor): string => {
       if (editorModeRef.current === "source") {
@@ -1964,6 +2164,227 @@ export function MarkdownEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [highlightSourceInput, isSourceHighlighterReady, isSourceMode],
   );
+  const isSourceSearchActive =
+    isSourceMode && findReplaceMode !== "closed" && searchTerm.length > 0;
+  const sourceSearchMatches = useMemo(
+    () => (isSourceSearchActive ? findTextMatches(highlightSourceInput, searchTerm) : []),
+    [highlightSourceInput, isSourceSearchActive, searchTerm],
+  );
+  const clampedSourceResultIndex =
+    sourceSearchMatches.length === 0
+      ? 0
+      : Math.min(Math.max(0, sourceResultIndex), sourceSearchMatches.length - 1);
+  const highlightedSourceDisplayLines = useMemo(
+    () =>
+      isSourceSearchActive
+        ? applySearchHighlightsToLines(
+            highlightedSourceLines,
+            sourceSearchMatches,
+            clampedSourceResultIndex,
+          )
+        : highlightedSourceLines,
+    [clampedSourceResultIndex, highlightedSourceLines, isSourceSearchActive, sourceSearchMatches],
+  );
+
+  const handleSearchTermChange = useCallback((value: string) => {
+    searchTermRef.current = value;
+    startTransition(() => {
+      setSearchTerm(value);
+      setSourceResultIndex(0);
+    });
+  }, []);
+
+  const handleReplaceTermChange = useCallback((value: string) => {
+    replaceTermRef.current = value;
+  }, []);
+
+  const scrollToCurrentEditResult = useCallback(() => {
+    const currentEditor = editorRef.current;
+    if (!currentEditor || currentEditor.isDestroyed) return;
+    const storage = (currentEditor as any).storage.searchAndReplace as
+      | {
+          results: Array<{ from: number; to: number }>;
+          resultIndex: number;
+        }
+      | undefined;
+    const results = storage?.results ?? [];
+    const resultIndex = storage?.resultIndex ?? 0;
+    const currentResult = results[resultIndex];
+    if (!currentResult) return;
+
+    const coords = currentEditor.view.coordsAtPos(currentResult.from);
+    const editorElement = scrollContainerRef.current;
+    if (editorElement && coords) {
+      const editorRect = editorElement.getBoundingClientRect();
+      const relativeTop = coords.top - editorRect.top + editorElement.scrollTop;
+      editorElement.scrollTo({
+        top: Math.max(0, relativeTop - editorRect.height / 2),
+        behavior: "smooth",
+      });
+    }
+  }, []);
+
+  const scrollToCurrentSourceResult = useCallback(() => {
+    const scrollContainer = scrollContainerRef.current;
+    const currentEl = sourceMirrorRef.current?.querySelector<HTMLElement>(
+      '[data-search-current="true"]',
+    );
+    if (!scrollContainer || !currentEl) return;
+    const containerRect = scrollContainer.getBoundingClientRect();
+    const targetRect = currentEl.getBoundingClientRect();
+    const relativeTop = targetRect.top - containerRect.top + scrollContainer.scrollTop;
+    scrollContainer.scrollTo({
+      top: Math.max(0, relativeTop - scrollContainer.clientHeight / 2),
+      behavior: "smooth",
+    });
+  }, []);
+
+  const handleFindPrevious = useCallback(() => {
+    if (isSourceMode) {
+      const count = sourceSearchMatches.length;
+      if (count === 0) return;
+      if (count === 1) {
+        scrollToCurrentSourceResult();
+        return;
+      }
+      pendingSourceScrollRef.current = true;
+      setSourceResultIndex((prev) => {
+        const current = Math.min(Math.max(0, prev), count - 1);
+        return (current - 1 + count) % count;
+      });
+      return;
+    }
+    if (!editor || editor.isDestroyed) return;
+    editor.commands.previousSearchResult();
+    setTimeout(scrollToCurrentEditResult, 10);
+  }, [
+    editor,
+    isSourceMode,
+    scrollToCurrentEditResult,
+    scrollToCurrentSourceResult,
+    sourceSearchMatches.length,
+  ]);
+
+  const handleFindNext = useCallback(() => {
+    if (isSourceMode) {
+      const count = sourceSearchMatches.length;
+      if (count === 0) return;
+      if (count === 1) {
+        scrollToCurrentSourceResult();
+        return;
+      }
+      pendingSourceScrollRef.current = true;
+      setSourceResultIndex((prev) => {
+        const current = Math.min(Math.max(0, prev), count - 1);
+        return (current + 1) % count;
+      });
+      return;
+    }
+    if (!editor || editor.isDestroyed) return;
+    editor.commands.nextSearchResult();
+    setTimeout(scrollToCurrentEditResult, 10);
+  }, [
+    editor,
+    isSourceMode,
+    scrollToCurrentEditResult,
+    scrollToCurrentSourceResult,
+    sourceSearchMatches.length,
+  ]);
+
+  useEffect(() => {
+    if (!pendingSourceScrollRef.current || !isSourceMode) return;
+    pendingSourceScrollRef.current = false;
+    scrollToCurrentSourceResult();
+  }, [
+    clampedSourceResultIndex,
+    highlightedSourceDisplayLines,
+    isSourceMode,
+    scrollToCurrentSourceResult,
+  ]);
+
+  const handleFindReplace = useCallback(() => {
+    if (isEditorLockedRef.current) return;
+    const liveSearchTerm = searchTermRef.current;
+    const liveReplaceTerm = replaceTermRef.current;
+    if (isSourceMode) {
+      const currentText = sourceMarkdownRef.current;
+      const matches =
+        highlightSourceInput === currentText && searchTerm === liveSearchTerm
+          ? sourceSearchMatches
+          : findTextMatches(currentText, liveSearchTerm);
+      const matchIndex =
+        matches.length === 0 ? 0 : Math.min(Math.max(0, sourceResultIndex), matches.length - 1);
+      const match = matches[matchIndex];
+      if (!match) return;
+      const textarea = sourceTextareaRef.current;
+      pushSourceUndoSnapshot(
+        currentText,
+        textarea?.selectionStart ?? sourceSelection.start,
+        textarea?.selectionEnd ?? sourceSelection.end,
+      );
+      commitSourceText(replaceMatchAt(currentText, match, liveReplaceTerm));
+      return;
+    }
+    if (!editor || editor.isDestroyed) return;
+    editor.commands.setSearchTerm(liveSearchTerm);
+    editor.commands.setReplaceTerm(liveReplaceTerm);
+    editor.commands.replace();
+  }, [
+    commitSourceText,
+    editor,
+    highlightSourceInput,
+    isSourceMode,
+    pushSourceUndoSnapshot,
+    searchTerm,
+    sourceResultIndex,
+    sourceSearchMatches,
+    sourceSelection.end,
+    sourceSelection.start,
+  ]);
+
+  const handleFindReplaceAll = useCallback(() => {
+    if (isEditorLockedRef.current) return;
+    const liveSearchTerm = searchTermRef.current;
+    const liveReplaceTerm = replaceTermRef.current;
+    if (isSourceMode) {
+      const currentText = sourceMarkdownRef.current;
+      const matches =
+        highlightSourceInput === currentText && searchTerm === liveSearchTerm
+          ? sourceSearchMatches
+          : findTextMatches(currentText, liveSearchTerm);
+      if (matches.length === 0) return;
+      const textarea = sourceTextareaRef.current;
+      pushSourceUndoSnapshot(
+        currentText,
+        textarea?.selectionStart ?? sourceSelection.start,
+        textarea?.selectionEnd ?? sourceSelection.end,
+      );
+      commitSourceText(replaceAllMatchesInText(currentText, matches, liveReplaceTerm));
+      setSourceResultIndex(0);
+      return;
+    }
+    if (!editor || editor.isDestroyed) return;
+    editor.commands.setSearchTerm(liveSearchTerm);
+    editor.commands.setReplaceTerm(liveReplaceTerm);
+    editor.commands.replaceAll();
+  }, [
+    commitSourceText,
+    editor,
+    highlightSourceInput,
+    isSourceMode,
+    pushSourceUndoSnapshot,
+    searchTerm,
+    sourceSearchMatches,
+    sourceSelection.end,
+    sourceSelection.start,
+  ]);
+
+  const findResultCount = isSourceMode ? sourceSearchMatches.length : editSearchStats.count;
+  const findCurrentIndex = isSourceMode
+    ? sourceSearchMatches.length > 0
+      ? clampedSourceResultIndex + 1
+      : 0
+    : editSearchStats.current;
   const sourceSelectionState = useMemo(
     () =>
       isSourceMode
@@ -2067,6 +2488,7 @@ export function MarkdownEditor({
 
   return (
     <Box
+      ref={shellRef}
       className="chapter-editor-shell"
       data-markdown-mode={editorMode}
       data-link-modifier-pressed={isLinkModifierPressed ? "true" : undefined}
@@ -2085,6 +2507,8 @@ export function MarkdownEditor({
             hasChanges={hasUnsavedChanges}
             isAgentLocked={isLocked || isCollaborationReadOnly}
             onLockedAction={isLocked ? onLockedAction : undefined}
+            onOpenFind={openFind}
+            onOpenReplace={isCollaborationReadOnly ? undefined : openReplace}
             extraActions={extraToolbarActions}
             toolbarPrefix={toolbarPrefix}
             toolbarActions={toolbarActions}
@@ -2092,6 +2516,31 @@ export function MarkdownEditor({
             sourceAdapter={sourceToolbarAdapter}
           />
         )}
+
+        <AnimatePresence>
+          {findReplaceMode !== "closed" &&
+            !isReadMode &&
+            !isLocked &&
+            !hasCollaborationError &&
+            (isSourceMode || editor) && (
+              <FindReplacePanel
+                key="find-replace-panel"
+                onSearchTermChange={handleSearchTermChange}
+                onReplaceTermChange={handleReplaceTermChange}
+                resultCount={findResultCount}
+                currentIndex={findCurrentIndex}
+                onPrevious={handleFindPrevious}
+                onNext={handleFindNext}
+                onReplace={handleFindReplace}
+                onReplaceAll={handleFindReplaceAll}
+                clearOnUnmount={false}
+                focusTrigger={findFocusTrigger}
+                maxWidth={maxWidth}
+                showReplace={findReplaceMode === "replace" && !isCollaborationReadOnly}
+                onClose={closeFindReplace}
+              />
+            )}
+        </AnimatePresence>
 
         <Box
           ref={scrollContainerRef}
@@ -2156,31 +2605,11 @@ export function MarkdownEditor({
                     className="markdown-source-editor__highlight"
                     aria-hidden="true"
                   >
-                    {highlightedSourceLines.map((tokens, index) => (
-                      <div
+                    {highlightedSourceDisplayLines.map((parts, index) => (
+                      <SourceHighlightLine
                         key={index}
-                        className="markdown-source-editor__mirror-line"
-                      >
-                        {tokens.length === 0
-                          ? "\u200b"
-                          : tokens.map((token, tokenIndex) => (
-                              <span
-                                key={tokenIndex}
-                                className="markdown-source-editor__token"
-                                data-bold={token.isBold ? "true" : undefined}
-                                data-italic={token.isItalic ? "true" : undefined}
-                                data-decoration={token.textDecoration}
-                                style={
-                                  {
-                                    "--shiki-light": token.lightColor,
-                                    "--shiki-dark": token.darkColor,
-                                  } as React.CSSProperties
-                                }
-                              >
-                                {token.text}
-                              </span>
-                            ))}
-                      </div>
+                        parts={parts}
+                      />
                     ))}
                   </div>
                   <textarea
