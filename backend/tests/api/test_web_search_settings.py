@@ -39,6 +39,7 @@ async def test_get_web_search_settings_default(client: AsyncClient) -> None:
         "searxng": False,
         "serper": False,
         "tavily": False,
+        "webrouter": False,
         "youcom": False,
         "zhipu": False,
     }
@@ -68,6 +69,7 @@ async def test_get_web_search_providers(client: AsyncClient) -> None:
         "searxng",
         "serper",
         "tavily",
+        "webrouter",
         "youcom",
         "zhipu",
     ]
@@ -76,6 +78,7 @@ async def test_get_web_search_providers(client: AsyncClient) -> None:
     assert by_name["keenable"]["requires_api_key"] is False
     assert by_name["searxng"]["requires_api_key"] is False
     assert by_name["youcom"]["requires_api_key"] is False
+    assert by_name["webrouter"]["requires_api_key"] is False
     assert by_name["tavily"]["requires_api_key"] is True
 
 
