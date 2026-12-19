@@ -1,6 +1,7 @@
 import { Box, Tooltip } from "@radix-ui/themes";
 import { useQuery } from "@tanstack/react-query";
 import type { JSONContent } from "@tiptap/core";
+import type { Node as PMNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { useEditor, EditorContent } from "@tiptap/react";
@@ -239,47 +240,191 @@ interface HoveredFootnote {
   bottom: number;
 }
 
-function renderHighlightedPlainText(
-  text: string,
-  searchTerm: string,
-  activeMatchIndex: number,
-  counter?: { current: number },
-): ReactNode {
-  if (!searchTerm || !text) return text;
-  const matches = findTextMatches(text, searchTerm);
-  if (matches.length === 0) return text;
+interface FootnoteSearchRange {
+  from: number;
+  to: number;
+  isCurrent: boolean;
+}
 
-  const nodes: ReactNode[] = [];
-  let cursor = 0;
-  for (let i = 0; i < matches.length; i += 1) {
-    const match = matches[i];
-    if (match.from > cursor) {
-      nodes.push(text.slice(cursor, match.from));
+interface FootnoteSearchEntry {
+  ranges: FootnoteSearchRange[];
+  leadingTrim: number;
+}
+
+const EMPTY_FOOTNOTE_SEARCH_MAP = new Map<string, FootnoteSearchEntry>();
+
+function areFootnoteSearchMapsEqual(
+  a: Map<string, FootnoteSearchEntry>,
+  b: Map<string, FootnoteSearchEntry>,
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const [label, aEntry] of a) {
+    const bEntry = b.get(label);
+    if (
+      !bEntry ||
+      aEntry.leadingTrim !== bEntry.leadingTrim ||
+      aEntry.ranges.length !== bEntry.ranges.length
+    ) {
+      return false;
     }
-    const localIndex = counter ? counter.current : i;
-    if (counter) counter.current += 1;
-    const isCurrent = localIndex === activeMatchIndex;
-    nodes.push(
-      <span
-        key={i}
-        className={`search-result${isCurrent ? " search-result-current" : ""}`}
-        data-search-current={isCurrent ? "true" : undefined}
-      >
-        {text.slice(match.from, match.to)}
-      </span>,
-    );
-    cursor = match.to;
+    for (let i = 0; i < aEntry.ranges.length; i += 1) {
+      if (
+        aEntry.ranges[i].from !== bEntry.ranges[i].from ||
+        aEntry.ranges[i].to !== bEntry.ranges[i].to ||
+        aEntry.ranges[i].isCurrent !== bEntry.ranges[i].isCurrent
+      ) {
+        return false;
+      }
+    }
   }
-  if (cursor < text.length) {
-    nodes.push(text.slice(cursor));
+  return true;
+}
+
+function buildFootnoteSearchMap(
+  doc: PMNode,
+  results: Array<{ from: number; to: number }>,
+  resultIndex: number,
+): { map: Map<string, FootnoteSearchEntry>; activeLabel: string | null } {
+  const map = new Map<string, FootnoteSearchEntry>();
+  let activeLabel: string | null = null;
+  if (results.length === 0) return { map, activeLabel };
+
+  let matchCursor = 0;
+  doc.descendants((defNode, defPos) => {
+    if (defNode.type.name !== "footnoteDefinition") return;
+    const defEnd = defPos + defNode.nodeSize;
+
+    while (matchCursor < results.length && results[matchCursor].to <= defPos) {
+      matchCursor += 1;
+    }
+    if (matchCursor >= results.length || results[matchCursor].from >= defEnd) {
+      return false;
+    }
+
+    const label = String(defNode.attrs.label ?? "").trim();
+    if (!label) return false;
+
+    const rawText = defNode.textContent;
+    const leadingTrim = rawText.length - rawText.trimStart().length;
+    const ranges: FootnoteSearchRange[] = [];
+    let flatOffset = 0;
+    let localMatchIdx = matchCursor;
+
+    defNode.descendants((node, relPos) => {
+      const nodeDocStart = defPos + 1 + relPos;
+      if (node.type.name === "footnoteReference") {
+        flatOffset += node.textContent.length;
+        return false;
+      }
+      if (!node.isText || !node.text) return;
+
+      const textStart = nodeDocStart;
+      const textEnd = textStart + node.text.length;
+
+      while (localMatchIdx < results.length && results[localMatchIdx].to <= textStart) {
+        localMatchIdx += 1;
+      }
+
+      let scanIdx = localMatchIdx;
+      while (scanIdx < results.length && results[scanIdx].from < textEnd) {
+        const match = results[scanIdx];
+        const overlapStart = Math.max(textStart, match.from);
+        const overlapEnd = Math.min(textEnd, match.to);
+        if (overlapEnd > overlapStart) {
+          const isCurrent = scanIdx === resultIndex;
+          if (isCurrent) activeLabel = label;
+          const mappedFrom = flatOffset + (overlapStart - textStart) - leadingTrim;
+          const mappedTo = flatOffset + (overlapEnd - textStart) - leadingTrim;
+          const prev = ranges[ranges.length - 1];
+          // Merge contiguous slices belonging to the same match across adjacent mark nodes.
+          if (
+            prev &&
+            prev.to === mappedFrom &&
+            prev.isCurrent === isCurrent &&
+            match.from < overlapStart
+          ) {
+            prev.to = mappedTo;
+          } else {
+            ranges.push({ from: mappedFrom, to: mappedTo, isCurrent });
+          }
+        }
+        if (match.to <= textEnd) {
+          scanIdx += 1;
+        } else {
+          break;
+        }
+      }
+
+      flatOffset += node.text.length;
+    });
+
+    if (ranges.length > 0) {
+      map.set(label, { ranges, leadingTrim });
+    }
+    return false;
+  });
+
+  return { map, activeLabel };
+}
+
+function getFootnoteJsonTextLength(node: JSONContent): number {
+  if (typeof node.text === "string") return node.text.length;
+  if (!node.content?.length) return 0;
+  let length = 0;
+  for (const child of node.content) {
+    length += getFootnoteJsonTextLength(child);
+  }
+  return length;
+}
+
+function renderTextWithSearchRanges(
+  text: string,
+  ranges: FootnoteSearchRange[],
+  baseOffset = 0,
+): ReactNode {
+  if (!text || ranges.length === 0) return text;
+
+  const textEnd = baseOffset + text.length;
+  const nodes: ReactNode[] = [];
+  let cursor = baseOffset;
+  let key = 0;
+
+  for (let i = 0; i < ranges.length; i += 1) {
+    const range = ranges[i];
+    if (range.to <= cursor) continue;
+    if (range.from >= textEnd) break;
+
+    const overlapStart = Math.max(cursor, range.from);
+    const overlapEnd = Math.min(textEnd, range.to);
+
+    if (overlapStart > cursor) {
+      nodes.push(text.slice(cursor - baseOffset, overlapStart - baseOffset));
+    }
+    if (overlapEnd > overlapStart) {
+      const isCurrentStart = range.isCurrent && overlapStart === range.from;
+      nodes.push(
+        <span
+          key={key++}
+          className={`search-result${range.isCurrent ? " search-result-current" : ""}`}
+          data-search-current={isCurrentStart ? "true" : undefined}
+        >
+          {text.slice(overlapStart - baseOffset, overlapEnd - baseOffset)}
+        </span>,
+      );
+      cursor = overlapEnd;
+    }
+  }
+
+  if (cursor === baseOffset) return text;
+  if (cursor < textEnd) {
+    nodes.push(text.slice(cursor - baseOffset));
   }
   return nodes;
 }
 
 interface FootnoteSearchHighlight {
-  searchTerm: string;
-  activeMatchIndex: number;
-  counter: { current: number };
+  ranges: FootnoteSearchRange[];
+  offsetState: { current: number };
 }
 
 function renderFootnoteInlineNodes(
@@ -293,6 +438,10 @@ function renderFootnoteInlineNodes(
     }
     if (node.type === "footnoteReference") {
       const label = String(node.attrs?.label ?? "");
+      if (searchHighlight) {
+        const refTextLen = getFootnoteJsonTextLength(node) || label.length;
+        searchHighlight.offsetState.current += refTextLen;
+      }
       return (
         <sup
           key={index}
@@ -310,13 +459,12 @@ function renderFootnoteInlineNodes(
       ) : null;
     }
 
+    const baseOffset = searchHighlight ? searchHighlight.offsetState.current : 0;
+    if (searchHighlight) {
+      searchHighlight.offsetState.current += node.text.length;
+    }
     let content: ReactNode = searchHighlight
-      ? renderHighlightedPlainText(
-          node.text,
-          searchHighlight.searchTerm,
-          searchHighlight.activeMatchIndex,
-          searchHighlight.counter,
-        )
+      ? renderTextWithSearchRanges(node.text, searchHighlight.ranges, baseOffset)
       : node.text;
     for (const mark of node.marks ?? []) {
       switch (mark.type) {
@@ -392,15 +540,13 @@ function EditableFootnoteField({
   value,
   placeholder,
   ariaLabel,
-  searchTerm = "",
-  activeMatchIndex = -1,
+  searchRanges,
   onCommit,
 }: {
   value: string;
   placeholder: string;
   ariaLabel: string;
-  searchTerm?: string;
-  activeMatchIndex?: number;
+  searchRanges?: FootnoteSearchRange[];
   onCommit: (nextValue: string) => void;
 }) {
   const [draft, setDraft] = useState(value);
@@ -420,8 +566,7 @@ function EditableFootnoteField({
     }
   };
 
-  const hasSearchHighlight = searchTerm.length > 0 && draft.length > 0;
-  const effectiveActiveIndex = draft === value ? activeMatchIndex : -1;
+  const hasSearchHighlight = draft === value && Boolean(searchRanges?.length) && draft.length > 0;
 
   return (
     <div className="markdown-footnotes__editor">
@@ -430,8 +575,8 @@ function EditableFootnoteField({
         data-search-active={hasSearchHighlight ? "true" : undefined}
         aria-hidden="true"
       >
-        {hasSearchHighlight
-          ? renderHighlightedPlainText(draft, searchTerm, effectiveActiveIndex)
+        {hasSearchHighlight && searchRanges
+          ? renderTextWithSearchRanges(draft, searchRanges)
           : draft || placeholder}
         {"\n"}
       </div>
@@ -640,7 +785,7 @@ export function MarkdownEditor({
   const openReplaceRef = useRef<() => void>(() => {});
   const pendingSourceScrollRef = useRef(false);
   const searchTermRef = useRef("");
-  const activeFootnoteMatchRef = useRef<{ label: string; localIndex: number } | null>(null);
+  const activeFootnoteLabelRef = useRef<string | null>(null);
   const initialScrollTopRef = useRef(scrollTop);
   const latestScrollTopRef = useRef(scrollTop);
   const scrollPositionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -668,10 +813,8 @@ export function MarkdownEditor({
   const [replaceTerm, setReplaceTerm] = useState("");
   const [sourceResultIndex, setSourceResultIndex] = useState(0);
   const [editSearchStats, setEditSearchStats] = useState({ count: 0, current: 0 });
-  const [activeFootnoteMatch, setActiveFootnoteMatch] = useState<{
-    label: string;
-    localIndex: number;
-  } | null>(null);
+  const [footnoteSearchMap, setFootnoteSearchMap] =
+    useState<Map<string, FootnoteSearchEntry>>(EMPTY_FOOTNOTE_SEARCH_MAP);
   const [findFocusTrigger, setFindFocusTrigger] = useState(0);
 
   onSaveRef.current = onSave;
@@ -1022,12 +1165,12 @@ export function MarkdownEditor({
 
   const closeFindReplace = useCallback(() => {
     searchTermRef.current = "";
-    activeFootnoteMatchRef.current = null;
+    activeFootnoteLabelRef.current = null;
     setFindReplaceMode("closed");
     setSearchTerm("");
     setReplaceTerm("");
     setSourceResultIndex(0);
-    setActiveFootnoteMatch(null);
+    setFootnoteSearchMap(EMPTY_FOOTNOTE_SEARCH_MAP);
   }, []);
 
   const openFind = useCallback(() => {
@@ -1086,11 +1229,11 @@ export function MarkdownEditor({
 
   useEffect(() => {
     if (!editor || editor.isDestroyed || editorMode !== "edit" || findReplaceMode === "closed") {
-      activeFootnoteMatchRef.current = null;
+      activeFootnoteLabelRef.current = null;
       setEditSearchStats((prev) =>
         prev.count === 0 && prev.current === 0 ? prev : { count: 0, current: 0 },
       );
-      setActiveFootnoteMatch(null);
+      setFootnoteSearchMap((prev) => (prev.size === 0 ? prev : EMPTY_FOOTNOTE_SEARCH_MAP));
       return;
     }
 
@@ -1112,41 +1255,13 @@ export function MarkdownEditor({
           : { count: nextCount, current: nextCurrent },
       );
 
-      const currentResult = results[resultIndex];
-      let nextFootnoteMatch: { label: string; localIndex: number } | null = null;
-      if (currentResult) {
-        editor.state.doc.descendants((node, pos) => {
-          if (node.type.name !== "footnoteDefinition") return;
-          const nodeEnd = pos + node.nodeSize;
-          if (currentResult.from >= pos && currentResult.to <= nodeEnd) {
-            const label = String(node.attrs.label ?? "").trim();
-            if (label) {
-              let localIndex = 0;
-              for (let i = 0; i < resultIndex; i += 1) {
-                const candidate = results[i];
-                if (candidate.from >= pos && candidate.to <= nodeEnd) {
-                  localIndex += 1;
-                }
-              }
-              nextFootnoteMatch = { label, localIndex };
-            }
-          }
-          return false;
-        });
-      }
-      activeFootnoteMatchRef.current = nextFootnoteMatch;
-      setActiveFootnoteMatch((prev) => {
-        if (prev === null && nextFootnoteMatch === null) return prev;
-        if (
-          prev &&
-          nextFootnoteMatch &&
-          prev.label === nextFootnoteMatch.label &&
-          prev.localIndex === nextFootnoteMatch.localIndex
-        ) {
-          return prev;
-        }
-        return nextFootnoteMatch;
-      });
+      const { map: nextMap, activeLabel } = buildFootnoteSearchMap(
+        editor.state.doc,
+        results,
+        resultIndex,
+      );
+      activeFootnoteLabelRef.current = activeLabel;
+      setFootnoteSearchMap((prev) => (areFootnoteSearchMapsEqual(prev, nextMap) ? prev : nextMap));
     };
 
     syncStats();
@@ -2304,7 +2419,7 @@ export function MarkdownEditor({
   const scrollToCurrentEditResult = useCallback(() => {
     const currentEditor = editorRef.current;
     if (!currentEditor || currentEditor.isDestroyed) return;
-    const footnoteLabel = activeFootnoteMatchRef.current?.label;
+    const footnoteLabel = activeFootnoteLabelRef.current;
     if (footnoteLabel && editorContentRef.current) {
       const escapedLabel =
         typeof CSS !== "undefined" && typeof CSS.escape === "function"
@@ -2786,16 +2901,7 @@ export function MarkdownEditor({
                                     value={item.text}
                                     placeholder={t("editor.footnoteContentEditPlaceholder")}
                                     ariaLabel={`${t("editor.footnotes")} ${item.label}`}
-                                    searchTerm={
-                                      editorMode === "edit" && findReplaceMode !== "closed"
-                                        ? searchTerm
-                                        : ""
-                                    }
-                                    activeMatchIndex={
-                                      activeFootnoteMatch?.label === item.label
-                                        ? activeFootnoteMatch.localIndex
-                                        : -1
-                                    }
+                                    searchRanges={footnoteSearchMap.get(item.label)?.ranges}
                                     onCommit={(nextValue) =>
                                       handleFootnoteContentUpdate(item.label, nextValue)
                                     }
@@ -2839,33 +2945,24 @@ export function MarkdownEditor({
                                 <>
                                   <span className="markdown-footnotes__text">
                                     {(() => {
-                                      const isFootnoteSearchActive =
-                                        editorMode === "edit" &&
-                                        findReplaceMode !== "closed" &&
-                                        searchTerm.length > 0;
-                                      const activeIdx =
-                                        activeFootnoteMatch?.label === item.label
-                                          ? activeFootnoteMatch.localIndex
-                                          : -1;
+                                      const entry =
+                                        editorMode === "edit" && findReplaceMode !== "closed"
+                                          ? footnoteSearchMap.get(item.label)
+                                          : undefined;
                                       if (item.content.length > 0) {
                                         return renderFootnoteInlineNodes(
                                           item.content,
                                           handleFootnoteLinkClick,
-                                          isFootnoteSearchActive
+                                          entry
                                             ? {
-                                                searchTerm,
-                                                activeMatchIndex: activeIdx,
-                                                counter: { current: 0 },
+                                                ranges: entry.ranges,
+                                                offsetState: { current: -entry.leadingTrim },
                                               }
                                             : undefined,
                                         );
                                       }
-                                      return isFootnoteSearchActive
-                                        ? renderHighlightedPlainText(
-                                            item.text,
-                                            searchTerm,
-                                            activeIdx,
-                                          )
+                                      return entry
+                                        ? renderTextWithSearchRanges(item.text, entry.ranges)
                                         : item.text;
                                     })()}
                                   </span>

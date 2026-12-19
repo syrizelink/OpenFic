@@ -259,6 +259,7 @@ function ChapterEditorContent({
   const savingTitleRef = useRef(false);
   const hasUnsavedChanges = hasChanges || (collaboration?.hasPendingChanges ?? false);
   const [findReplaceMode, setFindReplaceMode] = useState<"closed" | "find" | "replace">("closed");
+  const [findFocusTrigger, setFindFocusTrigger] = useState(0);
   const [wordCount, setWordCount] = useState(() => wordsCount(initialDraft.content));
   const [lineNumberDigits, setLineNumberDigits] = useState(1);
   const latestDraftRef = useRef(
@@ -299,6 +300,7 @@ function ChapterEditorContent({
       return;
     }
     setFindReplaceMode("find");
+    setFindFocusTrigger((count) => count + 1);
   }, [hasCollaborationError, isAgentLocked, showLockedToast]);
 
   const openReplace = useCallback(() => {
@@ -308,6 +310,7 @@ function ChapterEditorContent({
       return;
     }
     setFindReplaceMode("replace");
+    setFindFocusTrigger((count) => count + 1);
   }, [hasCollaborationError, isAgentLocked, isCollaborationReadOnly, showLockedToast]);
 
   const flushScrollPosition = useCallback(() => {
@@ -1010,12 +1013,7 @@ function ChapterEditorContent({
     (event) => {
       if (!shouldHandleScopedEditorHotkey(event, shellRef.current, isActive)) return;
       event.preventDefault();
-      if (hasCollaborationError) return;
-      if (isAgentLocked) {
-        showLockedToast();
-        return;
-      }
-      setFindReplaceMode("find");
+      openFind();
     },
     { enableOnFormTags: true, enabled: isActive },
   );
@@ -1025,12 +1023,7 @@ function ChapterEditorContent({
     (event) => {
       if (!shouldHandleScopedEditorHotkey(event, shellRef.current, isActive)) return;
       event.preventDefault();
-      if (hasCollaborationError || isCollaborationReadOnly) return;
-      if (isAgentLocked) {
-        showLockedToast();
-        return;
-      }
-      setFindReplaceMode("replace");
+      openReplace();
     },
     { enableOnFormTags: true, enabled: isActive },
   );
@@ -1247,6 +1240,7 @@ function ChapterEditorContent({
               key="find-replace-panel"
               editor={editor}
               showReplace={findReplaceMode === "replace"}
+              focusTrigger={findFocusTrigger}
               onClose={() => setFindReplaceMode("closed")}
             />
           )}

@@ -124,8 +124,12 @@ function processSearches(
     };
   }
 
-  // 收集所有文本节点及其位置（仅合并位置连续的相邻文本节点，避免跨过嵌套行内节点如 FootnoteReference）
+  // 收集所有文本节点及其位置（仅合并位置连续的相邻文本节点，并跳过 footnoteReference 标签以免替换破坏脚注链接）
   doc?.descendants((node, pos) => {
+    if (node.type.name === "footnoteReference") {
+      index += 1;
+      return false;
+    }
     if (node.isText) {
       const text = node.text ?? "";
       if (!text) return;
