@@ -109,6 +109,7 @@ function processSearches(
   searchTerm: string,
   searchResultClass: string,
   resultIndex: number,
+  getSkippedNodePositions?: (doc: PMNode) => Set<number>,
 ): ProcessedSearches {
   const decorations: Decoration[] = [];
   const results: Range[] = [];
@@ -124,8 +125,14 @@ function processSearches(
     };
   }
 
-  // 收集所有文本节点及其位置（仅合并位置连续的相邻文本节点，并跳过 footnoteReference 标签以免替换破坏脚注链接）
+  const skippedPositions = getSkippedNodePositions?.(doc);
+
+  // 收集所有文本节点及其位置（仅合并位置连续的相邻文本节点，并跳过 footnoteReference 标签及调用方指定的隐藏节点）
   doc?.descendants((node, pos) => {
+    if (skippedPositions?.has(pos)) {
+      index += 1;
+      return false;
+    }
     if (node.type.name === "footnoteReference") {
       index += 1;
       return false;
@@ -257,6 +264,8 @@ export const searchAndReplacePluginKey = new PluginKey("searchAndReplacePlugin")
 export interface SearchAndReplaceOptions {
   /** 搜索结果的 CSS 类名 */
   searchResultClass: string;
+  /** 返回需要从搜索和替换中排除的节点文档位置 */
+  getSkippedNodePositions?: (doc: PMNode) => Set<number>;
 }
 
 export interface SearchAndReplaceStorage {
@@ -279,6 +288,7 @@ export const SearchAndReplace = Extension.create<SearchAndReplaceOptions, Search
   addOptions() {
     return {
       searchResultClass: "search-result",
+      getSkippedNodePositions: undefined,
     };
   },
 
@@ -389,7 +399,7 @@ export const SearchAndReplace = Extension.create<SearchAndReplaceOptions, Search
 
   addProseMirrorPlugins() {
     const editor = this.editor;
-    const { searchResultClass } = this.options;
+    const { searchResultClass, getSkippedNodePositions } = this.options;
 
     const setLastSearchTerm = (t: string) => (getStorage(editor).lastSearchTerm = t);
     const setLastResultIndex = (t: number) => (getStorage(editor).lastResultIndex = t);
@@ -429,6 +439,7 @@ export const SearchAndReplace = Extension.create<SearchAndReplaceOptions, Search
               searchTerm,
               searchResultClass,
               resultIndex,
+              getSkippedNodePositions,
             );
 
             storage.results = results;

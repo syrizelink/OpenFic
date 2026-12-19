@@ -18,7 +18,11 @@ import {
 
 import { serializeClipboardMarkdown } from "./editor-clipboard";
 import { createEditorShortcuts, type EditorShortcutCallbacks } from "./editor-shortcuts";
-import { FootnoteDefinition, FootnoteReference } from "./markdown-footnote";
+import {
+  FootnoteDefinition,
+  FootnoteReference,
+  getHiddenFootnoteDefinitionPositions,
+} from "./markdown-footnote";
 import { SearchAndReplace } from "./search-and-replace";
 
 export type { EditorShortcutCallbacks } from "./editor-shortcuts";
@@ -466,7 +470,9 @@ export function createMarkdownEditorExtensions(options: MarkdownEditorExtensions
     CharacterCount,
     SafeMarkdown,
     MarkdownClipboard,
-    SearchAndReplace,
+    SearchAndReplace.configure({
+      getSkippedNodePositions: getHiddenFootnoteDefinitionPositions,
+    }),
   ];
 
   if (collaborationContentLimit) {
