@@ -1,6 +1,7 @@
 import NumberFlow from "@number-flow/react";
 import { Box, Flex, IconButton, Text, Tooltip } from "@radix-ui/themes";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isAxiosError } from "axios";
 import {
   ArrowBigDown,
   ArrowBigUp,
@@ -20,6 +21,7 @@ import {
   useCallback,
   useRef,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useImperativeHandle,
 } from "react";
@@ -417,6 +419,10 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
     const [historyStatusHost, setHistoryStatusHost] = useState<HTMLDivElement | null>(null);
     const [currentTaskTitle, setCurrentTaskTitle] = useState<string>("");
     const [currentTaskId, setCurrentTaskId] = useState<string | null>(null);
+    const currentTaskIdRef = useRef<string | null>(null);
+    useLayoutEffect(() => {
+      currentTaskIdRef.current = currentTaskId;
+    }, [currentTaskId]);
     const [forkedFromTaskId, setForkedFromTaskId] = useState<string | null>(null);
     const [forkedFromTaskTitle, setForkedFromTaskTitle] = useState<string | null>(null);
     const [isEditingTaskTitle, setIsEditingTaskTitle] = useState(false);
@@ -677,6 +683,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
 
     const handleAgentSessionCreated = useCallback(
       (response: AgentSessionCreateResponse) => {
+        taskLoadGenerationRef.current += 1;
         setIsEditingTaskTitle(false);
         setIsSavingTaskTitle(false);
         setCurrentTaskId(response.task_id);
@@ -1103,6 +1110,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         taskId: string,
         options: {
           initialTask?: TaskListItem;
+          onNotFound?: () => void;
         } = {},
       ): Promise<boolean> => {
         const generation = ++taskLoadGenerationRef.current;
@@ -1112,7 +1120,6 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         setIsSavingTaskTitle(false);
         setView("tasks");
         setIsLoadingTask(true);
-        setActiveSubagents([]);
 
         try {
           const bundle = await loadAgentTaskBundle(taskId, {
@@ -1214,8 +1221,11 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
           sessionEntryRequestedRef.current = Boolean(options.initialTask);
           setIsLoadingTask(false);
           return true;
-        } catch {
+        } catch (error) {
           if (generation !== taskLoadGenerationRef.current) return false;
+          if (isAxiosError(error) && error.response?.status === 404) {
+            options.onNotFound?.();
+          }
           setIsLoadingTask(false);
           toast.error(t("writing.aiSidebar.taskLoadFailed"));
           return false;
@@ -1283,6 +1293,9 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
             handleAgentTaskTitleUpdated(submittedTaskId, trimmedTitle);
           } else {
             updateTaskTitleCache(submittedTaskId, trimmedTitle);
+            if (currentTaskIdRef.current === submittedTaskId) {
+              setCurrentTaskTitle(trimmedTitle);
+            }
           }
         } catch {
           // useUpdateTask already surfaces the error toast.
@@ -1304,7 +1317,12 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
 
     const handleJumpToForkSource = useCallback(() => {
       if (!forkedFromTaskId || isLoadingTask) return;
-      void loadTaskById(forkedFromTaskId);
+      const targetId = forkedFromTaskId;
+      void loadTaskById(targetId, {
+        onNotFound: () => {
+          setForkedFromTaskId((current) => (current === targetId ? null : current));
+        },
+      });
     }, [forkedFromTaskId, isLoadingTask, loadTaskById]);
 
     const backToTaskList = useCallback(() => {
@@ -1512,6 +1530,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         taskLoadGenerationRef.current += 1;
         agentSidebarRef.current?.invalidatePagination();
         setIsEditingTaskTitle(false);
+        setIsSavingTaskTitle(false);
         setView("tasks");
         setConversationState((current) =>
           openSubagentConversation(current, parentConversationSessionId, subagent),

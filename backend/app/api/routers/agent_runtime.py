@@ -1105,9 +1105,9 @@ async def send_agent_message(
     task = await task_service.get_task(session, runner.task_id)
     status_session_factory = _make_status_session_factory(session)
     if (
-        not task.forked_from_task_id
-        and not task.forked_from_task_title
-        and _is_pending_agent_session_title(task.title)
+        _is_pending_agent_session_title(task.title)
+        and not getattr(task, "forked_from_task_id", None)
+        and not getattr(task, "forked_from_task_title", None)
     ):
         await enqueue_session_title_job(session, task, body.message)
         await background_service.commit_and_notify(session)

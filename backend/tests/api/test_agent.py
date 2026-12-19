@@ -5053,7 +5053,11 @@ class TestAgentAPI:
         assert task_data["forked_from_task_title"] == "第三章最终讨论"
 
         # Deleting the source task clears the jump target ID while keeping the fallback title.
-        delete_resp = await client.delete("/api/v1/tasks/task-fork-custom-source")
+        with patch(
+            "app.api.routers.tasks.delete_checkpoints_for_thread",
+            new=AsyncMock(return_value=0),
+        ):
+            delete_resp = await client.delete("/api/v1/tasks/task-fork-custom-source")
         assert delete_resp.status_code == status.HTTP_204_NO_CONTENT
 
         task_after_delete = await client.get(f"/api/v1/tasks/{fork_data['task_id']}")
