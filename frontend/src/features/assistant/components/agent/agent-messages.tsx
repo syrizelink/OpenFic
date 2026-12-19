@@ -4,7 +4,17 @@
  * Agent 消息列表组件
  */
 
-import { AlertDialog, Box, Button, Flex, IconButton, Text, Tooltip } from "@radix-ui/themes";
+import {
+  AlertDialog,
+  Box,
+  Button,
+  Dialog,
+  Flex,
+  IconButton,
+  Text,
+  TextField,
+  Tooltip,
+} from "@radix-ui/themes";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Copy, GitFork, Info, RotateCcw } from "lucide-react";
 import {
@@ -90,6 +100,13 @@ const COPY_FEEDBACK_MS = 1200;
 const MAX_BOTTOM_RESTORE_ATTEMPTS = 120;
 const INITIAL_FIRST_ITEM_INDEX = 1_000_000_000;
 const OVERLAY_SCROLLBAR_HIT_AREA_PX = 16;
+const FORK_TITLE_MAX_LENGTH = 200;
+const FORK_TITLE_SUFFIX = "(Fork)";
+
+function buildDefaultForkTitle(sourceTitle?: string): string {
+  const base = sourceTitle?.trim() || "Agent Session";
+  return `${base.slice(0, FORK_TITLE_MAX_LENGTH - FORK_TITLE_SUFFIX.length)}${FORK_TITLE_SUFFIX}`;
+}
 
 function shouldShowAgentMessagesLoading(isListHidden: boolean, hasMessages: boolean): boolean {
   return isListHidden && hasMessages;
@@ -184,7 +201,8 @@ interface AgentMessagesProps {
   scrollToBottomKey?: string | null;
   onPreviewRollback?: (messageId: string) => Promise<boolean>;
   onRollback: (messageId: string, mode?: "separate" | "full") => Promise<string | null>;
-  onFork?: (sourceRevisionId: string) => Promise<void>;
+  onFork?: (sourceRevisionId: string, title?: string) => Promise<boolean | void>;
+  currentTaskTitle?: string;
   onOpenMentionChapter?: (chapterId: string, chapterTitle: string) => void;
   onAbortRetry?: () => void;
   changes?: AgentSessionChanges | null;
@@ -857,6 +875,7 @@ export const AgentMessages = memo(function AgentMessages({
   onPreviewRollback,
   onRollback,
   onFork,
+  currentTaskTitle,
   onOpenMentionChapter,
   onAbortRetry,
   changes,
@@ -1072,6 +1091,8 @@ export const AgentMessages = memo(function AgentMessages({
   const isCheckingRollback = checkingRollbackMessageId !== null;
   const rollbackPreviewRequestRef = useRef(0);
   const [pendingForkTarget, setPendingForkTarget] = useState<AgentRoundToolbarTarget | null>(null);
+  const [forkTitle, setForkTitle] = useState("");
+  const [isForking, setIsForking] = useState(false);
   const [collapsedNodeIds, setCollapsedNodeIds] = useState<Set<string>>(() => new Set());
   const [activeNavigationStore] = useState(() => createActiveNavigationStore());
   const [scrollParent, setScrollParent] = useState<HTMLElement | null>(null);
@@ -1914,17 +1935,35 @@ export const AgentMessages = memo(function AgentMessages({
     }
   };
 
+  const handleOpenForkDialog = useCallback(
+    (target: AgentRoundToolbarTarget) => {
+      setForkTitle(buildDefaultForkTitle(currentTaskTitle));
+      setPendingForkTarget(target);
+    },
+    [currentTaskTitle],
+  );
+
   const confirmFork = useCallback(async () => {
     const sourceRevisionId = pendingForkTarget?.sourceRevisionId;
-    setPendingForkTarget(null);
-    if (!sourceRevisionId || !onFork) return;
-    await onFork(sourceRevisionId);
-  }, [onFork, pendingForkTarget]);
+    const trimmedTitle = forkTitle.trim();
+    if (!sourceRevisionId || !onFork || !trimmedTitle || isForking) return;
+    setIsForking(true);
+    try {
+      const created = await onFork(sourceRevisionId, trimmedTitle);
+      if (created !== false) {
+        setPendingForkTarget(null);
+      }
+    } finally {
+      setIsForking(false);
+    }
+  }, [forkTitle, isForking, onFork, pendingForkTarget]);
 
   const renderAgentRoundToolbar = (target: AgentRoundToolbarTarget) => {
     const actionId = `copy:${target.id}`;
     const isCopied = copiedActionId === actionId;
-    const canFork = Boolean(target.sourceRevisionId && onFork && !isRollbacking && !isRunning);
+    const canFork = Boolean(
+      target.sourceRevisionId && onFork && !isRollbacking && !isRunning && !isForking,
+    );
     return (
       <AgentRoundToolbar
         key={target.id}
@@ -1935,7 +1974,7 @@ export const AgentMessages = memo(function AgentMessages({
         copyAriaLabel={isCopied ? t("assistant.latestReplyCopied") : t("assistant.copyLatestReply")}
         forkLabel={t("assistant.forkTask")}
         onCopy={() => copyText(target.copyContent, t("assistant.noAssistantReplyToCopy"), actionId)}
-        onFork={() => setPendingForkTarget(target)}
+        onFork={() => handleOpenForkDialog(target)}
       />
     );
   };
@@ -2223,7 +2262,9 @@ export const AgentMessages = memo(function AgentMessages({
       copiedActionId,
       copyText,
       displayItemsByBlock,
+      handleOpenForkDialog,
       handleRequestRollback,
+      isForking,
       isRollbacking,
       isRunning,
       onAbortRetry,
@@ -2371,17 +2412,83 @@ export const AgentMessages = memo(function AgentMessages({
           </Flex>
         </AlertDialog.Content>
       </AlertDialog.Root>
-      <ConfirmDialog
+      <Dialog.Root
         open={Boolean(pendingForkTarget)}
         onOpenChange={(open) => {
-          if (!open) setPendingForkTarget(null);
+          if (!open && !isForking) setPendingForkTarget(null);
         }}
-        onConfirm={confirmFork}
-        title={t("assistant.forkDialogTitle")}
-        description={t("assistant.forkDialogDescription")}
-        confirmText={t("assistant.forkDialogConfirm")}
-        confirmColor="blue"
-      />
+      >
+        <Dialog.Content
+          maxWidth="420px"
+          onEscapeKeyDown={(event) => {
+            if (isForking) event.preventDefault();
+          }}
+          onPointerDownOutside={(event) => {
+            if (isForking) event.preventDefault();
+          }}
+        >
+          <Dialog.Title>{t("assistant.forkDialogTitle")}</Dialog.Title>
+          <Dialog.Description
+            size="2"
+            color="gray"
+          >
+            {t("assistant.forkDialogDescription")}
+          </Dialog.Description>
+          <Flex
+            direction="column"
+            gap="2"
+            mt="4"
+          >
+            <Text
+              as="label"
+              htmlFor="agent-fork-title-input"
+              size="2"
+              weight="medium"
+            >
+              {t("assistant.forkDialogTitleLabel")}
+            </Text>
+            <TextField.Root
+              id="agent-fork-title-input"
+              value={forkTitle}
+              maxLength={FORK_TITLE_MAX_LENGTH}
+              disabled={isForking}
+              placeholder={t("assistant.forkDialogTitlePlaceholder")}
+              onChange={(event) => setForkTitle(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void confirmFork();
+                }
+              }}
+              autoFocus
+            />
+          </Flex>
+          <Flex
+            gap="3"
+            mt="5"
+            justify="end"
+          >
+            <Dialog.Close>
+              <Button
+                variant="soft"
+                color="gray"
+                disabled={isForking}
+              >
+                {t("common.cancel")}
+              </Button>
+            </Dialog.Close>
+            <Button
+              variant="solid"
+              color="blue"
+              loading={isForking}
+              disabled={isForking || !forkTitle.trim()}
+              onClick={() => void confirmFork()}
+            >
+              {t("assistant.forkDialogConfirm")}
+            </Button>
+          </Flex>
+        </Dialog.Content>
+      </Dialog.Root>
     </Box>
   );
 });

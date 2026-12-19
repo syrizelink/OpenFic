@@ -2360,6 +2360,9 @@ function transformTask(raw: Record<string, unknown>): Task {
     currentRevisionId: raw.current_revision_id as string | null | undefined,
     currentMessageId: raw.current_message_id as string | null | undefined,
     agentSessionId: raw.agent_session_id as string | null | undefined,
+    forkedFromTaskId: typeof raw.forked_from_task_id === "string" ? raw.forked_from_task_id : null,
+    forkedFromTaskTitle:
+      typeof raw.forked_from_task_title === "string" ? raw.forked_from_task_title : null,
     isFavorited: raw.is_favorited as boolean,
     createdAt: normalizeUtcDateString(raw.created_at),
     updatedAt: normalizeUtcDateString(raw.updated_at),
@@ -2376,6 +2379,9 @@ function transformTaskListItem(raw: Record<string, unknown>): TaskListItem {
     tokenCache: Number(raw.token_cache ?? raw.tokenCache ?? 0),
     contextInputTokens: Number(raw.context_input_tokens ?? raw.contextInputTokens ?? 0),
     cost: Number(raw.cost ?? 0),
+    forkedFromTaskId: typeof raw.forked_from_task_id === "string" ? raw.forked_from_task_id : null,
+    forkedFromTaskTitle:
+      typeof raw.forked_from_task_title === "string" ? raw.forked_from_task_title : null,
     isRunning: raw.is_running === true,
     isFavorited: raw.is_favorited as boolean,
     createdAt: normalizeUtcDateString(raw.created_at),
@@ -2971,11 +2977,14 @@ export async function forkAgentSession(
   sourceRevisionId: string,
   modelId: string,
   reasoningEffort?: ReasoningEffort,
+  title?: string,
 ): Promise<AgentForkResponse> {
+  const trimmedTitle = title?.trim();
   const response = await apiClient.post(`/agent/sessions/${sessionId}/fork`, {
     source_revision_id: sourceRevisionId,
     model_id: modelId,
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+    ...(trimmedTitle ? { title: trimmedTitle } : {}),
   });
   return response.data;
 }

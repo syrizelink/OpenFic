@@ -71,7 +71,7 @@ def test_collaboration_upgrade_keeps_main_and_experimental_data(
                         "INSERT INTO quick_prompts (id, command, content, scope, project_id) VALUES ('prompt', 'keep', 'keep prompt', 'global', NULL)"
                     )
                 )
-            command.upgrade(config, "head")
+            command.upgrade(config, "1031")
             assert (
                 connection.execute(
                     text("SELECT version_num FROM alembic_version")

@@ -5,6 +5,7 @@
  */
 
 import { AlertDialog, Button, Flex, Text } from "@radix-ui/themes";
+import type { MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 interface ConfirmDialogProps {
@@ -26,6 +27,8 @@ interface ConfirmDialogProps {
   confirmColor?: "red" | "blue" | "green";
   /** 是否处于加载状态 */
   loading?: boolean;
+  /** 点击确认后是否自动关闭对话框 */
+  closeOnConfirm?: boolean;
 }
 
 export function ConfirmDialog({
@@ -38,17 +41,24 @@ export function ConfirmDialog({
   cancelText,
   confirmColor = "red",
   loading = false,
+  closeOnConfirm = true,
 }: ConfirmDialogProps) {
   const { t } = useTranslation();
 
-  const handleConfirm = () => {
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && loading) return;
+    onOpenChange(nextOpen);
+  };
+
+  const handleConfirm = (event: MouseEvent<HTMLButtonElement>) => {
+    if (!closeOnConfirm) event.preventDefault();
     onConfirm();
   };
 
   return (
     <AlertDialog.Root
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={handleOpenChange}
     >
       <AlertDialog.Content maxWidth="400px">
         <AlertDialog.Title>{title}</AlertDialog.Title>

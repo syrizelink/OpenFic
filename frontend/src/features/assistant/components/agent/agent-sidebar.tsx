@@ -53,6 +53,7 @@ interface AgentSidebarProps {
     cost: number;
   }) => void;
   onTaskTitleUpdated?: (taskId: string, title: string, updatedAt?: string) => void;
+  currentTaskTitle?: string;
   onForkCreated?: (response: AgentForkResponse) => void | Promise<void>;
   onSessionCreated?: (response: AgentSessionCreateResponse) => void;
   projectedSpecialPanels?: AgentSpecialPanel[];
@@ -80,6 +81,7 @@ export function useAgentSidebar({
   onTaskUsageSnapshot,
   onTaskUsageDelta,
   onTaskTitleUpdated,
+  currentTaskTitle,
   onForkCreated,
   onSessionCreated,
   projectedSpecialPanels = [],
@@ -250,9 +252,11 @@ export function useAgentSidebar({
   );
 
   const handleFork = useCallback(
-    async (sourceRevisionId: string): Promise<void> => {
-      const result = await forkAgentFromRevision(sourceRevisionId);
-      if (result) await onForkCreated?.(result);
+    async (sourceRevisionId: string, title?: string): Promise<boolean> => {
+      const result = await forkAgentFromRevision(sourceRevisionId, title);
+      if (!result) return false;
+      await onForkCreated?.(result);
+      return true;
     },
     [forkAgentFromRevision, onForkCreated],
   );
@@ -309,6 +313,7 @@ export function useAgentSidebar({
         onPreviewRollback={previewRollbackToRevision}
         onRollback={handleRollback}
         onFork={handleFork}
+        currentTaskTitle={currentTaskTitle}
         onOpenMentionChapter={onOpenMentionChapter}
         onOpenChanges={onOpenChanges}
         onAbortRetry={abortAgentSession}

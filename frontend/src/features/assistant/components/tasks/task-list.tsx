@@ -7,7 +7,7 @@
 import { Box, Flex, Text, IconButton, Tooltip } from "@radix-ui/themes";
 import { formatDistanceToNow } from "date-fns";
 import { zhCN } from "date-fns/locale";
-import { Pencil, Star, Clock } from "lucide-react";
+import { Pencil, Star, Clock, GitFork } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -107,19 +107,44 @@ export function TaskList({ tasks, onTaskClick, onToggleFavorite, onRenameTask }:
                 />
               </Box>
             ) : (
-              <Text
-                size="2"
-                weight="medium"
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
+              <Flex
+                align="center"
+                gap="1"
+                style={{ flex: 1, minWidth: 0 }}
               >
-                {task.title}
-              </Text>
+                <Text
+                  size="2"
+                  weight="medium"
+                  style={{
+                    minWidth: 0,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {task.title}
+                </Text>
+                {task.forkedFromTaskId || task.forkedFromTaskTitle ? (
+                  <Tooltip
+                    content={t("assistant.forkedFrom", {
+                      title: task.forkedFromTaskTitle?.trim() || t("assistant.taskFallbackTitle"),
+                    })}
+                  >
+                    <span
+                      className="task-list-fork-indicator"
+                      role="img"
+                      aria-label={t("assistant.forkedFrom", {
+                        title: task.forkedFromTaskTitle?.trim() || t("assistant.taskFallbackTitle"),
+                      })}
+                    >
+                      <GitFork
+                        size={12}
+                        aria-hidden="true"
+                      />
+                    </span>
+                  </Tooltip>
+                ) : null}
+              </Flex>
             )}
             {task.isRunning && (
               <span

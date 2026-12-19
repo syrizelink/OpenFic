@@ -1,5 +1,5 @@
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 from sqlmodel import SQLModel
@@ -142,3 +142,32 @@ async def test_delete_revision_data_by_tasks_gc_blobs_when_last_reference_remove
     await session.commit()
     assert await session.get(Revision, "rev-1") is None
     assert await _blob_count(session) == 0
+
+
+async def test_delete_revision_data_by_tasks_clears_task_current_revision_fk(
+    cascade_session: AsyncSession,
+):
+    session = cascade_session
+    await session.execute(text("PRAGMA foreign_keys=ON"))
+
+    session.add(Project(id="proj-fk", title="外键项目"))
+    session.add(
+        Task(id="task-fk", project_id="proj-fk", title="待删任务", mode="agent", agent_session_id="sess-fk")
+    )
+    await session.flush()
+    session.add(_revision("rev-fk", "proj-fk", task_id="task-fk"))
+    await session.flush()
+
+    task = await session.get(Task, "task-fk")
+    assert task is not None
+    task.current_revision_id = "rev-fk"
+    await session.commit()
+
+    await session.execute(text("PRAGMA foreign_keys=ON"))
+    await delete_revision_data_by_tasks(session, ["task-fk"])
+    await session.commit()
+
+    assert await session.get(Revision, "rev-fk") is None
+    refreshed_task = await session.get(Task, "task-fk")
+    assert refreshed_task is not None
+    assert refreshed_task.current_revision_id is None

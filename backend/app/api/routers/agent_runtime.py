@@ -1951,6 +1951,7 @@ async def fork_agent_session(
             source_session_id=session_id,
             source_revision_id=request.source_revision_id,
             model_config=model_config,
+            title=request.title,
         )
         runner = SessionRunner(
             session_id=result.session_id,
@@ -1968,6 +1969,8 @@ async def fork_agent_session(
             task_title=result.task.title,
             task_created_at=result.task.created_at.isoformat(),
             task_updated_at=result.task.updated_at.isoformat(),
+            forked_from_task_id=result.task.forked_from_task_id,
+            forked_from_task_title=result.task.forked_from_task_title,
         )
     except NotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))

@@ -7,7 +7,7 @@
 import { Box, Flex, Text, IconButton, Tooltip, TextField } from "@radix-ui/themes";
 import { formatDistanceToNow } from "date-fns";
 import { zhCN } from "date-fns/locale";
-import { ArrowLeft, Pencil, Star, Trash2, Search, ListX } from "lucide-react";
+import { ArrowLeft, Pencil, Star, Trash2, Search, ListX, GitFork } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -101,15 +101,24 @@ export function AllTasksPage({ projectId, onBack, onTaskClick }: AllTasksPagePro
   };
 
   const handleConfirmDelete = async () => {
-    if (!deletingTask) return;
-    await deleteMutation.mutateAsync(deletingTask.id);
-    setDeleteDialogOpen(false);
-    setDeletingTask(null);
+    if (!deletingTask || deleteMutation.isPending) return;
+    try {
+      await deleteMutation.mutateAsync(deletingTask.id);
+      setDeleteDialogOpen(false);
+      setDeletingTask(null);
+    } catch {
+      // Error toast is handled by useDeleteTask.
+    }
   };
 
   const handleConfirmDeleteAll = async () => {
-    await deleteAllMutation.mutateAsync();
-    setDeleteAllDialogOpen(false);
+    if (deleteAllMutation.isPending) return;
+    try {
+      await deleteAllMutation.mutateAsync();
+      setDeleteAllDialogOpen(false);
+    } catch {
+      // Error toast is handled by useDeleteAllTasks.
+    }
   };
 
   const tasks = data?.items ?? [];
@@ -245,19 +254,46 @@ export function AllTasksPage({ projectId, onBack, onTaskClick }: AllTasksPagePro
                     />
                   </Box>
                 ) : (
-                  <Text
-                    size="2"
-                    weight="medium"
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                    }}
+                  <Flex
+                    align="center"
+                    gap="1"
+                    style={{ flex: 1, minWidth: 0 }}
                   >
-                    {task.title}
-                  </Text>
+                    <Text
+                      size="2"
+                      weight="medium"
+                      style={{
+                        minWidth: 0,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {task.title}
+                    </Text>
+                    {task.forkedFromTaskId || task.forkedFromTaskTitle ? (
+                      <Tooltip
+                        content={t("assistant.forkedFrom", {
+                          title:
+                            task.forkedFromTaskTitle?.trim() || t("assistant.taskFallbackTitle"),
+                        })}
+                      >
+                        <span
+                          className="task-list-fork-indicator"
+                          role="img"
+                          aria-label={t("assistant.forkedFrom", {
+                            title:
+                              task.forkedFromTaskTitle?.trim() || t("assistant.taskFallbackTitle"),
+                          })}
+                        >
+                          <GitFork
+                            size={12}
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </Tooltip>
+                    ) : null}
+                  </Flex>
                 )}
                 {task.isRunning && (
                   <span
@@ -350,8 +386,13 @@ export function AllTasksPage({ projectId, onBack, onTaskClick }: AllTasksPagePro
       {/* 删除确认对话框 */}
       <ConfirmDialog
         open={deleteDialogOpen}
-        onOpenChange={setDeleteDialogOpen}
-        onConfirm={handleConfirmDelete}
+        onOpenChange={(open) => {
+          if (!open && !deleteMutation.isPending) {
+            setDeleteDialogOpen(false);
+            setDeletingTask(null);
+          }
+        }}
+        onConfirm={() => void handleConfirmDelete()}
         title={t("writing.aiSidebar.deleteTask")}
         description={t("writing.aiSidebar.deleteTaskConfirm", {
           title: deletingTask?.title ?? "",
@@ -359,18 +400,22 @@ export function AllTasksPage({ projectId, onBack, onTaskClick }: AllTasksPagePro
         confirmText={t("common.delete")}
         confirmColor="red"
         loading={deleteMutation.isPending}
+        closeOnConfirm={false}
       />
 
       {/* 删除全部确认对话框 */}
       <ConfirmDialog
         open={deleteAllDialogOpen}
-        onOpenChange={setDeleteAllDialogOpen}
-        onConfirm={handleConfirmDeleteAll}
+        onOpenChange={(open) => {
+          if (!open && !deleteAllMutation.isPending) setDeleteAllDialogOpen(false);
+        }}
+        onConfirm={() => void handleConfirmDeleteAll()}
         title={t("writing.aiSidebar.deleteAllTasks")}
         description={deleteAllDescription}
         confirmText={t("common.delete")}
         confirmColor="red"
         loading={deleteAllMutation.isPending}
+        closeOnConfirm={false}
       />
     </Box>
   );

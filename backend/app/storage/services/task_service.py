@@ -43,6 +43,8 @@ async def create_task(
     title: str,
     mode: AgentMode = "agent",
     agent_session_id: str | None = None,
+    forked_from_task_id: str | None = None,
+    forked_from_task_title: str | None = None,
 ) -> Task:
     """创建任务。"""
     project = await project_repo.get_by_id(session, project_id)
@@ -54,6 +56,8 @@ async def create_task(
         title=title,
         mode=mode,
         agent_session_id=agent_session_id,
+        forked_from_task_id=forked_from_task_id,
+        forked_from_task_title=forked_from_task_title,
     )
     return await task_repo.create(session, task)
 

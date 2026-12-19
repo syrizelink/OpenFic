@@ -7,6 +7,7 @@ import {
   ArrowDown,
   ArrowLeft,
   FileDiff,
+  GitFork,
   History,
   Layers2,
   ListChevronsDownUp,
@@ -88,6 +89,7 @@ import { AgentSpecialPanels } from "./agent/agent-special-panels";
 import { getAgentSpecialPanels } from "./agent/agent-special-panels-state";
 import { AllTasksPage } from "./tasks/all-tasks-page";
 import { RecentTasksCard } from "./tasks/recent-tasks-card";
+import { TaskRenameInput } from "./tasks/task-rename-input";
 
 interface AssistantSidebarProps {
   projectId: string;
@@ -415,6 +417,10 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
     const [historyStatusHost, setHistoryStatusHost] = useState<HTMLDivElement | null>(null);
     const [currentTaskTitle, setCurrentTaskTitle] = useState<string>("");
     const [currentTaskId, setCurrentTaskId] = useState<string | null>(null);
+    const [forkedFromTaskId, setForkedFromTaskId] = useState<string | null>(null);
+    const [forkedFromTaskTitle, setForkedFromTaskTitle] = useState<string | null>(null);
+    const [isEditingTaskTitle, setIsEditingTaskTitle] = useState(false);
+    const [isSavingTaskTitle, setIsSavingTaskTitle] = useState(false);
     const [summaryWarningOpen, setSummaryWarningOpen] = useState(false);
     const [sessionTotalUsage, setSessionTotalUsage] = useState<SessionTotalUsageState>(() =>
       createSessionTotalUsageState(),
@@ -596,6 +602,8 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
             tokenCache: fullTask.tokenCache,
             cost: fullTask.cost,
             contextInputTokens: fullTask.contextInputTokens,
+            forkedFromTaskId: fullTask.forkedFromTaskId ?? null,
+            forkedFromTaskTitle: fullTask.forkedFromTaskTitle ?? null,
             isRunning: fullTask.isRunning,
             isFavorited: fullTask.isFavorited,
             createdAt: fullTask.createdAt,
@@ -623,8 +631,12 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
           });
           setView("tasks");
           setIsLoadingTask(false);
+          setIsEditingTaskTitle(false);
+          setIsSavingTaskTitle(false);
           setCurrentTaskId(fullTask.id);
           setCurrentTaskTitle(fullTask.title);
+          setForkedFromTaskId(fullTask.forkedFromTaskId ?? null);
+          setForkedFromTaskTitle(fullTask.forkedFromTaskTitle ?? null);
           setSessionTotalUsage({
             sessionId,
             taskId: fullTask.id,
@@ -658,8 +670,12 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
 
     const handleAgentSessionCreated = useCallback(
       (response: AgentSessionCreateResponse) => {
+        setIsEditingTaskTitle(false);
+        setIsSavingTaskTitle(false);
         setCurrentTaskId(response.task_id);
         setCurrentTaskTitle(response.task_title);
+        setForkedFromTaskId(null);
+        setForkedFromTaskTitle(null);
         setSessionTotalUsage(createSessionTotalUsageState(response.session_id, response.task_id));
         setConversationUsageBySession((current) => ({
           ...current,
@@ -786,6 +802,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
       onTaskUsageSnapshot: handleTaskUsageSnapshot,
       onTaskUsageDelta: handleTaskUsageDelta,
       onTaskTitleUpdated: handleAgentTaskTitleUpdated,
+      currentTaskTitle,
       onForkCreated: handleAgentForkCreated,
       onSessionCreated: handleAgentSessionCreated,
       projectedSpecialPanels: projectedSubagentSpecialPanels,
@@ -912,8 +929,12 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         setInputValue("");
         setView("tasks");
         setIsLoadingTask(false);
+        setIsEditingTaskTitle(false);
+        setIsSavingTaskTitle(false);
         setCurrentTaskId(null);
         setCurrentTaskTitle("");
+        setForkedFromTaskId(null);
+        setForkedFromTaskTitle(null);
         setSummaryWarningOpen(false);
         pendingSendActionRef.current = null;
         setConversationState(createConversationStackState(""));
@@ -1011,6 +1032,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
             const taskId = event.task_id;
             const title = event.title;
             if (taskId === currentTaskId) setCurrentTaskTitle(title);
+            if (taskId === forkedFromTaskId) setForkedFromTaskTitle(title);
             queryClient.setQueriesData(
               { queryKey: ["tasks", projectId], exact: false },
               (current) => {
@@ -1067,7 +1089,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         },
       );
       return () => subscription.close();
-    }, [currentTaskId, projectId, queryClient]);
+    }, [currentTaskId, forkedFromTaskId, projectId, queryClient]);
 
     const loadTaskById = useCallback(
       async (
@@ -1079,6 +1101,8 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         const generation = ++taskLoadGenerationRef.current;
         agentSidebar.invalidatePagination();
         sessionEntryRequestedRef.current = false;
+        setIsEditingTaskTitle(false);
+        setIsSavingTaskTitle(false);
         setView("tasks");
         setIsLoadingTask(true);
         setActiveSubagents([]);
@@ -1109,6 +1133,8 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
             tokenCache: fullTask.tokenCache,
             cost: fullTask.cost,
             contextInputTokens: fullTask.contextInputTokens,
+            forkedFromTaskId: fullTask.forkedFromTaskId ?? null,
+            forkedFromTaskTitle: fullTask.forkedFromTaskTitle ?? null,
             isRunning: fullTask.isRunning,
             isFavorited: fullTask.isFavorited,
             createdAt: fullTask.createdAt,
@@ -1145,6 +1171,8 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
           setActiveSubagents(bundle.activeSubagentRows);
           setCurrentTaskId(fullTask.id);
           setCurrentTaskTitle(fullTask.title);
+          setForkedFromTaskId(fullTask.forkedFromTaskId ?? null);
+          setForkedFromTaskTitle(fullTask.forkedFromTaskTitle ?? null);
           setConversationState((current) => {
             const synced = syncParentConversationState(current, sessionId);
             const parentEntry = synced.entries[0];
@@ -1232,6 +1260,32 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
       [updateTaskMutation],
     );
 
+    const handleCommitHeaderTitleEdit = useCallback(
+      async (nextTitle: string) => {
+        const trimmedTitle = nextTitle.trim();
+        if (!currentTaskId || !trimmedTitle || trimmedTitle === currentTaskTitle) {
+          setIsEditingTaskTitle(false);
+          return;
+        }
+        setIsSavingTaskTitle(true);
+        try {
+          await handleRenameTask(currentTaskId, trimmedTitle);
+          handleAgentTaskTitleUpdated(currentTaskId, trimmedTitle);
+        } catch {
+          // useUpdateTask already surfaces the error toast.
+        } finally {
+          setIsSavingTaskTitle(false);
+          setIsEditingTaskTitle(false);
+        }
+      },
+      [currentTaskId, currentTaskTitle, handleAgentTaskTitleUpdated, handleRenameTask],
+    );
+
+    const handleJumpToForkSource = useCallback(() => {
+      if (!forkedFromTaskId || isLoadingTask) return;
+      void loadTaskById(forkedFromTaskId);
+    }, [forkedFromTaskId, isLoadingTask, loadTaskById]);
+
     const backToTaskList = useCallback(() => {
       sessionEntryRequestedRef.current = false;
       taskLoadGenerationRef.current += 1;
@@ -1244,8 +1298,12 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
       setActiveSubagents([]);
       setView("tasks");
       setIsLoadingTask(false);
+      setIsEditingTaskTitle(false);
+      setIsSavingTaskTitle(false);
       setCurrentTaskId(null);
       setCurrentTaskTitle("");
+      setForkedFromTaskId(null);
+      setForkedFromTaskTitle(null);
       void refetchRecentTasks();
     }, [agentSidebar, refetchRecentTasks]);
 
@@ -1432,6 +1490,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         if (!parentConversationSessionId) return;
         taskLoadGenerationRef.current += 1;
         agentSidebarRef.current?.invalidatePagination();
+        setIsEditingTaskTitle(false);
         setView("tasks");
         setConversationState((current) =>
           openSubagentConversation(current, parentConversationSessionId, subagent),
@@ -1506,6 +1565,36 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
       ? t("writing.aiSidebar.returnToPrimary")
       : t("common.back");
     const handleHeaderBack = isViewingSubagent ? handleReturnToPrimary : backToTaskList;
+    const isForkedSession = Boolean(forkedFromTaskId || forkedFromTaskTitle);
+    const forkSourceLabel = forkedFromTaskTitle?.trim() || t("assistant.taskFallbackTitle");
+    const forkTooltipText = t("assistant.forkedFrom", { title: forkSourceLabel });
+    const displayTaskTitle = currentTaskTitle || t("assistant.taskFallbackTitle");
+    const canEditTaskTitle = Boolean(currentTaskId) && !isViewingSubagent && !isLoadingTask;
+    const forkTooltipContent = (
+      <span
+        className={
+          forkedFromTaskId
+            ? "ai-sidebar-fork-tooltip ai-sidebar-fork-tooltip--interactive"
+            : "ai-sidebar-fork-tooltip"
+        }
+        onClick={
+          forkedFromTaskId
+            ? (event) => {
+                event.stopPropagation();
+                handleJumpToForkSource();
+              }
+            : undefined
+        }
+      >
+        <span className="ai-sidebar-fork-tooltip-text">{forkTooltipText}</span>
+        {forkedFromTaskId ? (
+          <SquareArrowOutUpRight
+            size={12}
+            aria-hidden="true"
+          />
+        ) : null}
+      </span>
+    );
 
     return (
       <Flex
@@ -1551,6 +1640,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
                   color="gray"
                   highContrast
                   size="1"
+                  className="ai-sidebar-task-back-button"
                   onClick={handleHeaderBack}
                   aria-label={headerBackLabel}
                 >
@@ -1579,14 +1669,77 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
                     </Text>
                   </Flex>
                 ) : (
-                  <Text
-                    size="2"
-                    weight="medium"
-                    title={currentTaskTitle || t("assistant.taskFallbackTitle")}
-                    className="ai-sidebar-task-title"
+                  <Flex
+                    align="center"
+                    className="ai-sidebar-task-title-group"
                   >
-                    {currentTaskTitle || t("assistant.taskFallbackTitle")}
-                  </Text>
+                    {isEditingTaskTitle && canEditTaskTitle ? (
+                      <TaskRenameInput
+                        key={currentTaskId ?? "active-task-title"}
+                        initialValue={currentTaskTitle}
+                        disabled={isSavingTaskTitle}
+                        className="ai-sidebar-task-title-input"
+                        ariaLabel={t("assistant.renameTaskTitleLabel")}
+                        onConfirm={handleCommitHeaderTitleEdit}
+                        onCancel={() => setIsEditingTaskTitle(false)}
+                      />
+                    ) : canEditTaskTitle ? (
+                      <button
+                        type="button"
+                        className="ai-sidebar-task-title-button"
+                        title={displayTaskTitle}
+                        aria-label={t("assistant.renameTaskTitleAction", {
+                          title: displayTaskTitle,
+                        })}
+                        onClick={() => setIsEditingTaskTitle(true)}
+                      >
+                        <Text
+                          size="2"
+                          weight="medium"
+                          className="ai-sidebar-task-title"
+                        >
+                          {displayTaskTitle}
+                        </Text>
+                      </button>
+                    ) : (
+                      <Text
+                        size="2"
+                        weight="medium"
+                        title={displayTaskTitle}
+                        className="ai-sidebar-task-title"
+                      >
+                        {displayTaskTitle}
+                      </Text>
+                    )}
+                    {isForkedSession ? (
+                      <Tooltip content={forkTooltipContent}>
+                        {forkedFromTaskId ? (
+                          <button
+                            type="button"
+                            className="ai-sidebar-fork-badge ai-sidebar-fork-badge--interactive"
+                            onClick={handleJumpToForkSource}
+                            aria-label={forkTooltipText}
+                          >
+                            <GitFork
+                              size={13}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        ) : (
+                          <span
+                            className="ai-sidebar-fork-badge"
+                            role="img"
+                            aria-label={forkTooltipText}
+                          >
+                            <GitFork
+                              size={13}
+                              aria-hidden="true"
+                            />
+                          </span>
+                        )}
+                      </Tooltip>
+                    ) : null}
+                  </Flex>
                 )}
               </Flex>
 
