@@ -189,6 +189,18 @@
   white-space: nowrap;
 }
 
+.agent-message-navigation-user-preview .agent-mention-chip {
+  max-width: min(180px, 60%);
+}
+
+.agent-message-navigation-user-preview .agent-mention-chip:first-child {
+  padding-inline-start: 0;
+}
+
+.agent-message-navigation-user-preview .agent-mention-chip:only-child {
+  max-width: 100%;
+}
+
 .agent-message-navigation-assistant-preview {
   display: block;
   margin-top: 6px;

@@ -19,6 +19,7 @@ import {
   getMessageNavigationNeighborScale,
   getMessageNavigationScrollState,
 } from "./agent-message-navigation-utils";
+import { InlineMentionText } from "./inline-mention-text";
 
 import "./agent-message-navigation.css";
 
@@ -26,10 +27,6 @@ interface AgentMessageNavigationProps {
   items: readonly AgentMessageNavigationItem[];
   activeIndex: number;
   onNavigate: (blockIndex: number) => void;
-}
-
-function normalizeUserPreview(content: string): string {
-  return content.replace(/\s+/g, " ").trim();
 }
 
 const AgentMessageNavigationRow = memo(function AgentMessageNavigationRow({
@@ -225,6 +222,7 @@ export const AgentMessageNavigation = memo(function AgentMessageNavigation({
   if (items.length < 2) return null;
 
   const hoveredItem = hoveredIndex === null ? null : (items[hoveredIndex] ?? null);
+  const hoveredUserContent = hoveredItem?.userContent.trim() ?? "";
   const hoveredPreviewId =
     hoveredIndex === null ? null : `agent-message-navigation-preview-${hoveredIndex}`;
   const trackStyle =
@@ -319,8 +317,14 @@ export const AgentMessageNavigation = memo(function AgentMessageNavigation({
           onPointerLeave={scheduleHoverClear}
         >
           <div className="agent-message-navigation-user-preview">
-            {normalizeUserPreview(hoveredItem.userContent) ||
-              t("assistant.messageNavigation.emptyUser")}
+            {hoveredUserContent ? (
+              <InlineMentionText
+                text={hoveredUserContent}
+                singleLine
+              />
+            ) : (
+              t("assistant.messageNavigation.emptyUser")
+            )}
           </div>
           {hoveredItem.assistantContent ? (
             <StreamingMarkdown
