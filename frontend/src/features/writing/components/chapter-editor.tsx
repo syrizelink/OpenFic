@@ -856,8 +856,12 @@ function ChapterEditorContent({
       if (editor.isFocused) {
         editor.commands.blur();
       }
+      return;
     }
-  }, [editor, hasCollaborationError, isEditorLocked]);
+    if (isCollaborationReadOnly) {
+      setFindReplaceMode((mode) => (mode === "replace" ? "find" : mode));
+    }
+  }, [editor, hasCollaborationError, isCollaborationReadOnly, isEditorLocked]);
 
   useEffect(() => {
     return () => {
@@ -1239,7 +1243,7 @@ function ChapterEditorContent({
             <FindReplacePanel
               key="find-replace-panel"
               editor={editor}
-              showReplace={findReplaceMode === "replace"}
+              showReplace={findReplaceMode === "replace" && !isCollaborationReadOnly}
               focusTrigger={findFocusTrigger}
               onClose={() => setFindReplaceMode("closed")}
             />

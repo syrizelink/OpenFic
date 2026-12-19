@@ -367,6 +367,7 @@ export const SearchAndReplace = Extension.create<SearchAndReplaceOptions, Search
       replace:
         () =>
         ({ editor, state, dispatch }) => {
+          if (!editor.isEditable) return false;
           const { replaceTerm, results, resultIndex } = getStorage(editor);
 
           replaceFirst(replaceTerm, results, resultIndex, { state, dispatch });
@@ -376,6 +377,7 @@ export const SearchAndReplace = Extension.create<SearchAndReplaceOptions, Search
       replaceAll:
         () =>
         ({ editor, tr, dispatch }) => {
+          if (!editor.isEditable) return false;
           const { replaceTerm, results } = getStorage(editor);
 
           replaceAllMatches(replaceTerm, results, { tr, dispatch });

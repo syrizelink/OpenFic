@@ -34,6 +34,8 @@ export interface FindReplacePanelProps {
   clearOnUnmount?: boolean;
   /** 递增该值时会重新聚焦并全选搜索框 */
   focusTrigger?: number;
+  /** 递增该值时会重置非受控内部输入（用于退出动画窗口内重开时避免残留旧词） */
+  resetTrigger?: number;
   /** 面板内容最大宽度（与编辑器内容一致） */
   maxWidth?: number;
   /** 是否显示替换区域（false 时只显示查找） */
@@ -92,6 +94,7 @@ export function FindReplacePanel({
   onReplaceAll,
   clearOnUnmount = true,
   focusTrigger,
+  resetTrigger = 0,
   maxWidth = DEFAULT_PANEL_MAX_WIDTH,
   showReplace,
   onClose,
@@ -101,6 +104,12 @@ export function FindReplacePanel({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [internalSearchTerm, setInternalSearchTerm] = useState("");
   const [internalReplaceTerm, setInternalReplaceTerm] = useState("");
+  const [lastResetTrigger, setLastResetTrigger] = useState(resetTrigger);
+  if (resetTrigger !== lastResetTrigger) {
+    setLastResetTrigger(resetTrigger);
+    setInternalSearchTerm("");
+    setInternalReplaceTerm("");
+  }
   const [searchFocused, setSearchFocused] = useState(false);
   const [replaceFocused, setReplaceFocused] = useState(false);
 

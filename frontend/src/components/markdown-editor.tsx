@@ -251,15 +251,15 @@ interface FootnoteSearchEntry {
   leadingTrim: number;
 }
 
-const EMPTY_FOOTNOTE_SEARCH_MAP = new Map<string, FootnoteSearchEntry>();
+const EMPTY_FOOTNOTE_SEARCH_MAP = new Map<number, FootnoteSearchEntry>();
 
 function areFootnoteSearchMapsEqual(
-  a: Map<string, FootnoteSearchEntry>,
-  b: Map<string, FootnoteSearchEntry>,
+  a: Map<number, FootnoteSearchEntry>,
+  b: Map<number, FootnoteSearchEntry>,
 ): boolean {
   if (a.size !== b.size) return false;
-  for (const [label, aEntry] of a) {
-    const bEntry = b.get(label);
+  for (const [defPos, aEntry] of a) {
+    const bEntry = b.get(defPos);
     if (
       !bEntry ||
       aEntry.leadingTrim !== bEntry.leadingTrim ||
@@ -284,10 +284,10 @@ function buildFootnoteSearchMap(
   doc: PMNode,
   results: Array<{ from: number; to: number }>,
   resultIndex: number,
-): { map: Map<string, FootnoteSearchEntry>; activeLabel: string | null } {
-  const map = new Map<string, FootnoteSearchEntry>();
-  let activeLabel: string | null = null;
-  if (results.length === 0) return { map, activeLabel };
+): { map: Map<number, FootnoteSearchEntry>; activeDefPos: number | null } {
+  const map = new Map<number, FootnoteSearchEntry>();
+  let activeDefPos: number | null = null;
+  if (results.length === 0) return { map, activeDefPos };
 
   let matchCursor = 0;
   doc.descendants((defNode, defPos) => {
@@ -300,9 +300,6 @@ function buildFootnoteSearchMap(
     if (matchCursor >= results.length || results[matchCursor].from >= defEnd) {
       return false;
     }
-
-    const label = String(defNode.attrs.label ?? "").trim();
-    if (!label) return false;
 
     const rawText = defNode.textContent;
     const leadingTrim = rawText.length - rawText.trimStart().length;
@@ -332,7 +329,7 @@ function buildFootnoteSearchMap(
         const overlapEnd = Math.min(textEnd, match.to);
         if (overlapEnd > overlapStart) {
           const isCurrent = scanIdx === resultIndex;
-          if (isCurrent) activeLabel = label;
+          if (isCurrent) activeDefPos = defPos;
           const mappedFrom = flatOffset + (overlapStart - textStart) - leadingTrim;
           const mappedTo = flatOffset + (overlapEnd - textStart) - leadingTrim;
           const prev = ranges[ranges.length - 1];
@@ -359,12 +356,12 @@ function buildFootnoteSearchMap(
     });
 
     if (ranges.length > 0) {
-      map.set(label, { ranges, leadingTrim });
+      map.set(defPos, { ranges, leadingTrim });
     }
     return false;
   });
 
-  return { map, activeLabel };
+  return { map, activeDefPos };
 }
 
 function getFootnoteJsonTextLength(node: JSONContent): number {
@@ -785,7 +782,7 @@ export function MarkdownEditor({
   const openReplaceRef = useRef<() => void>(() => {});
   const pendingSourceScrollRef = useRef(false);
   const searchTermRef = useRef("");
-  const activeFootnoteLabelRef = useRef<string | null>(null);
+  const activeFootnoteDefPosRef = useRef<number | null>(null);
   const initialScrollTopRef = useRef(scrollTop);
   const latestScrollTopRef = useRef(scrollTop);
   const scrollPositionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -814,8 +811,9 @@ export function MarkdownEditor({
   const [sourceResultIndex, setSourceResultIndex] = useState(0);
   const [editSearchStats, setEditSearchStats] = useState({ count: 0, current: 0 });
   const [footnoteSearchMap, setFootnoteSearchMap] =
-    useState<Map<string, FootnoteSearchEntry>>(EMPTY_FOOTNOTE_SEARCH_MAP);
+    useState<Map<number, FootnoteSearchEntry>>(EMPTY_FOOTNOTE_SEARCH_MAP);
   const [findFocusTrigger, setFindFocusTrigger] = useState(0);
+  const [findResetTrigger, setFindResetTrigger] = useState(0);
 
   onSaveRef.current = onSave;
   onLockedActionRef.current = onLockedAction;
@@ -1165,12 +1163,13 @@ export function MarkdownEditor({
 
   const closeFindReplace = useCallback(() => {
     searchTermRef.current = "";
-    activeFootnoteLabelRef.current = null;
+    activeFootnoteDefPosRef.current = null;
     setFindReplaceMode("closed");
     setSearchTerm("");
     setReplaceTerm("");
     setSourceResultIndex(0);
     setFootnoteSearchMap(EMPTY_FOOTNOTE_SEARCH_MAP);
+    setFindResetTrigger((count) => count + 1);
   }, []);
 
   const openFind = useCallback(() => {
@@ -1229,7 +1228,7 @@ export function MarkdownEditor({
 
   useEffect(() => {
     if (!editor || editor.isDestroyed || editorMode !== "edit" || findReplaceMode === "closed") {
-      activeFootnoteLabelRef.current = null;
+      activeFootnoteDefPosRef.current = null;
       setEditSearchStats((prev) =>
         prev.count === 0 && prev.current === 0 ? prev : { count: 0, current: 0 },
       );
@@ -1255,12 +1254,12 @@ export function MarkdownEditor({
           : { count: nextCount, current: nextCurrent },
       );
 
-      const { map: nextMap, activeLabel } = buildFootnoteSearchMap(
+      const { map: nextMap, activeDefPos } = buildFootnoteSearchMap(
         editor.state.doc,
         results,
         resultIndex,
       );
-      activeFootnoteLabelRef.current = activeLabel;
+      activeFootnoteDefPosRef.current = activeDefPos;
       setFootnoteSearchMap((prev) => (areFootnoteSearchMapsEqual(prev, nextMap) ? prev : nextMap));
     };
 
@@ -2419,18 +2418,14 @@ export function MarkdownEditor({
   const scrollToCurrentEditResult = useCallback(() => {
     const currentEditor = editorRef.current;
     if (!currentEditor || currentEditor.isDestroyed) return;
-    const footnoteLabel = activeFootnoteLabelRef.current;
-    if (footnoteLabel && editorContentRef.current) {
-      const escapedLabel =
-        typeof CSS !== "undefined" && typeof CSS.escape === "function"
-          ? CSS.escape(footnoteLabel)
-          : footnoteLabel.replace(/"/g, '\\"');
+    const footnoteDefPos = activeFootnoteDefPosRef.current;
+    if (footnoteDefPos !== null && editorContentRef.current) {
       const targetEl =
         editorContentRef.current.querySelector<HTMLElement>(
-          `.markdown-footnotes [data-footnote-def="${escapedLabel}"] [data-search-current="true"]`,
+          `.markdown-footnotes [data-footnote-def-pos="${footnoteDefPos}"] [data-search-current="true"]`,
         ) ??
         editorContentRef.current.querySelector<HTMLElement>(
-          `.markdown-footnotes [data-footnote-def="${escapedLabel}"]`,
+          `.markdown-footnotes [data-footnote-def-pos="${footnoteDefPos}"]`,
         );
       const editorElement = scrollContainerRef.current;
       if (targetEl && editorElement) {
@@ -2779,6 +2774,7 @@ export function MarkdownEditor({
                 onReplaceAll={handleFindReplaceAll}
                 clearOnUnmount={false}
                 focusTrigger={findFocusTrigger}
+                resetTrigger={findResetTrigger}
                 maxWidth={maxWidth}
                 showReplace={findReplaceMode === "replace" && !isCollaborationReadOnly}
                 onClose={closeFindReplace}
@@ -2894,6 +2890,7 @@ export function MarkdownEditor({
                               key={item.label}
                               className="markdown-footnotes__item"
                               data-footnote-def={item.label}
+                              data-footnote-def-pos={item.defPos}
                             >
                               {editorMode === "edit" && !isEditorLocked ? (
                                 <div className="markdown-footnotes__item-row">
@@ -2901,7 +2898,7 @@ export function MarkdownEditor({
                                     value={item.text}
                                     placeholder={t("editor.footnoteContentEditPlaceholder")}
                                     ariaLabel={`${t("editor.footnotes")} ${item.label}`}
-                                    searchRanges={footnoteSearchMap.get(item.label)?.ranges}
+                                    searchRanges={footnoteSearchMap.get(item.defPos)?.ranges}
                                     onCommit={(nextValue) =>
                                       handleFootnoteContentUpdate(item.label, nextValue)
                                     }
@@ -2947,7 +2944,7 @@ export function MarkdownEditor({
                                     {(() => {
                                       const entry =
                                         editorMode === "edit" && findReplaceMode !== "closed"
-                                          ? footnoteSearchMap.get(item.label)
+                                          ? footnoteSearchMap.get(item.defPos)
                                           : undefined;
                                       if (item.content.length > 0) {
                                         return renderFootnoteInlineNodes(
