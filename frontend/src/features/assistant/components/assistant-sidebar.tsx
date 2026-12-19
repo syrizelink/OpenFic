@@ -27,7 +27,14 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import { CircularProgress, ConfirmDialog, Spinner, toast, getModelValue } from "@/components";
+import {
+  CircularProgress,
+  ConfirmDialog,
+  Spinner,
+  toast,
+  getModelValue,
+  type ModelIdSelectOption,
+} from "@/components";
 import { AgentBrandIcon } from "@/components/agent-brand-icon";
 import { useAppShell } from "@/features/app-shell";
 import { appendMentionMarkup } from "@/features/assistant/lib/mention-text";
@@ -257,6 +264,28 @@ function extractSessionComposerOptions(
     modelId,
     reasoningEffort,
   };
+}
+
+function resolveEffectiveModelId(
+  llmModelOptions: ModelIdSelectOption[],
+  sessionModelId: string | null | undefined,
+  selectedModelId: string,
+  defaultModelId: string | undefined,
+): string {
+  if (sessionModelId && llmModelOptions.some((model) => getModelValue(model) === sessionModelId)) {
+    return sessionModelId;
+  }
+  if (
+    selectedModelId &&
+    llmModelOptions.some((model) => getModelValue(model) === selectedModelId)
+  ) {
+    return selectedModelId;
+  }
+  if (defaultModelId && llmModelOptions.some((model) => getModelValue(model) === defaultModelId)) {
+    return defaultModelId;
+  }
+  if (llmModelOptions.length > 0) return getModelValue(llmModelOptions[0]);
+  return "";
 }
 
 function getInitialReasoningEffort(
@@ -543,29 +572,16 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         },
       });
 
-    const effectiveModelId = useMemo(() => {
-      if (
-        sessionComposerOptions?.modelId &&
-        llmModelOptions.some((model) => getModelValue(model) === sessionComposerOptions.modelId)
-      ) {
-        return sessionComposerOptions.modelId;
-      }
-      if (
-        selectedModelId &&
-        llmModelOptions.some((model) => getModelValue(model) === selectedModelId)
-      ) {
-        return selectedModelId;
-      }
-      const defaultModelId = settings?.defaultModel;
-      if (
-        defaultModelId &&
-        llmModelOptions.some((model) => getModelValue(model) === defaultModelId)
-      ) {
-        return defaultModelId;
-      }
-      if (llmModelOptions.length > 0) return getModelValue(llmModelOptions[0]);
-      return "";
-    }, [sessionComposerOptions?.modelId, selectedModelId, llmModelOptions, settings?.defaultModel]);
+    const effectiveModelId = useMemo(
+      () =>
+        resolveEffectiveModelId(
+          llmModelOptions,
+          sessionComposerOptions?.modelId,
+          selectedModelId,
+          settings?.defaultModel,
+        ),
+      [sessionComposerOptions?.modelId, selectedModelId, llmModelOptions, settings?.defaultModel],
+    );
 
     const currentModel = useMemo(
       () => llmModelOptions.find((model) => getModelValue(model) === effectiveModelId),
@@ -574,7 +590,8 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
     const reasoningEffort = useMemo<ReasoningEffort>(() => {
       if (
         sessionComposerOptions?.reasoningEffort &&
-        (!sessionComposerOptions.modelId || sessionComposerOptions.modelId === effectiveModelId)
+        sessionComposerOptions.modelId &&
+        sessionComposerOptions.modelId === effectiveModelId
       ) {
         return sessionComposerOptions.reasoningEffort;
       }
@@ -586,6 +603,22 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
       settings,
       storedReasoningEfforts,
     ]);
+    const latestComposerSelectionRef = useRef<{
+      agentKey: string;
+      modelId: string;
+      reasoningEffort: ReasoningEffort | null;
+    }>({
+      agentKey: effectiveAgentKey,
+      modelId: effectiveModelId,
+      reasoningEffort,
+    });
+    useLayoutEffect(() => {
+      latestComposerSelectionRef.current = {
+        agentKey: effectiveAgentKey,
+        modelId: effectiveModelId,
+        reasoningEffort,
+      };
+    }, [effectiveAgentKey, effectiveModelId, reasoningEffort]);
     const isToolApprovalBypassEnabled = settings?.agentBypassToolApproval ?? false;
     const agentSidebarRef = useRef<ReturnType<typeof useAgentSidebar> | null>(null);
     const taskLoadGenerationRef = useRef(0);
@@ -709,11 +742,12 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
           setCurrentTaskTitle(fullTask.title);
           setForkedFromTaskId(fullTask.forkedFromTaskId ?? null);
           setForkedFromTaskTitle(fullTask.forkedFromTaskTitle ?? null);
+          const latestSelection = latestComposerSelectionRef.current;
           setSessionComposerOptions({
             sessionId,
-            agentKey: effectiveAgentKey || null,
-            modelId: effectiveModelId || null,
-            reasoningEffort,
+            agentKey: latestSelection.agentKey || null,
+            modelId: latestSelection.modelId || null,
+            reasoningEffort: latestSelection.reasoningEffort,
           });
           setSessionTotalUsage({
             sessionId,
@@ -737,15 +771,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
           toast.error(t("assistant.forkLoadFailed"));
         }
       },
-      [
-        currentModel,
-        effectiveAgentKey,
-        effectiveModelId,
-        projectId,
-        queryClient,
-        reasoningEffort,
-        t,
-      ],
+      [currentModel, projectId, queryClient, t],
     );
 
     const handleToggleToolApprovalBypass = useCallback(() => {
@@ -763,11 +789,12 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         setCurrentTaskTitle(response.task_title);
         setForkedFromTaskId(null);
         setForkedFromTaskTitle(null);
+        const latestSelection = latestComposerSelectionRef.current;
         setSessionComposerOptions({
           sessionId: response.session_id,
-          agentKey: effectiveAgentKey || null,
-          modelId: effectiveModelId || null,
-          reasoningEffort,
+          agentKey: latestSelection.agentKey || null,
+          modelId: latestSelection.modelId || null,
+          reasoningEffort: latestSelection.reasoningEffort,
         });
         setSessionTotalUsage(createSessionTotalUsageState(response.session_id, response.task_id));
         setConversationUsageBySession((current) => ({
@@ -777,7 +804,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
           ),
         }));
       },
-      [currentModel?.contextWindow, effectiveAgentKey, effectiveModelId, reasoningEffort],
+      [currentModel?.contextWindow],
     );
 
     const handleConversationTokenUsage = useCallback(
@@ -1246,11 +1273,15 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
             sessionId,
             bundle.sessionState?.state,
           );
-          const restoredModelOption = restoredComposerOptions?.modelId
-            ? llmModelOptions.find(
-                (model) => getModelValue(model) === restoredComposerOptions.modelId,
-              )
-            : undefined;
+          const targetModelId = resolveEffectiveModelId(
+            llmModelOptions,
+            restoredComposerOptions?.modelId,
+            selectedModelId,
+            settings?.defaultModel,
+          );
+          const targetModelOption = llmModelOptions.find(
+            (model) => getModelValue(model) === targetModelId,
+          );
 
           agentSidebar.loadSession(sessionId, agentMessages, {
             taskId: fullTask.id,
@@ -1304,7 +1335,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
             ...current,
             [sessionId]: buildTaskConversationUsage(
               fullTask,
-              (restoredModelOption ?? currentModel)?.contextWindow ?? DEFAULT_CONTEXT_LENGTH,
+              targetModelOption?.contextWindow ?? DEFAULT_CONTEXT_LENGTH,
             ),
           }));
 
@@ -1321,7 +1352,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
           return false;
         }
       },
-      [agentSidebar, currentModel, llmModelOptions, t],
+      [agentSidebar, llmModelOptions, selectedModelId, settings?.defaultModel, t],
     );
 
     const loadTask = useCallback(
@@ -1576,6 +1607,11 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
     }, [canOpenSessionChanges]);
 
     const handleModelChange = useCallback((nextModelId: string) => {
+      latestComposerSelectionRef.current = {
+        ...latestComposerSelectionRef.current,
+        modelId: nextModelId,
+        reasoningEffort: null,
+      };
       setSelectedModelId(nextModelId);
       setSessionComposerOptions((current) => {
         const sessionId = current?.sessionId ?? agentSidebarRef.current?.sessionId;
@@ -1593,6 +1629,11 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
     const handleReasoningEffortChange = useCallback(
       (nextReasoningEffort: ReasoningEffort) => {
         if (!effectiveModelId) return;
+        latestComposerSelectionRef.current = {
+          ...latestComposerSelectionRef.current,
+          modelId: effectiveModelId,
+          reasoningEffort: nextReasoningEffort,
+        };
         setSessionComposerOptions((current) => {
           const sessionId = current?.sessionId ?? agentSidebarRef.current?.sessionId;
           if (!sessionId) return null;
@@ -1604,7 +1645,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
           };
         });
         const nextStoredEfforts = {
-          ...storedReasoningEfforts,
+          ...readStoredReasoningEfforts(),
           [effectiveModelId]: nextReasoningEffort,
         };
         setStoredReasoningEfforts(nextStoredEfforts);
@@ -1613,10 +1654,14 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
           JSON.stringify(nextStoredEfforts),
         );
       },
-      [effectiveModelId, storedReasoningEfforts],
+      [effectiveModelId],
     );
 
     const handleAgentChange = useCallback((nextAgentKey: string) => {
+      latestComposerSelectionRef.current = {
+        ...latestComposerSelectionRef.current,
+        agentKey: nextAgentKey,
+      };
       setSelectedAgentKey(nextAgentKey);
       setSessionComposerOptions((current) => {
         const sessionId = current?.sessionId ?? agentSidebarRef.current?.sessionId;
