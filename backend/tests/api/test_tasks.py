@@ -185,6 +185,31 @@ class TestTaskAPI:
         await update_child_run_status(session, child.id, "completed", result={})
         assert (await client.get(url)).json()["result"] == {}
 
+    async def test_subagent_session_omits_reply_rolled_back_during_read(self, client, session):
+        task, _, _ = await self.create_agent_task(client, session)
+        child = await create_child_run(
+            session, parent_session_id=task.agent_session_id, parent_task_id=task.id,
+            parent_thread_id=task.agent_session_id, child_thread_id="child-rollback",
+            agent_key="writer", dispatch_id="dispatch-rollback", tool_call_id="call-rollback",
+            request={}, parent_revision_id="revision-rollback",
+        )
+        first = await claim_next_child_run_request(session, child.id)
+        await complete_child_run_request(session, first.id, assistant_content="draft")
+
+        async def rollback_during_read(reader, *args, **kwargs):
+            async with AsyncSession(bind=await reader.connection(), expire_on_commit=False) as writer:
+                await rollback_child_runs_for_parent_revisions(
+                    writer, parent_revision_ids=["revision-rollback"],
+                )
+                assert (await writer.get(AgentChildRunRequest, first.id)).status == "cancelled"
+            return await load_task_message_page_for_agent_session(reader, *args, **kwargs)
+
+        with patch(
+            "app.api.routers.agent_runtime.load_task_message_page_for_agent_session",
+            side_effect=rollback_during_read,
+        ):
+            assert (await client.get(f"/api/v1/agent/subagents/{child.id}")).json()["result"] is None
+
     async def test_subagent_session_pairs_reply_with_completion_during_read(self, client, session):
         task, _, _ = await self.create_agent_task(client, session)
         child = await create_child_run(

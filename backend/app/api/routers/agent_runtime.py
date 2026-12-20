@@ -14,7 +14,7 @@ from typing import TypeGuard, cast
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import JSONResponse
 from loguru import logger
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col
 
@@ -1720,6 +1720,11 @@ async def get_subagent_session(
                 # Another turn may have finished since we loaded the run.
                 completed_at = latest.completed_at or completed_at
                 content = latest.assistant_content
+            elif first_request is not None or await session.scalar(
+                select(exists().where(col(AgentChildRunRequest.child_run_id) == row.id))
+            ):
+                # Rollback cancels requests but can leave the loaded run with an old reply.
+                content = None
             else:
                 content = row.last_assistant_content
             if content is not None:
