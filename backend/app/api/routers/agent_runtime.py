@@ -1725,6 +1725,15 @@ async def get_subagent_session(
             ):
                 # Rollback cancels requests but can leave the loaded run with an old reply.
                 content = None
+                if not await session.scalar(
+                    select(
+                        exists().where(
+                            col(AgentChildRunRequest.child_run_id) == row.id,
+                            col(AgentChildRunRequest.status) != "cancelled",
+                        )
+                    )
+                ):
+                    completed_at = None
             else:
                 content = row.last_assistant_content
             if content is not None:

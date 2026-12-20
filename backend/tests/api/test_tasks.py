@@ -185,7 +185,10 @@ class TestTaskAPI:
         await update_child_run_status(session, child.id, "completed", result={})
         assert (await client.get(url)).json()["result"] == {}
 
-    async def test_subagent_session_omits_reply_rolled_back_during_read(self, client, session):
+    @pytest.mark.parametrize("assistant_content", ["draft", None])
+    async def test_subagent_session_omits_reply_rolled_back_during_read(
+        self, client, session, assistant_content,
+    ):
         task, _, _ = await self.create_agent_task(client, session)
         child = await create_child_run(
             session, parent_session_id=task.agent_session_id, parent_task_id=task.id,
@@ -194,7 +197,12 @@ class TestTaskAPI:
             request={}, parent_revision_id="revision-rollback",
         )
         first = await claim_next_child_run_request(session, child.id)
-        await complete_child_run_request(session, first.id, assistant_content="draft")
+        completed_at = datetime(2025, 1, 2)
+        await complete_child_run_request(
+            session, first.id, assistant_content=assistant_content, completed_at=completed_at,
+        )
+        before = (await client.get(f"/api/v1/agent/subagents/{child.id}")).json()
+        assert before["completed_at"] == completed_at.isoformat()
 
         async def rollback_during_read(reader, *args, **kwargs):
             async with AsyncSession(bind=await reader.connection(), expire_on_commit=False) as writer:
@@ -208,7 +216,9 @@ class TestTaskAPI:
             "app.api.routers.agent_runtime.load_task_message_page_for_agent_session",
             side_effect=rollback_during_read,
         ):
-            assert (await client.get(f"/api/v1/agent/subagents/{child.id}")).json()["result"] is None
+            data = (await client.get(f"/api/v1/agent/subagents/{child.id}")).json()
+        assert data["result"] is None
+        assert data["completed_at"] is None
 
     async def test_subagent_session_pairs_reply_with_completion_during_read(self, client, session):
         task, _, _ = await self.create_agent_task(client, session)
