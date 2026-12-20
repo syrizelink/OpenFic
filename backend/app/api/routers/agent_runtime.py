@@ -1716,8 +1716,12 @@ async def get_subagent_session(
                 .order_by(col(AgentChildRunRequest.seq).desc())
                 .limit(1)
             )
-            # A completed request without a reply can leave an older reply on the run.
-            content = latest.assistant_content if latest is not None else row.last_assistant_content
+            if latest is not None:
+                # Another turn may have finished since we loaded the run.
+                completed_at = latest.completed_at or completed_at
+                content = latest.assistant_content
+            else:
+                content = row.last_assistant_content
             if content is not None:
                 result = {"assistant_content": content}
 

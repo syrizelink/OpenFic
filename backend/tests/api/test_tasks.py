@@ -30,7 +30,10 @@ from app.agent_runtime.persistence.model import (
     PlanRecord,
     PlanTodoRecord,
 )
-from app.agent_runtime.persistence.task_projection import load_task_messages_for_agent_session
+from app.agent_runtime.persistence.task_projection import (
+    load_task_message_page_for_agent_session,
+    load_task_messages_for_agent_session,
+)
 from app.storage.models.llm_audit_log import LLMAuditLog
 from app.storage.models.revision import Revision
 from app.storage.services import task_service
@@ -181,6 +184,39 @@ class TestTaskAPI:
 
         await update_child_run_status(session, child.id, "completed", result={})
         assert (await client.get(url)).json()["result"] == {}
+
+    async def test_subagent_session_pairs_reply_with_completion_during_read(self, client, session):
+        task, _, _ = await self.create_agent_task(client, session)
+        child = await create_child_run(
+            session, parent_session_id=task.agent_session_id, parent_task_id=task.id,
+            parent_thread_id=task.agent_session_id, child_thread_id="child-race",
+            agent_key="writer", dispatch_id="dispatch-race", tool_call_id="call-race", request={},
+        )
+        first = await claim_next_child_run_request(session, child.id)
+        await complete_child_run_request(
+            session, first.id, assistant_content="draft", completed_at=datetime(2025, 1, 2),
+        )
+        revised_at = datetime(2025, 1, 3)
+
+        async def finish_during_read(reader, *args, **kwargs):
+            # Keep the run already loaded by the GET in the reader's identity map.
+            async with AsyncSession(bind=await reader.connection(), expire_on_commit=False) as writer:
+                await enqueue_child_run_request(
+                    writer, child_run_id=child.id, request_kind="notify", content="revise",
+                )
+                second = await claim_next_child_run_request(writer, child.id)
+                await complete_child_run_request(
+                    writer, second.id, assistant_content="revised", completed_at=revised_at,
+                )
+            return await load_task_message_page_for_agent_session(reader, *args, **kwargs)
+
+        with patch(
+            "app.api.routers.agent_runtime.load_task_message_page_for_agent_session",
+            side_effect=finish_during_read,
+        ):
+            data = (await client.get(f"/api/v1/agent/subagents/{child.id}")).json()
+        assert data["result"] == {"assistant_content": "revised"}
+        assert data["completed_at"] == revised_at.isoformat()
 
     async def test_subagent_uses_same_message_pagination(self, client, session):
         task, _, _ = await self.create_agent_task(client, session)
