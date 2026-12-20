@@ -339,7 +339,7 @@ class SubagentSessionResponse(BaseModel):
     is_active: bool = Field(..., description="子运行是否活跃")
     is_running: bool = Field(..., description="子运行是否仍在后台执行")
     request: dict = Field(default_factory=dict, description="子运行请求负载")
-    result: dict | None = Field(default=None, description="子运行结果负载")
+    result: dict | None = Field(default=None, description="子运行结果，已完成且无显式结果时返回最近一轮的 assistant_content")
     pending_approval: dict | None = Field(default=None, description="待用户处理的审批负载")
     error: str | None = Field(default=None, description="错误信息")
     current_error: AgentCurrentErrorResponse | None = None
@@ -354,8 +354,8 @@ class SubagentSessionResponse(BaseModel):
         description="当前子会话最近一次上下文输入 token",
     )
     context_length: int = Field(default=0, description="当前子会话上下文窗口大小")
-    started_at: datetime | None = Field(default=None, description="开始时间")
-    completed_at: datetime | None = Field(default=None, description="完成时间")
+    started_at: datetime | None = Field(default=None, description="子运行首次启动时间")
+    completed_at: datetime | None = Field(default=None, description="子运行最近一次完成时间")
     created_at: datetime = Field(..., description="创建时间")
     updated_at: datetime = Field(..., description="更新时间")
     messages: list[TaskMessage] = Field(

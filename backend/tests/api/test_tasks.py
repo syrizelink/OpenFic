@@ -2,6 +2,7 @@
 """Task API contract tests for agent-runtime backed tasks."""
 
 import json
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -12,7 +13,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent_runtime.modes import AgentMode
-from app.agent_runtime.persistence.child_runs import create_child_run
+from app.agent_runtime.persistence.child_runs import (
+    claim_next_child_run_request,
+    complete_child_run_request,
+    create_child_run,
+    enqueue_child_run_request,
+    rollback_child_runs_for_parent_revisions,
+    update_child_run_status,
+)
 from app.agent_runtime.persistence import repo as agent_run_repo
 from app.agent_runtime.persistence.model import (
     AgentChildRun,
@@ -123,6 +131,56 @@ class TestTaskAPI:
         assert len(data["messages"]) == 100
         assert data["messages_cursor"] == 250
         assert data["messages_has_more"] is True
+
+    @pytest.mark.parametrize(
+        ("reply", "expected"),
+        [("revised", {"assistant_content": "revised"}), (None, None)],
+    )
+    async def test_subagent_session_tracks_first_start_and_latest_completion(
+        self, client, session, reply, expected,
+    ):
+        task, _, _ = await self.create_agent_task(client, session)
+        child = await create_child_run(
+            session, parent_session_id=task.agent_session_id, parent_task_id=task.id,
+            parent_thread_id=task.agent_session_id, child_thread_id="child-turns",
+            agent_key="writer", dispatch_id="dispatch-turns", tool_call_id="call-turns", request={},
+        )
+        url = f"/api/v1/agent/subagents/{child.id}"
+        with patch("app.agent_runtime.persistence.child_runs.datetime") as clock:
+            clock.now.return_value = datetime(2025, 1, 1)
+            first = await claim_next_child_run_request(session, child.id)
+        await complete_child_run_request(
+            session, first.id, assistant_content="draft", completed_at=datetime(2025, 1, 2),
+        )
+        initial = (await client.get(url)).json()
+
+        await enqueue_child_run_request(
+            session, child_run_id=child.id, request_kind="notify", content="revise",
+            parent_revision_id="revision-notify",
+        )
+        second = await claim_next_child_run_request(session, child.id)
+        running = (await client.get(url)).json()
+        await complete_child_run_request(session, second.id, assistant_content=reply)
+        await session.refresh(child)
+        completed = (await client.get(url)).json()
+
+        assert initial["started_at"] == first.started_at.isoformat()
+        assert initial["completed_at"] == first.completed_at.isoformat()
+        assert initial["result"] == {"assistant_content": "draft"}
+        assert running["started_at"] == initial["started_at"]
+        assert running["completed_at"] is None
+        assert running["result"] is None
+        assert completed["started_at"] == initial["started_at"]
+        assert completed["completed_at"] == second.completed_at.isoformat()
+        assert completed["result"] == expected
+
+        await rollback_child_runs_for_parent_revisions(session, parent_revision_ids=["revision-notify"])
+        restored = (await client.get(url)).json()
+        assert restored["completed_at"] == initial["completed_at"]
+        assert restored["result"] == initial["result"]
+
+        await update_child_run_status(session, child.id, "completed", result={})
+        assert (await client.get(url)).json()["result"] == {}
 
     async def test_subagent_uses_same_message_pagination(self, client, session):
         task, _, _ = await self.create_agent_task(client, session)

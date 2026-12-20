@@ -14,7 +14,9 @@ from typing import TypeGuard, cast
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import JSONResponse
 from loguru import logger
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlmodel import col
 
 from app.agent_runtime.agents.definitions import load_agent_definition
 from app.agent_runtime.attachments import (
@@ -37,6 +39,7 @@ from app.agent_runtime.persistence.child_runs import (
     count_pending_child_run_requests,
     cancel_child_run,
     get_child_run_for_parent,
+    get_child_run_request_by_seq,
     list_active_child_runs,
     list_child_runs_for_parent,
 )
@@ -45,7 +48,7 @@ from app.agent_runtime.persistence.child_runs import get_child_run_agent_number
 from app.agent_runtime.persistence.task_projection import (
     load_task_message_page_for_agent_session,
 )
-from app.agent_runtime.persistence.model import AgentChildRun
+from app.agent_runtime.persistence.model import AgentChildRun, AgentChildRunRequest
 from app.agent_runtime.revisions import (
     finalize_revision_status,
     preview_rollback_for_session,
@@ -1697,6 +1700,27 @@ async def get_subagent_session(
     token_usage = metadata.pop("token_usage", {})
     usage = token_usage if isinstance(token_usage, dict) else {}
     current_request_id, current_error = await load_subagent_current_turn(session, row)
+    first_request = await get_child_run_request_by_seq(session, child_run_id=row.id, seq=0)
+    started_at = first_request.started_at if first_request else None
+    completed_at = row.completed_at
+    result = dict(row.result_json) if row.result_json is not None else None
+    if row.status == "completed":
+        completed_at = row.last_completed_at or completed_at
+        if result is None:
+            latest = await session.scalar(
+                select(AgentChildRunRequest)
+                .where(
+                    col(AgentChildRunRequest.child_run_id) == row.id,
+                    col(AgentChildRunRequest.status) == "completed",
+                )
+                .order_by(col(AgentChildRunRequest.seq).desc())
+                .limit(1)
+            )
+            # A completed request without a reply can leave an older reply on the run.
+            content = latest.assistant_content if latest is not None else row.last_assistant_content
+            if content is not None:
+                result = {"assistant_content": content}
+
     return SubagentSessionResponse(
         child_run_id=row.id,
         parent_session_id=row.parent_session_id,
@@ -1715,7 +1739,7 @@ async def get_subagent_session(
             row.id,
         ),
         request=dict(row.request_json or {}),
-        result=dict(row.result_json) if row.result_json is not None else None,
+        result=result,
         pending_approval=(
             dict(row.pending_approval_json)
             if row.pending_approval_json is not None
@@ -1731,8 +1755,8 @@ async def get_subagent_session(
         cost=float(usage.get("cost", 0.0) or 0.0),
         context_input_tokens=int(usage.get("context_input_tokens", 0) or 0),
         context_length=int(usage.get("context_length", 0) or 0),
-        started_at=row.started_at,
-        completed_at=row.completed_at,
+        started_at=started_at or row.started_at,
+        completed_at=completed_at,
         created_at=row.created_at,
         updated_at=row.updated_at,
         messages=page.messages,
