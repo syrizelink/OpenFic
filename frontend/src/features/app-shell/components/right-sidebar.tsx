@@ -138,10 +138,11 @@ export const RightSidebar = memo(
         return index >= 0 && unloadedTaskQueries[index].data?.isRunning === true;
       })
       .map((tab) => tab.id);
-    const unknownStatusTabIds = unloadedAgentTabs
+    const unknownStatusTabIds = tabs
       .filter((tab) => {
-        const index = unloadedTaskIds.indexOf(tab.taskId!);
-        return index >= 0 && unloadedTaskQueries[index].isPending;
+        if (tab.kind !== "agent" || !tab.taskId || agentStates[tab.id]) return false;
+        const index = unloadedTaskIds.indexOf(tab.taskId);
+        return index < 0 || unloadedTaskQueries[index].isPending;
       })
       .map((tab) => tab.id);
     const runningTabIdsRef = useRef<string[]>([]);

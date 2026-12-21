@@ -33,7 +33,6 @@ export function useEntityTabs(
   const tabs = state.projectId === projectId ? state.tabs : EMPTY_TABS;
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
-  const customTitlesRef = useRef(new Map<string, string>());
   const isHydrated = state.projectId === projectId && state.isLoaded;
 
   useEffect(() => {
@@ -76,10 +75,9 @@ export function useEntityTabs(
         next = next.filter((tab) => items.some((item) => item.id === tab.id));
         next = next.map((tab) => ({
           ...tab,
-          title:
-            customTitlesRef.current.get(tab.id) ??
-            items.find((item) => item.id === tab.id)?.name ??
-            tab.title,
+          title: tab.customTitle
+            ? tab.title
+            : (items.find((item) => item.id === tab.id)?.name ?? tab.title),
         }));
       }
       const selected = items.find((item) => item.id === selectedId);
@@ -137,7 +135,6 @@ export function useEntityTabs(
     const current = tabsRef.current;
     const index = current.findIndex((tab) => tab.id === id);
     if (index < 0 || current[index].isLocked) return;
-    customTitlesRef.current.delete(id);
     const remaining = current.filter((tab) => tab.id !== id);
     commitTabs(remaining);
     if (selectedIdRef.current === id) {
@@ -150,11 +147,20 @@ export function useEntityTabs(
     activate = true,
     options?: { customTitle?: boolean },
   ) => {
-    if (options?.customTitle) customTitlesRef.current.set(id, title);
-    else customTitlesRef.current.delete(id);
+    const isCustomTitle = options?.customTitle === true;
     const current = tabsRef.current;
     const next = current.some((tab) => tab.id === id)
-      ? current.map((tab) => (tab.id === id && title ? { ...tab, title } : tab))
+      ? current.map((tab) =>
+          tab.id === id
+            ? isCustomTitle
+              ? { ...tab, title, customTitle: true }
+              : tab.customTitle
+                ? tab
+                : title
+                  ? { ...tab, title }
+                  : tab
+            : tab,
+        )
       : [
           ...current,
           {
@@ -164,6 +170,7 @@ export function useEntityTabs(
             title,
             isLocked: false,
             scrollTop: 0,
+            ...(isCustomTitle ? { customTitle: true } : {}),
           },
         ];
     commitTabs(next);
@@ -181,16 +188,10 @@ export function useEntityTabs(
     openTab,
     closeTab,
     closeOtherTabs: (id: string) => {
-      for (const tab of tabsRef.current) {
-        if (tab.id !== id && !tab.isLocked) customTitlesRef.current.delete(tab.id);
-      }
       update((current) => current.filter((tab) => tab.id === id || tab.isLocked));
       commitSelection(id);
     },
     closeAllTabs: () => {
-      for (const tab of tabsRef.current) {
-        if (!tab.isLocked) customTitlesRef.current.delete(tab.id);
-      }
       const remaining = tabsRef.current.filter((tab) => tab.isLocked);
       commitTabs(remaining);
       commitSelection(remaining[0]?.id ?? null);

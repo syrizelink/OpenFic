@@ -25,7 +25,7 @@ interface TabsActions {
     refId: string,
     title: string,
     type?: "chapter" | "note",
-    options?: { activate?: boolean },
+    options?: { activate?: boolean; customTitle?: boolean },
   ) => void;
   openSingleTab: (refId: string, title: string, type?: "chapter" | "note") => void;
   replaceActiveChapterTab: (chapterId: string, title: string, scrollTop: number) => boolean;
@@ -66,6 +66,7 @@ function toRecord(tab: EditorTab): EditorTabRecord {
     title: tab.title,
     isLocked: tab.isLocked,
     scrollTop: tab.scrollTop,
+    ...(tab.customTitle ? { customTitle: true } : {}),
   };
 }
 
@@ -80,6 +81,7 @@ function fromRecord(record: EditorTabRecord): EditorTab {
     title: record.title,
     isLocked: record.isLocked,
     scrollTop,
+    ...(record.customTitle ? { customTitle: true } : {}),
   };
 }
 
@@ -141,12 +143,17 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
   openTab: (refId, title, type = "chapter", options) => {
     const { tabs, activeTabId, currentProjectId } = get();
     const shouldActivate = options?.activate !== false;
+    const isCustomTitle = options?.customTitle === true;
 
     const existingTab = tabs.find((t) => t.refId === refId && t.type === type);
     if (existingTab) {
-      if (shouldActivate) {
-        set({ activeTabId: existingTab.id });
-        persistTabs(currentProjectId, tabs, existingTab.id);
+      const nextTabs = isCustomTitle
+        ? tabs.map((t) => (t.id === existingTab.id ? { ...t, title, customTitle: true } : t))
+        : tabs;
+      const nextActiveId = shouldActivate ? existingTab.id : activeTabId;
+      if (isCustomTitle || shouldActivate) {
+        set({ tabs: nextTabs, activeTabId: nextActiveId });
+        persistTabs(currentProjectId, nextTabs, nextActiveId);
       }
       return;
     }
@@ -171,6 +178,7 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
       title,
       isLocked: false,
       scrollTop: 0,
+      ...(isCustomTitle ? { customTitle: true } : {}),
     };
     newTabs.push(newTab);
     const nextActiveId = shouldActivate ? newTab.id : activeTabId;
@@ -349,7 +357,7 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
 
       const latestTitle = titleMap.get(tab.refId);
       if (latestTitle === undefined) return [];
-      if (tab.title === latestTitle) return [tab];
+      if (tab.customTitle || tab.title === latestTitle) return [tab];
 
       return [{ ...tab, title: latestTitle }];
     });

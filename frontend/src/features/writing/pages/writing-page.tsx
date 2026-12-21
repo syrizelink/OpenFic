@@ -280,7 +280,10 @@ export function WritingPage() {
           resolvedTitle ??= match.title;
         }
         const store = requireStore();
-        store.openTab(entityId, resolvedTitle, kind, { activate });
+        store.openTab(entityId, resolvedTitle, kind, {
+          activate,
+          customTitle: title !== undefined,
+        });
         const next = requireStore();
         const target = next.tabs.find((tab) => tab.type === kind && tab.refId === entityId);
         if (!target) {

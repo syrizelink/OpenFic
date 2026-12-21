@@ -33,6 +33,7 @@ interface EditorTabRecord {
   title: string;
   isLocked: boolean;
   scrollTop?: number;
+  customTitle?: boolean;
 }
 
 interface ProjectTabs {
