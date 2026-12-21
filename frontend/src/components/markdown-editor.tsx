@@ -107,14 +107,6 @@ const LOCAL_SYNC_DEBOUNCE_MS = 200;
 const SOURCE_HIGHLIGHT_CHUNK_SIZE = 64;
 const SOURCE_UNDO_MERGE_WINDOW_MS = 400;
 
-function countSourceLines(text: string): number {
-  let count = 1;
-  for (let i = 0; i < text.length; i += 1) {
-    if (text.charCodeAt(i) === 10) count += 1;
-  }
-  return count;
-}
-
 function applyRemoteMarkdownToEditor(editor: Editor, remoteMarkdown: string): boolean {
   if (editor.isDestroyed) return false;
   const parsed = editor.markdown?.parse(remoteMarkdown);
@@ -813,6 +805,7 @@ export function MarkdownEditor({
   const sourceTextRafRef = useRef<number | null>(null);
   const lastSourceUndoPushAtRef = useRef(Number.NEGATIVE_INFINITY);
   const lastSourceUndoLengthRef = useRef(0);
+  const lastSourceUndoCaretRef = useRef<number | null>(null);
   const sourceSelectionStateRef = useRef<ReturnType<typeof inspectSourceSelection> | null>(null);
   const applySourceCommandRef = useRef<
     (
@@ -1426,6 +1419,7 @@ export function MarkdownEditor({
   const resetSourceUndoMerge = useCallback(() => {
     lastSourceUndoPushAtRef.current = Number.NEGATIVE_INFINITY;
     lastSourceUndoLengthRef.current = 0;
+    lastSourceUndoCaretRef.current = null;
   }, []);
 
   useEffect(() => {
@@ -1531,6 +1525,9 @@ export function MarkdownEditor({
         sourceMarkdownRef.current = remoteMarkdown;
         tiptapDirtyFromSourceRef.current = true;
         resetSourceUndoMerge();
+        sourceUndoStackRef.current = [];
+        sourceRedoStackRef.current = [];
+        setSourceHistoryFlags({ canUndo: false, canRedo: false });
         cancelPendingSourceTextFrame();
         syncSourceTextareaDom(remoteMarkdown);
         setSourceText(remoteMarkdown);
@@ -1580,6 +1577,9 @@ export function MarkdownEditor({
         sourceMarkdownRef.current = latestRemote;
         tiptapDirtyFromSourceRef.current = true;
         resetSourceUndoMerge();
+        sourceUndoStackRef.current = [];
+        sourceRedoStackRef.current = [];
+        setSourceHistoryFlags({ canUndo: false, canRedo: false });
         cancelPendingSourceTextFrame();
         syncSourceTextareaDom(latestRemote);
         setSourceText(latestRemote);
@@ -1794,17 +1794,25 @@ export function MarkdownEditor({
   }, []);
 
   const pushSourceUndoSnapshot = useCallback(
-    (text: string, selectionStart: number, selectionEnd: number, allowMerge = false) => {
+    (
+      text: string,
+      selectionStart: number,
+      selectionEnd: number,
+      merge?: { canMerge: boolean; nextTextLength: number; nextCaret: number },
+    ) => {
       const now = performance.now();
       const stack = sourceUndoStackRef.current;
       if (
-        allowMerge &&
+        merge?.canMerge &&
         stack.length > 0 &&
         now - lastSourceUndoPushAtRef.current < SOURCE_UNDO_MERGE_WINDOW_MS &&
-        Math.abs(text.length - lastSourceUndoLengthRef.current) <= 2
+        Math.abs(text.length - lastSourceUndoLengthRef.current) <= 2 &&
+        lastSourceUndoCaretRef.current !== null &&
+        selectionStart === lastSourceUndoCaretRef.current
       ) {
         lastSourceUndoPushAtRef.current = now;
-        lastSourceUndoLengthRef.current = text.length;
+        lastSourceUndoLengthRef.current = merge.nextTextLength;
+        lastSourceUndoCaretRef.current = merge.nextCaret;
         if (sourceRedoStackRef.current.length > 0) {
           sourceRedoStackRef.current = [];
           syncSourceHistoryFlags();
@@ -1813,7 +1821,13 @@ export function MarkdownEditor({
       }
       const last = stack[stack.length - 1];
       if (last && last.text === text) {
-        if (!allowMerge) resetSourceUndoMerge();
+        if (merge) {
+          lastSourceUndoPushAtRef.current = now;
+          lastSourceUndoLengthRef.current = merge.nextTextLength;
+          lastSourceUndoCaretRef.current = merge.nextCaret;
+        } else {
+          resetSourceUndoMerge();
+        }
         if (sourceRedoStackRef.current.length > 0) {
           sourceRedoStackRef.current = [];
           syncSourceHistoryFlags();
@@ -1822,9 +1836,10 @@ export function MarkdownEditor({
       }
       stack.push({ text, selectionStart, selectionEnd });
       if (stack.length > 100) stack.shift();
-      if (allowMerge) {
+      if (merge) {
         lastSourceUndoPushAtRef.current = now;
-        lastSourceUndoLengthRef.current = text.length;
+        lastSourceUndoLengthRef.current = merge.nextTextLength;
+        lastSourceUndoCaretRef.current = merge.nextCaret;
       } else {
         resetSourceUndoMerge();
       }
@@ -1934,13 +1949,22 @@ export function MarkdownEditor({
           inputType === "insertText" ||
           inputType === "deleteContentBackward" ||
           inputType === "deleteContentForward";
-        const canMerge =
-          !hadSelection && isSingleStepInput && Math.abs(nextValue.length - prevText.length) <= 2;
+        const isSmallDelta = Math.abs(nextValue.length - prevText.length) <= 2;
+        const merge =
+          !hadSelection && isSingleStepInput && isSmallDelta
+            ? {
+                canMerge:
+                  lastSourceUndoCaretRef.current !== null &&
+                  sourceSelectionRef.current.start === lastSourceUndoCaretRef.current,
+                nextTextLength: nextValue.length,
+                nextCaret: nextStart,
+              }
+            : undefined;
         pushSourceUndoSnapshot(
           prevText,
           sourceSelectionRef.current.start,
           sourceSelectionRef.current.end,
-          canMerge,
+          merge,
         );
       }
       sourceMarkdownRef.current = nextValue;
@@ -2504,14 +2528,6 @@ export function MarkdownEditor({
     updateLineNumbers();
   }, [updateLineNumbers]);
 
-  const sourceLineCount = useMemo(
-    () => (showEffectiveLineNumbers && isSourceMode ? countSourceLines(sourceText) : 0),
-    [isSourceMode, showEffectiveLineNumbers, sourceText],
-  );
-  // Under the 400px min-height mirror, soft-wrapping won't resize the mirror container.
-  const sourceSmallDocLayoutKey =
-    showEffectiveLineNumbers && isSourceMode && sourceLineCount <= 20 ? sourceText : "";
-
   useEffect(() => {
     if (!showEffectiveLineNumbers || editorMode !== "source") return;
     const frameId = window.requestAnimationFrame(() => {
@@ -2520,13 +2536,7 @@ export function MarkdownEditor({
     return () => {
       window.cancelAnimationFrame(frameId);
     };
-  }, [
-    editorMode,
-    showEffectiveLineNumbers,
-    sourceLineCount,
-    sourceSmallDocLayoutKey,
-    updateLineNumbers,
-  ]);
+  }, [editorMode, showEffectiveLineNumbers, sourceText, updateLineNumbers]);
 
   useEffect(() => {
     if (!showEffectiveLineNumbers) return;
