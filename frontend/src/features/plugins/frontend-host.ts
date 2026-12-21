@@ -155,10 +155,13 @@ export async function frontendCall(
     return activeEditor.run(method.slice(7), params);
   }
   if (method.startsWith("tabs.")) {
+    const rawProjectId = overlayContext.projectId;
     const expectedProjectId =
-      typeof overlayContext.projectId === "string" && overlayContext.projectId.length > 0
-        ? overlayContext.projectId
-        : undefined;
+      typeof rawProjectId === "string" && rawProjectId.length > 0
+        ? rawProjectId
+        : rawProjectId === null && overlayContext.enforceNullProject === true
+          ? null
+          : undefined;
     return handlePluginTabCall(method, params, expectedProjectId);
   }
   if (method === "ui.navigate") {

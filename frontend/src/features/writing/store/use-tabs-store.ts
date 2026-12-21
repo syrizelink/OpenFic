@@ -113,6 +113,7 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
     }
 
     const saved = await getProjectTabs(projectId);
+    if (get().currentProjectId !== projectId) return;
     if (saved) {
       const tabs = saved.tabs.map(fromRecord).filter((tab) => tab.refId !== null);
       const activeTabId = tabs.some((tab) => tab.id === saved.activeTabId)

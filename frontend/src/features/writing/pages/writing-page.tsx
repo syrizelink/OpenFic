@@ -226,15 +226,22 @@ export function WritingPage() {
       active: tab.id === currentActiveId,
       locked: tab.isLocked,
     });
+    const requireStore = () => {
+      const store = useTabsStore.getState();
+      if (!active || store.currentProjectId !== projectId) {
+        throw new Error("Tab host changed");
+      }
+      return store;
+    };
     const list = () => {
-      const state = useTabsStore.getState();
+      const state = requireStore();
       return state.tabs.map((tab) => toInfo(tab, state.activeTabId));
     };
     const unregister = registerPluginTabHost("editor", {
       projectId,
       supportedKinds: ["chapter", "note"],
       list,
-      getActiveTabId: () => useTabsStore.getState().activeTabId,
+      getActiveTabId: () => requireStore().activeTabId,
       open: async ({ kind, entityId, title, activate }) => {
         if (kind !== "chapter" && kind !== "note") {
           throw new Error(`Unsupported editor tab kind: ${kind}`);
@@ -270,12 +277,9 @@ export function WritingPage() {
           if (!match) throw new Error("Note not found in the current project");
           resolvedTitle ??= match.title;
         }
-        const store = useTabsStore.getState();
-        if (!active || store.currentProjectId !== projectId) {
-          throw new Error("Tab host changed while opening tab");
-        }
+        const store = requireStore();
         store.openTab(entityId, resolvedTitle, kind, { activate });
-        const next = useTabsStore.getState();
+        const next = requireStore();
         const target = next.tabs.find((tab) => tab.type === kind && tab.refId === entityId);
         if (!target) {
           throw new Error("Cannot open tab: no evictable unlocked tab available");
@@ -283,37 +287,37 @@ export function WritingPage() {
         return toInfo(target, next.activeTabId);
       },
       activate: (tabId) => {
-        const store = useTabsStore.getState();
+        const store = requireStore();
         const target = store.tabs.find((tab) => tab.id === tabId);
         if (!target) throw new Error("Tab not found");
         store.setActiveTab(tabId);
         return toInfo(target, tabId);
       },
       close: (tabId) => {
-        const store = useTabsStore.getState();
+        const store = requireStore();
         const target = store.tabs.find((tab) => tab.id === tabId);
         if (!target) throw new Error("Tab not found");
         if (target.isLocked) throw new Error("Locked tab cannot be closed");
         store.closeTab(tabId);
-        return { closedIds: [tabId], activeTabId: useTabsStore.getState().activeTabId };
+        return { closedIds: [tabId], activeTabId: requireStore().activeTabId };
       },
       closeOthers: (tabId) => {
-        const store = useTabsStore.getState();
+        const store = requireStore();
         if (!store.tabs.some((tab) => tab.id === tabId)) throw new Error("Tab not found");
         const closedIds = store.tabs
           .filter((tab) => tab.id !== tabId && !tab.isLocked)
           .map((tab) => tab.id);
         store.closeOtherTabs(tabId);
-        return { closedIds, activeTabId: useTabsStore.getState().activeTabId };
+        return { closedIds, activeTabId: requireStore().activeTabId };
       },
       closeAll: () => {
-        const store = useTabsStore.getState();
+        const store = requireStore();
         const closedIds = store.tabs.filter((tab) => !tab.isLocked).map((tab) => tab.id);
         store.closeAllTabs();
-        return { closedIds, activeTabId: useTabsStore.getState().activeTabId };
+        return { closedIds, activeTabId: requireStore().activeTabId };
       },
       reorder: (activeId, overId) => {
-        const store = useTabsStore.getState();
+        const store = requireStore();
         if (
           !store.tabs.some((tab) => tab.id === activeId) ||
           !store.tabs.some((tab) => tab.id === overId)
@@ -321,15 +325,15 @@ export function WritingPage() {
           throw new Error("Tab not found");
         }
         store.reorderTabs(activeId, overId);
-        const next = useTabsStore.getState();
+        const next = requireStore();
         return next.tabs.map((tab) => toInfo(tab, next.activeTabId));
       },
       setLocked: (tabId, locked) => {
-        const store = useTabsStore.getState();
+        const store = requireStore();
         const target = store.tabs.find((tab) => tab.id === tabId);
         if (!target) throw new Error("Tab not found");
         if (target.isLocked !== locked) store.toggleLock(tabId);
-        const next = useTabsStore.getState();
+        const next = requireStore();
         return toInfo(next.tabs.find((tab) => tab.id === tabId)!, next.activeTabId);
       },
     });

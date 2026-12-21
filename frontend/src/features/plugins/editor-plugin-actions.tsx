@@ -13,6 +13,7 @@ import { pluginError, pluginsQueryOptions, type InstalledPlugin, type PluginView
 import { runUIEffects } from "./declarative-effects";
 import { frontendCall } from "./frontend-host";
 import { PluginIcon } from "./plugin-icon";
+import { currentPluginTabProjectId } from "./plugin-tabs-host";
 
 import "./plugins.css";
 
@@ -75,8 +76,12 @@ export function EditorPluginCommandButton({
     const rect = event.currentTarget.getBoundingClientRect();
     const { signal } = (running.current = new AbortController());
     setPending(true);
+    const clickProjectId =
+      context.projectId !== undefined ? context.projectId : currentPluginTabProjectId();
     const actionContext = {
       ...context,
+      projectId: clickProjectId,
+      ...(clickProjectId === null ? { enforceNullProject: true } : {}),
       pluginId: plugin.id,
       language: i18n.language,
       theme: appearance === "dark" ? "dark" : "light",

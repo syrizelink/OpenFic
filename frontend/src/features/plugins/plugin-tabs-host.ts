@@ -63,6 +63,10 @@ const hosts: Record<PluginTabArea, PluginTabHost | null> = {
   sidebar: null,
 };
 
+export function currentPluginTabProjectId(): string | null {
+  return hosts.editor?.projectId ?? hosts.sidebar?.projectId ?? null;
+}
+
 export function registerPluginTabHost(area: PluginTabArea, host: PluginTabHost): () => void {
   hosts[area] = host;
   return () => {
@@ -97,15 +101,15 @@ function assertArea(raw: unknown): PluginTabArea {
   return raw as PluginTabArea;
 }
 
-function assertExpectedProject(host: PluginTabHost, expectedProjectId?: string) {
-  if (expectedProjectId && host.projectId !== expectedProjectId) {
+function assertExpectedProject(host: PluginTabHost, expectedProjectId?: string | null) {
+  if (expectedProjectId !== undefined && host.projectId !== expectedProjectId) {
     throw new Error("Tab host project changed since this action started");
   }
 }
 
 function requireHost(
   rawArea: unknown,
-  expectedProjectId?: string,
+  expectedProjectId?: string | null,
 ): { area: PluginTabArea; host: PluginTabHost } {
   const area = assertArea(rawArea);
   const host = hosts[area];
@@ -137,7 +141,7 @@ function requireKind(raw: unknown): PluginTabKind {
 export async function handlePluginTabCall(
   method: string,
   params: Record<string, unknown>,
-  expectedProjectId?: string,
+  expectedProjectId?: string | null,
 ): Promise<unknown> {
   if (method === "tabs.list") {
     if (params.area !== undefined) {
