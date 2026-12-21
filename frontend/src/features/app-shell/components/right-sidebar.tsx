@@ -35,6 +35,11 @@ import {
 } from "@/features/assistant";
 import { resolveToolJumpTarget } from "@/features/assistant/lib/tool-jump-target";
 import {
+  registerPluginTabHost,
+  type PluginTabInfo,
+  type PluginTabKind,
+} from "@/features/plugins/plugin-tabs-host";
+import {
   fetchChapters,
   fetchCharactersByProject,
   fetchNoteTree,
@@ -54,6 +59,8 @@ import "./right-sidebar.css";
 
 interface RightSidebarProps {
   projectId: string;
+  isActive?: boolean;
+  getIsOpen?: () => boolean;
   onStateChange?: (state: AssistantSidebarState) => void;
   onOpenMentionChapter?: (id: string, title: string) => void;
   onJumpToToolTarget?: (target: ResolvedToolJumpTarget) => boolean | Promise<boolean>;
@@ -69,7 +76,14 @@ const IDLE_STATE: AssistantSidebarState = { agentStatus: "idle", isAgentRunning:
 
 export const RightSidebar = memo(
   forwardRef<AssistantSidebarHandle, RightSidebarProps>(function RightSidebar(
-    { projectId, onStateChange, onOpenMentionChapter, onJumpToToolTarget },
+    {
+      projectId,
+      isActive = true,
+      getIsOpen,
+      onStateChange,
+      onOpenMentionChapter,
+      onJumpToToolTarget,
+    },
     ref,
   ) {
     const { t } = useTranslation();
@@ -91,6 +105,10 @@ export const RightSidebar = memo(
     const lastAgentId = useRef(INITIAL_TAB.id);
     const tabsRef = useRef(tabs);
     tabsRef.current = tabs;
+    const activeIdRef = useRef(activeId);
+    activeIdRef.current = activeId;
+    const getIsOpenRef = useRef(getIsOpen);
+    getIsOpenRef.current = getIsOpen;
     const prefix = useId();
     const hasUnloadedAgents = tabs.some(
       (tab) => tab.kind === "agent" && !loadedTabIds.includes(tab.id),
@@ -119,6 +137,8 @@ export const RightSidebar = memo(
         return index >= 0 && unloadedTaskQueries[index].data?.isRunning === true;
       })
       .map((tab) => tab.id);
+    const runningTabIdsRef = useRef(runningTabIds);
+    runningTabIdsRef.current = runningTabIds;
     const isAgentRunning = runningTabIds.length > 0;
     const mobileAgent =
       tabs.find((tab) => tab.id === lastAgentId.current && tab.kind === "agent") ??
@@ -186,6 +206,7 @@ export const RightSidebar = memo(
       );
     }, [isMobile, isHydrated, mobileAgent]);
     const activateTab = useCallback((id: string) => {
+      activeIdRef.current = id;
       setActiveId(id);
       if (!id) return;
       setLoadedTabIds((current) =>
@@ -364,12 +385,15 @@ export const RightSidebar = memo(
     }, [visibleTabId, agentStates, isAgentRunning, onStateChange, isHydrated]);
 
     function handleCloseTabs(ids: string[]) {
-      const closedIds = new Set(ids.filter((id) => !runningTabIds.includes(id)));
-      const index = tabs.findIndex((tab) => tab.id === activeId);
-      const remaining = tabs.filter((tab) => !closedIds.has(tab.id));
+      const currentTabs = tabsRef.current;
+      const currentActiveId = activeIdRef.current;
+      const closedIds = new Set(ids.filter((id) => !runningTabIdsRef.current.includes(id)));
+      const index = currentTabs.findIndex((tab) => tab.id === currentActiveId);
+      const remaining = currentTabs.filter((tab) => !closedIds.has(tab.id));
+      tabsRef.current = remaining;
       setTabs(remaining);
       setLoadedTabIds((current) => current.filter((id) => !closedIds.has(id)));
-      if (closedIds.has(activeId)) {
+      if (closedIds.has(currentActiveId)) {
         const nextId = remaining[Math.min(index, remaining.length - 1)]?.id ?? "";
         activateTab(nextId);
         requestAnimationFrame(() => document.getElementById(`${prefix}-tab-${nextId}`)?.focus());
@@ -381,14 +405,17 @@ export const RightSidebar = memo(
         for (const id of closedIds) delete next[id];
         return next;
       });
+      return { closedIds: [...closedIds], activeTabId: activeIdRef.current || null };
     }
 
     function handleReorder(activeTabId: string, overTabId: string) {
-      setTabs((current) => {
-        const from = current.findIndex((tab) => tab.id === activeTabId);
-        const to = current.findIndex((tab) => tab.id === overTabId);
-        return from < 0 || to < 0 ? current : arrayMove(current, from, to);
-      });
+      const current = tabsRef.current;
+      const from = current.findIndex((tab) => tab.id === activeTabId);
+      const to = current.findIndex((tab) => tab.id === overTabId);
+      const next = from < 0 || to < 0 ? current : arrayMove(current, from, to);
+      tabsRef.current = next;
+      setTabs(next);
+      return next;
     }
 
     function handleActivateTab(tab: SidebarTab) {
@@ -398,10 +425,196 @@ export const RightSidebar = memo(
 
     function handleNewAgent() {
       const id = `agent:${crypto.randomUUID()}`;
-      setTabs((current) => [...current, { id, kind: "agent", title: "" }]);
+      const next = [...tabsRef.current, { id, kind: "agent" as const, title: "" }];
+      tabsRef.current = next;
+      setTabs(next);
       activateTab(id);
       lastAgentId.current = id;
     }
+
+    const pluginTabCallbacksRef = useRef({
+      activateTab,
+      openAssistantSidebar,
+      queryClient,
+      handleCloseTabs,
+      handleReorder,
+    });
+    pluginTabCallbacksRef.current = {
+      activateTab,
+      openAssistantSidebar,
+      queryClient,
+      handleCloseTabs,
+      handleReorder,
+    };
+
+    useEffect(() => {
+      if (isMobile || !isHydrated || !isActive) return;
+      const supportedKinds: PluginTabKind[] = [
+        "agent",
+        "chapter",
+        "note",
+        "character",
+        "world_info_entry",
+      ];
+      const toInfo = (tab: SidebarTab, currentActiveId: string): PluginTabInfo => ({
+        id: tab.id,
+        area: "sidebar",
+        kind: tab.kind,
+        ...(tab.entityId !== undefined ? { entityId: tab.entityId } : {}),
+        ...(tab.kind === "agent" ? { taskId: tab.taskId ?? null } : {}),
+        title: tab.title,
+        active: tab.id === currentActiveId,
+        ...(tab.kind === "agent" ? { running: runningTabIdsRef.current.includes(tab.id) } : {}),
+      });
+      const resolveEntityTitle = async (
+        kind: SidebarEntityKind,
+        entityId: string,
+      ): Promise<string | null> => {
+        const { queryClient: client } = pluginTabCallbacksRef.current;
+        if (kind === "chapter") {
+          const opts = {
+            queryKey: ["volume-tree", projectId] as const,
+            queryFn: () => fetchChapters(projectId),
+          };
+          const cached = await client.ensureQueryData(opts);
+          let match = cached.volumes
+            .flatMap((volume) => volume.chapters)
+            .find((item) => item.id === entityId);
+          if (!match) {
+            const fresh = await client.fetchQuery(opts);
+            match = fresh.volumes
+              .flatMap((volume) => volume.chapters)
+              .find((item) => item.id === entityId);
+          }
+          return match?.title ?? null;
+        }
+        if (kind === "note") {
+          const opts = {
+            queryKey: ["note-tree", projectId] as const,
+            queryFn: () => fetchNoteTree(projectId),
+          };
+          const findNote = (tree: Awaited<ReturnType<typeof fetchNoteTree>>) => {
+            const walk = (categories: NoteCategoryItem[]): { id: string; title: string }[] =>
+              categories.flatMap((cat) => [...cat.notes, ...walk(cat.categories)]);
+            return [...tree.rootNotes, ...walk(tree.categories)].find(
+              (item) => item.id === entityId,
+            );
+          };
+          const cached = await client.ensureQueryData(opts);
+          const match = findNote(cached) ?? findNote(await client.fetchQuery(opts));
+          return match?.title ?? null;
+        }
+        if (kind === "character") {
+          const opts = {
+            queryKey: ["characters", projectId] as const,
+            queryFn: () => fetchCharactersByProject(projectId),
+          };
+          const cached = await client.ensureQueryData(opts);
+          let match = cached.items.find((item) => item.id === entityId);
+          if (!match) {
+            const fresh = await client.fetchQuery(opts);
+            match = fresh.items.find((item) => item.id === entityId);
+          }
+          return match?.name ?? null;
+        }
+        const worldInfo = await client.ensureQueryData({
+          queryKey: ["world-info-by-project", projectId] as const,
+          queryFn: () => fetchWorldInfoByProject(projectId),
+        });
+        const entriesOpts = {
+          queryKey: ["world-info-entries", worldInfo.id] as const,
+          queryFn: () => fetchWorldInfoEntries(worldInfo.id),
+        };
+        const cached = await client.ensureQueryData(entriesOpts);
+        let match = cached.items.find((item) => item.id === entityId);
+        if (!match) {
+          const fresh = await client.fetchQuery(entriesOpts);
+          match = fresh.items.find((item) => item.id === entityId);
+        }
+        return match?.name ?? null;
+      };
+      return registerPluginTabHost("sidebar", {
+        projectId,
+        supportedKinds,
+        isOpen: () => getIsOpenRef.current?.() ?? true,
+        list: () => tabsRef.current.map((tab) => toInfo(tab, activeIdRef.current)),
+        getActiveTabId: () => activeIdRef.current || null,
+        open: async ({ kind, entityId, title, activate }) => {
+          const shouldActivate = activate !== false;
+          if (kind === "agent") {
+            const id = `agent:${crypto.randomUUID()}`;
+            const tab: SidebarTab = { id, kind: "agent", title: title ?? "" };
+            const next = [...tabsRef.current, tab];
+            tabsRef.current = next;
+            setTabs(next);
+            if (shouldActivate) {
+              pluginTabCallbacksRef.current.activateTab(id);
+              lastAgentId.current = id;
+              pluginTabCallbacksRef.current.openAssistantSidebar();
+            }
+            return toInfo(tab, activeIdRef.current);
+          }
+          if (!entityId) throw new Error("Missing entityId");
+          const tabId = `${kind}:${entityId}`;
+          const existing = tabsRef.current.find((tab) => tab.id === tabId);
+          if (existing) {
+            if (shouldActivate) {
+              pluginTabCallbacksRef.current.activateTab(tabId);
+              pluginTabCallbacksRef.current.openAssistantSidebar();
+            }
+            return toInfo(existing, activeIdRef.current);
+          }
+          const resolvedTitle = title ?? (await resolveEntityTitle(kind, entityId));
+          if (resolvedTitle === null) {
+            throw new Error("Entity not found in the current project");
+          }
+          const tab: SidebarTab = { id: tabId, kind, entityId, title: resolvedTitle };
+          const next = [...tabsRef.current, tab];
+          tabsRef.current = next;
+          setTabs(next);
+          if (shouldActivate) {
+            pluginTabCallbacksRef.current.activateTab(tabId);
+            pluginTabCallbacksRef.current.openAssistantSidebar();
+          }
+          return toInfo(tab, activeIdRef.current);
+        },
+        activate: (tabId) => {
+          const target = tabsRef.current.find((tab) => tab.id === tabId);
+          if (!target) throw new Error("Tab not found");
+          pluginTabCallbacksRef.current.activateTab(tabId);
+          if (target.kind === "agent") lastAgentId.current = tabId;
+          pluginTabCallbacksRef.current.openAssistantSidebar();
+          return toInfo(target, activeIdRef.current);
+        },
+        close: (tabId) => {
+          const target = tabsRef.current.find((tab) => tab.id === tabId);
+          if (!target) throw new Error("Tab not found");
+          if (runningTabIdsRef.current.includes(tabId)) {
+            throw new Error("Running agent tab cannot be closed");
+          }
+          return pluginTabCallbacksRef.current.handleCloseTabs([tabId]);
+        },
+        closeOthers: (tabId) => {
+          const current = tabsRef.current;
+          if (!current.some((tab) => tab.id === tabId)) throw new Error("Tab not found");
+          const otherIds = current.filter((tab) => tab.id !== tabId).map((tab) => tab.id);
+          return pluginTabCallbacksRef.current.handleCloseTabs(otherIds);
+        },
+        closeAll: () =>
+          pluginTabCallbacksRef.current.handleCloseTabs(tabsRef.current.map((tab) => tab.id)),
+        reorder: (activeTabId, overTabId) => {
+          const current = tabsRef.current;
+          if (
+            !current.some((tab) => tab.id === activeTabId) ||
+            !current.some((tab) => tab.id === overTabId)
+          ) {
+            throw new Error("Tab not found");
+          }
+          const next = pluginTabCallbacksRef.current.handleReorder(activeTabId, overTabId);
+          return next.map((tab) => toInfo(tab, activeIdRef.current));
+        },
+      });
+    }, [isActive, isHydrated, isMobile, projectId]);
 
     if (!isHydrated) return null;
 

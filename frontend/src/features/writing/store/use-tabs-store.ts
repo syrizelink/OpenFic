@@ -21,7 +21,12 @@ interface TabsState {
 
 interface TabsActions {
   setCurrentProject: (projectId: string) => Promise<void>;
-  openTab: (refId: string, title: string, type?: "chapter" | "note") => void;
+  openTab: (
+    refId: string,
+    title: string,
+    type?: "chapter" | "note",
+    options?: { activate?: boolean },
+  ) => void;
   openSingleTab: (refId: string, title: string, type?: "chapter" | "note") => void;
   replaceActiveChapterTab: (chapterId: string, title: string, scrollTop: number) => boolean;
   closeTab: (tabId: string) => void;
@@ -132,13 +137,16 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
     }
   },
 
-  openTab: (refId, title, type = "chapter") => {
-    const { tabs, currentProjectId } = get();
+  openTab: (refId, title, type = "chapter", options) => {
+    const { tabs, activeTabId, currentProjectId } = get();
+    const shouldActivate = options?.activate !== false;
 
     const existingTab = tabs.find((t) => t.refId === refId && t.type === type);
     if (existingTab) {
-      set({ activeTabId: existingTab.id });
-      persistTabs(currentProjectId, tabs, existingTab.id);
+      if (shouldActivate) {
+        set({ activeTabId: existingTab.id });
+        persistTabs(currentProjectId, tabs, existingTab.id);
+      }
       return;
     }
 
@@ -162,12 +170,13 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
       scrollTop: 0,
     };
     newTabs.push(newTab);
+    const nextActiveId = shouldActivate ? newTab.id : activeTabId;
 
     set({
       tabs: newTabs,
-      activeTabId: newTab.id,
+      activeTabId: nextActiveId,
     });
-    persistTabs(currentProjectId, newTabs, newTab.id);
+    persistTabs(currentProjectId, newTabs, nextActiveId);
   },
 
   openSingleTab: (refId, title, type = "chapter") => {

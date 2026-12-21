@@ -27,7 +27,10 @@ import { RightSidebarPanel } from "@/features/app-shell/components/right-sidebar
 import type { AssistantSidebarState, ResolvedToolJumpTarget } from "@/features/assistant";
 import { EditorTabBar, EmptyEditorTabs } from "@/features/writing/components/editor-tabs";
 import { PageLoadingOverlay } from "@/features/writing/components/page-loading-overlay";
-import { useEntityTabs } from "@/features/writing/components/use-entity-tabs";
+import {
+  useEntityPluginTabHost,
+  useEntityTabs,
+} from "@/features/writing/components/use-entity-tabs";
 import { useMobileSidebarSwipe } from "@/hooks/use-mobile-sidebar-swipe";
 import { usePersistedPanelLayout } from "@/hooks/use-persisted-panel-layout";
 import {
@@ -223,6 +226,23 @@ export function WorldInfoPage() {
       setCurrentEntry(id);
     },
   );
+  useEntityPluginTabHost({
+    enabled: !isMobile && Boolean(currentProjectId) && entityTabs.isLoaded,
+    projectId: currentProjectId,
+    entityKind: "world_info_entry",
+    entityTabs,
+    resolveEntity: async (entityId) => {
+      let matched = entries.find((entry) => entry.id === entityId);
+      if (!matched && currentWorldInfoId) {
+        const latest = await queryClient.fetchQuery({
+          queryKey: ["world-info-entries", currentWorldInfoId],
+          queryFn: () => fetchWorldInfoEntries(currentWorldInfoId),
+        });
+        matched = latest.items.find((entry) => entry.id === entityId);
+      }
+      return matched ? { id: matched.id, title: matched.name } : null;
+    },
+  });
 
   useEffect(() => {
     const restoreEntry = async () => {

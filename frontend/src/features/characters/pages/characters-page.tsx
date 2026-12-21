@@ -20,7 +20,10 @@ import { RightSidebarPanel } from "@/features/app-shell/components/right-sidebar
 import type { AssistantSidebarState, ResolvedToolJumpTarget } from "@/features/assistant";
 import { EditorTabBar, EmptyEditorTabs } from "@/features/writing/components/editor-tabs";
 import { PageLoadingOverlay } from "@/features/writing/components/page-loading-overlay";
-import { useEntityTabs } from "@/features/writing/components/use-entity-tabs";
+import {
+  useEntityPluginTabHost,
+  useEntityTabs,
+} from "@/features/writing/components/use-entity-tabs";
 import { useMobileSidebarSwipe } from "@/hooks/use-mobile-sidebar-swipe";
 import { usePersistedPanelLayout } from "@/hooks/use-persisted-panel-layout";
 import {
@@ -172,6 +175,23 @@ export function CharactersPage() {
       setView("editor");
     },
   );
+  useEntityPluginTabHost({
+    enabled: !isMobile && Boolean(currentProjectId) && entityTabs.isLoaded,
+    projectId: currentProjectId,
+    entityKind: "character",
+    entityTabs,
+    resolveEntity: async (entityId) => {
+      let matched = characters.find((character) => character.id === entityId);
+      if (!matched && currentProjectId) {
+        const latest = await queryClient.fetchQuery({
+          queryKey: ["characters", currentProjectId],
+          queryFn: () => fetchCharactersByProject(currentProjectId),
+        });
+        matched = latest.items.find((character) => character.id === entityId);
+      }
+      return matched ? { id: matched.id, title: matched.name } : null;
+    },
+  });
   const { data: graphData } = useQuery({
     queryKey: ["character-graph", currentProjectId],
     queryFn: () => fetchCharacterGraph(currentProjectId!),

@@ -21,6 +21,7 @@ import { AssistantSidebarHost, MobileAppSidebarTrigger, useAppShell } from "@/fe
 import { useAssistantSidebarOpen } from "@/features/app-shell/components/app-shell-context";
 import { RightSidebarPanel } from "@/features/app-shell/components/right-sidebar-panel";
 import type { AssistantSidebarState, ResolvedToolJumpTarget } from "@/features/assistant";
+import { registerPluginTabHost, type PluginTabInfo } from "@/features/plugins/plugin-tabs-host";
 import { useMobileSidebarSwipe } from "@/hooks/use-mobile-sidebar-swipe";
 import { usePersistedPanelLayout } from "@/hooks/use-persisted-panel-layout";
 import { fetchChapters, fetchNoteTree } from "@/lib/api-client";
@@ -207,6 +208,126 @@ export function WritingPage() {
     }
     return notes;
   }, [noteTreeData]);
+
+  const allNotesRef = useRef(allNotes);
+  allNotesRef.current = allNotes;
+  const allChaptersRef = useRef(allChapters);
+  allChaptersRef.current = allChapters;
+
+  useEffect(() => {
+    if (!projectId || isMobile || !isTabsLoaded || isChapterReadMode) return;
+    const toInfo = (tab: (typeof tabs)[number], currentActiveId: string | null): PluginTabInfo => ({
+      id: tab.id,
+      area: "editor",
+      kind: tab.type,
+      ...(tab.refId !== null ? { entityId: tab.refId } : {}),
+      title: tab.title,
+      active: tab.id === currentActiveId,
+      locked: tab.isLocked,
+    });
+    const list = () => {
+      const state = useTabsStore.getState();
+      return state.tabs.map((tab) => toInfo(tab, state.activeTabId));
+    };
+    return registerPluginTabHost("editor", {
+      projectId,
+      supportedKinds: ["chapter", "note"],
+      list,
+      getActiveTabId: () => useTabsStore.getState().activeTabId,
+      open: async ({ kind, entityId, title, activate }) => {
+        if (kind !== "chapter" && kind !== "note") {
+          throw new Error(`Unsupported editor tab kind: ${kind}`);
+        }
+        if (!entityId) throw new Error("Missing entityId");
+        let resolvedTitle = title;
+        if (kind === "chapter") {
+          let match = allChaptersRef.current.find((item) => item.id === entityId);
+          if (!match) {
+            const latest = await queryClient.fetchQuery({
+              queryKey: ["volume-tree", projectId],
+              queryFn: () => fetchChapters(projectId),
+            });
+            match = latest.volumes
+              .flatMap((volume) => volume.chapters)
+              .find((item) => item.id === entityId);
+          }
+          if (!match) throw new Error("Chapter not found in the current project");
+          resolvedTitle ??= match.title;
+        } else {
+          let match = allNotesRef.current.find((item) => item.id === entityId);
+          if (!match) {
+            const latest = await queryClient.fetchQuery({
+              queryKey: ["note-tree", projectId],
+              queryFn: () => fetchNoteTree(projectId),
+            });
+            const walk = (categories: typeof latest.categories): { id: string; title: string }[] =>
+              categories.flatMap((cat) => [...cat.notes, ...walk(cat.categories)]);
+            match = [...walk(latest.categories), ...latest.rootNotes].find(
+              (item) => item.id === entityId,
+            );
+          }
+          if (!match) throw new Error("Note not found in the current project");
+          resolvedTitle ??= match.title;
+        }
+        const store = useTabsStore.getState();
+        store.openTab(entityId, resolvedTitle, kind, { activate });
+        const next = useTabsStore.getState();
+        const target = next.tabs.find((tab) => tab.type === kind && tab.refId === entityId);
+        if (!target) throw new Error("Cannot open tab: maximum number of locked tabs reached");
+        return toInfo(target, next.activeTabId);
+      },
+      activate: (tabId) => {
+        const store = useTabsStore.getState();
+        const target = store.tabs.find((tab) => tab.id === tabId);
+        if (!target) throw new Error("Tab not found");
+        store.setActiveTab(tabId);
+        return toInfo(target, tabId);
+      },
+      close: (tabId) => {
+        const store = useTabsStore.getState();
+        const target = store.tabs.find((tab) => tab.id === tabId);
+        if (!target) throw new Error("Tab not found");
+        if (target.isLocked) throw new Error("Locked tab cannot be closed");
+        store.closeTab(tabId);
+        return { closedIds: [tabId], activeTabId: useTabsStore.getState().activeTabId };
+      },
+      closeOthers: (tabId) => {
+        const store = useTabsStore.getState();
+        if (!store.tabs.some((tab) => tab.id === tabId)) throw new Error("Tab not found");
+        const closedIds = store.tabs
+          .filter((tab) => tab.id !== tabId && !tab.isLocked)
+          .map((tab) => tab.id);
+        store.closeOtherTabs(tabId);
+        return { closedIds, activeTabId: useTabsStore.getState().activeTabId };
+      },
+      closeAll: () => {
+        const store = useTabsStore.getState();
+        const closedIds = store.tabs.filter((tab) => !tab.isLocked).map((tab) => tab.id);
+        store.closeAllTabs();
+        return { closedIds, activeTabId: useTabsStore.getState().activeTabId };
+      },
+      reorder: (activeId, overId) => {
+        const store = useTabsStore.getState();
+        if (
+          !store.tabs.some((tab) => tab.id === activeId) ||
+          !store.tabs.some((tab) => tab.id === overId)
+        ) {
+          throw new Error("Tab not found");
+        }
+        store.reorderTabs(activeId, overId);
+        const next = useTabsStore.getState();
+        return next.tabs.map((tab) => toInfo(tab, next.activeTabId));
+      },
+      setLocked: (tabId, locked) => {
+        const store = useTabsStore.getState();
+        const target = store.tabs.find((tab) => tab.id === tabId);
+        if (!target) throw new Error("Tab not found");
+        if (target.isLocked !== locked) store.toggleLock(tabId);
+        const next = useTabsStore.getState();
+        return toInfo(next.tabs.find((tab) => tab.id === tabId)!, next.activeTabId);
+      },
+    });
+  }, [isChapterReadMode, isMobile, isTabsLoaded, projectId, queryClient]);
 
   const hasInitialized = useRef(false);
   const initialChapterNavigationSequenceRef = useRef(0);

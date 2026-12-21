@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { registerPluginTabHost, type PluginTabInfo } from "@/features/plugins/plugin-tabs-host";
 import { getPreference, setPreference } from "@/lib/local-db";
 
 import type { EditorTab } from "../lib/tab.types";
@@ -30,6 +31,8 @@ export function useEntityTabs(
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
   const tabs = state.projectId === projectId ? state.tabs : EMPTY_TABS;
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
   const isHydrated = state.projectId === projectId && state.isLoaded;
 
   useEffect(() => {
@@ -113,38 +116,74 @@ export function useEntityTabs(
     );
   }, [kind, projectId, isHydrated, selectedId, tabs]);
 
-  const update = (fn: (tabs: EditorTab[]) => EditorTab[]) =>
+  const commitTabs = (next: EditorTab[]) => {
+    tabsRef.current = next;
     setState((previous) => ({
       ...previous,
       projectId,
-      tabs: fn(previous.projectId === projectId ? previous.tabs : []),
+      tabs: next,
     }));
+  };
+  const commitSelection = (id: string | null) => {
+    selectedIdRef.current = id;
+    selectRef.current(id);
+  };
+  const update = (fn: (tabs: EditorTab[]) => EditorTab[]) => commitTabs(fn(tabsRef.current));
   const closeTab = (id: string) => {
-    const index = tabs.findIndex((tab) => tab.id === id);
-    if (index < 0 || tabs[index].isLocked) return;
-    const remaining = tabs.filter((tab) => tab.id !== id);
-    update(() => remaining);
-    if (selectedId === id) select(remaining[Math.min(index, remaining.length - 1)]?.id ?? null);
+    const current = tabsRef.current;
+    const index = current.findIndex((tab) => tab.id === id);
+    if (index < 0 || current[index].isLocked) return;
+    const remaining = current.filter((tab) => tab.id !== id);
+    commitTabs(remaining);
+    if (selectedIdRef.current === id) {
+      commitSelection(remaining[Math.min(index, remaining.length - 1)]?.id ?? null);
+    }
+  };
+  const openTab = (id: string, title: string, activate = true) => {
+    const current = tabsRef.current;
+    const next = current.some((tab) => tab.id === id)
+      ? current.map((tab) => (tab.id === id && title ? { ...tab, title } : tab))
+      : [
+          ...current,
+          {
+            id,
+            type: "note" as const,
+            refId: id,
+            title,
+            isLocked: false,
+            scrollTop: 0,
+          },
+        ];
+    commitTabs(next);
+    if (activate) commitSelection(id);
+    return next;
   };
   return {
     tabs,
+    tabsRef,
+    selectedIdRef,
     isLoaded: isHydrated,
     hasSaved: isHydrated && state.hasSaved,
     activeTabId: selectedId,
-    setActiveTab: (id: string) => select(id),
+    setActiveTab: (id: string) => commitSelection(id),
+    openTab,
     closeTab,
     closeOtherTabs: (id: string) => {
       update((current) => current.filter((tab) => tab.id === id || tab.isLocked));
-      select(id);
+      commitSelection(id);
     },
     closeAllTabs: () => {
-      const remaining = tabs.filter((tab) => tab.isLocked);
-      update(() => remaining);
-      select(remaining[0]?.id ?? null);
+      const remaining = tabsRef.current.filter((tab) => tab.isLocked);
+      commitTabs(remaining);
+      commitSelection(remaining[0]?.id ?? null);
     },
     toggleLock: (id: string) =>
       update((current) =>
         current.map((tab) => (tab.id === id ? { ...tab, isLocked: !tab.isLocked } : tab)),
+      ),
+    setLocked: (id: string, locked: boolean) =>
+      update((current) =>
+        current.map((tab) => (tab.id === id ? { ...tab, isLocked: locked } : tab)),
       ),
     reorderTabs: (activeId: string, overId: string) =>
       update((current) => {
@@ -156,4 +195,117 @@ export function useEntityTabs(
         return next;
       }),
   };
+}
+
+export function useEntityPluginTabHost({
+  enabled,
+  projectId,
+  entityKind,
+  entityTabs,
+  resolveEntity,
+}: {
+  enabled: boolean;
+  projectId: string | null;
+  entityKind: "character" | "world_info_entry";
+  entityTabs: ReturnType<typeof useEntityTabs>;
+  resolveEntity: (entityId: string) => Promise<{ id: string; title: string } | null>;
+}) {
+  const callbacksRef = useRef({ entityTabs, resolveEntity });
+  callbacksRef.current = { entityTabs, resolveEntity };
+
+  useEffect(() => {
+    if (!enabled || !projectId) return;
+    const toInfo = (tab: EditorTab, activeId: string | null): PluginTabInfo => ({
+      id: tab.id,
+      area: "editor",
+      kind: entityKind,
+      entityId: tab.id,
+      title: tab.title,
+      active: tab.id === activeId,
+      locked: tab.isLocked,
+    });
+    const list = () => {
+      const { tabsRef, selectedIdRef } = callbacksRef.current.entityTabs;
+      const activeId = selectedIdRef.current;
+      return tabsRef.current.map((tab) => toInfo(tab, activeId));
+    };
+    return registerPluginTabHost("editor", {
+      projectId,
+      supportedKinds: [entityKind],
+      list,
+      getActiveTabId: () => callbacksRef.current.entityTabs.selectedIdRef.current,
+      open: async ({ entityId, title, activate }) => {
+        if (!entityId) throw new Error("Missing entityId");
+        const matched = await callbacksRef.current.resolveEntity(entityId);
+        if (!matched) {
+          throw new Error(
+            entityKind === "character"
+              ? "Character not found in the current project"
+              : "World info entry not found in the current project",
+          );
+        }
+        const resolvedTitle = title ?? matched.title;
+        const nextTabs = callbacksRef.current.entityTabs.openTab(
+          matched.id,
+          resolvedTitle,
+          activate !== false,
+        );
+        const activeId = callbacksRef.current.entityTabs.selectedIdRef.current;
+        const target = nextTabs.find((tab) => tab.id === matched.id);
+        if (!target) throw new Error("Failed to open tab");
+        return toInfo(target, activeId);
+      },
+      activate: (tabId) => {
+        const { tabsRef, setActiveTab } = callbacksRef.current.entityTabs;
+        const target = tabsRef.current.find((tab) => tab.id === tabId);
+        if (!target) throw new Error("Tab not found");
+        setActiveTab(tabId);
+        return toInfo(target, tabId);
+      },
+      close: (tabId) => {
+        const { tabsRef, selectedIdRef, closeTab } = callbacksRef.current.entityTabs;
+        const target = tabsRef.current.find((tab) => tab.id === tabId);
+        if (!target) throw new Error("Tab not found");
+        if (target.isLocked) throw new Error("Locked tab cannot be closed");
+        closeTab(tabId);
+        return { closedIds: [tabId], activeTabId: selectedIdRef.current };
+      },
+      closeOthers: (tabId) => {
+        const { tabsRef, selectedIdRef, closeOtherTabs } = callbacksRef.current.entityTabs;
+        const current = tabsRef.current;
+        if (!current.some((tab) => tab.id === tabId)) throw new Error("Tab not found");
+        const closedIds = current
+          .filter((tab) => tab.id !== tabId && !tab.isLocked)
+          .map((tab) => tab.id);
+        closeOtherTabs(tabId);
+        return { closedIds, activeTabId: selectedIdRef.current };
+      },
+      closeAll: () => {
+        const { tabsRef, selectedIdRef, closeAllTabs } = callbacksRef.current.entityTabs;
+        const closedIds = tabsRef.current.filter((tab) => !tab.isLocked).map((tab) => tab.id);
+        closeAllTabs();
+        return { closedIds, activeTabId: selectedIdRef.current };
+      },
+      reorder: (activeId, overId) => {
+        const { tabsRef, selectedIdRef, reorderTabs } = callbacksRef.current.entityTabs;
+        const current = tabsRef.current;
+        if (
+          !current.some((tab) => tab.id === activeId) ||
+          !current.some((tab) => tab.id === overId)
+        ) {
+          throw new Error("Tab not found");
+        }
+        reorderTabs(activeId, overId);
+        const activeTabId = selectedIdRef.current;
+        return tabsRef.current.map((tab) => toInfo(tab, activeTabId));
+      },
+      setLocked: (tabId, locked) => {
+        const { tabsRef, selectedIdRef, setLocked } = callbacksRef.current.entityTabs;
+        if (!tabsRef.current.some((tab) => tab.id === tabId)) throw new Error("Tab not found");
+        setLocked(tabId, locked);
+        const updated = tabsRef.current.find((tab) => tab.id === tabId)!;
+        return toInfo(updated, selectedIdRef.current);
+      },
+    });
+  }, [enabled, projectId, entityKind]);
 }

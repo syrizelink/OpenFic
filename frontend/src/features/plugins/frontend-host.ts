@@ -3,6 +3,7 @@ import { apiClient } from "@/lib/api-client";
 import type { EditorSelectionRange } from "@/lib/editor-selection-range";
 import type { MarkdownEditorMode } from "@/stores";
 
+import { handlePluginTabCall } from "./plugin-tabs-host";
 import type { SelectionSnapshot } from "./selection";
 
 export interface EditorSnapshot {
@@ -153,6 +154,7 @@ export async function frontendCall(
       throw new Error("Editor is locked by an Agent");
     return activeEditor.run(method.slice(7), params);
   }
+  if (method.startsWith("tabs.")) return handlePluginTabCall(method, params);
   if (method === "ui.navigate") {
     const path = String(params.path);
     if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\"))
