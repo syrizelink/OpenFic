@@ -217,6 +217,7 @@ async def test_catalog_service_uses_bundled_snapshot_until_refresh(tmp_path: Pat
     providers = await service.list_providers()
 
     assert [provider.provider_type for provider in providers] == [
+        "atlascloud",
         "infistar",
         "nvidia-ai-endpoints",
         "ollama",

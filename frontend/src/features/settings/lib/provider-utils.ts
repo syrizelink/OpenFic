@@ -47,6 +47,7 @@ export function getProviderDisplayName(providerType: string): string {
     openrouter: "OpenRouter",
     requesty: "Requesty",
     opper: "Opper",
+    atlascloud: "Atlas Cloud",
     "amazon-nova": "Amazon Nova",
     deepseek: "DeepSeek",
     infistar: "Infistar",
