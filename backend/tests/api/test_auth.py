@@ -123,6 +123,37 @@ async def test_auth_blocks_protected_requests_until_login() -> None:
     response = await _request(_create_auth_test_app("secret"), "GET", "/api/v1/protected")
 
     assert response.status_code == 401
+    assert "access-control-allow-origin" not in response.headers
+
+
+async def test_auth_401_includes_cors_headers_for_cross_origin_requests() -> None:
+    response = await _request(
+        _create_auth_test_app("secret"),
+        "GET",
+        "/api/v1/protected",
+        headers={"Origin": "app://openfic"},
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Authentication required"}
+    assert response.headers["www-authenticate"] == "Cookie"
+    assert response.headers["access-control-allow-origin"] == "app://openfic"
+    assert response.headers["access-control-allow-credentials"] == "true"
+    assert response.headers["vary"] == "Origin"
+
+
+async def test_auth_401_includes_cors_headers_for_invalid_cookie() -> None:
+    response = await _request(
+        _create_auth_test_app("secret"),
+        "GET",
+        "/api/v1/protected",
+        headers={"Origin": "app://openfic", "Cookie": "openfic_auth=invalid-token"},
+    )
+
+    assert response.status_code == 401
+    assert response.headers["access-control-allow-origin"] == "app://openfic"
+    assert response.headers["access-control-allow-credentials"] == "true"
+    assert response.headers["vary"] == "Origin"
 
 
 async def test_auth_uses_configured_api_prefix() -> None:
