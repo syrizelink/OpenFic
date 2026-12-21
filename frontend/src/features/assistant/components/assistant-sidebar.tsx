@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import {
   forwardRef,
+  memo,
   useState,
   useCallback,
   useRef,
@@ -24,6 +25,7 @@ import {
   useLayoutEffect,
   useMemo,
   useImperativeHandle,
+  type ComponentProps,
 } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -392,6 +394,56 @@ function buildTaskConversationUsage(
   };
 }
 
+type KnownKeys<T> = {
+  [K in keyof T as string extends K ? never : number extends K ? never : K]: T[K];
+};
+
+type IsolatedAgentInputProps = Omit<
+  KnownKeys<ComponentProps<typeof AgentInput>>,
+  "value" | "onChange"
+> & {
+  inputValueRef: React.MutableRefObject<string>;
+  externalInputSetterRef: React.MutableRefObject<((value: string) => void) | null>;
+};
+
+const IsolatedAgentInput = memo(function IsolatedAgentInput({
+  inputValueRef,
+  externalInputSetterRef,
+  ...rest
+}: IsolatedAgentInputProps) {
+  const [value, setValue] = useState(() => inputValueRef.current);
+
+  useLayoutEffect(() => {
+    externalInputSetterRef.current = setValue;
+    if (inputValueRef.current !== value) {
+      setValue(inputValueRef.current);
+    }
+    return () => {
+      if (externalInputSetterRef.current === setValue) {
+        externalInputSetterRef.current = null;
+      }
+    };
+    // Register setter once per mount; subsequent syncs go through externalInputSetterRef.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalInputSetterRef, inputValueRef]);
+
+  const handleChange = useCallback(
+    (nextValue: string) => {
+      inputValueRef.current = nextValue;
+      setValue(nextValue);
+    },
+    [inputValueRef],
+  );
+
+  return (
+    <AgentInput
+      {...rest}
+      value={value}
+      onChange={handleChange}
+    />
+  );
+});
+
 export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSidebarProps>(
   function AssistantSidebar(
     {
@@ -425,7 +477,14 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
       () => createConversationStackState(""),
     );
     const [activeSubagents, setActiveSubagents] = useState<ActiveSubagentState[]>([]);
-    const [inputValue, setInputValue] = useState("");
+    const inputValueRef = useRef("");
+    const externalInputSetterRef = useRef<((value: string) => void) | null>(null);
+    const getInputValue = useCallback(() => inputValueRef.current, []);
+    const setInputValue = useCallback((next: string | ((current: string) => string)) => {
+      const resolved = typeof next === "function" ? next(inputValueRef.current) : next;
+      inputValueRef.current = resolved;
+      externalInputSetterRef.current?.(resolved);
+    }, []);
     const [pendingAttachments, setPendingAttachments] = useState<PendingAgentAttachment[]>([]);
     const [view, setView] = useState<AssistantView>("tasks");
     const [isSessionChangesOpen, setIsSessionChangesOpen] = useState(false);
@@ -641,7 +700,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
           setInputValue((current) => appendMentionMarkup(current, markup));
         },
       }),
-      [],
+      [setInputValue],
     );
 
     useEffect(() => {
@@ -905,7 +964,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
       modelId: effectiveModelId,
       reasoningEffort,
       agentKey: effectiveAgentKey,
-      inputValue,
+      getInputValue,
       attachments: pendingAttachments,
       onClearInput: () => setInputValue(""),
       onClearAttachments: () => {
@@ -1067,7 +1126,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
         cancelled = true;
         taskLoadGenerationRef.current += 1;
       };
-    }, [projectId]);
+    }, [projectId, setInputValue]);
 
     useEffect(() => {
       if (!agentSidebarSessionId) return undefined;
@@ -1528,7 +1587,7 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
     const performSend = useCallback(
       (messageOverride?: string) => {
         const hasCurrentTask = Boolean(agentSidebar.sessionId);
-        const message = messageOverride ?? inputValue;
+        const message = messageOverride ?? inputValueRef.current;
 
         if (!hasCurrentTask && message.trim()) {
           const title = message.trim();
@@ -1537,21 +1596,22 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
 
         void agentSidebar.onSend(messageOverride);
       },
-      [inputValue, agentSidebar],
+      [agentSidebar],
     );
 
     const handleSend = useCallback(
       (messageOverride?: string) => {
-        if (!(messageOverride ?? inputValue).trim() && pendingAttachments.length === 0) return;
+        const snapshotMessage = messageOverride ?? inputValueRef.current;
+        if (!snapshotMessage.trim() && pendingAttachments.length === 0) return;
         if (!hasIncompleteContextSummaries) {
-          performSend(messageOverride);
+          performSend(snapshotMessage);
           return;
         }
 
-        pendingSendActionRef.current = () => performSend(messageOverride);
+        pendingSendActionRef.current = () => performSend(snapshotMessage);
         setSummaryWarningOpen(true);
       },
-      [hasIncompleteContextSummaries, inputValue, pendingAttachments.length, performSend],
+      [hasIncompleteContextSummaries, pendingAttachments.length, performSend],
     );
 
     const handleConfirmSummaryWarning = useCallback(() => {
@@ -2256,7 +2316,9 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
               </IconButton>
             </div>
 
-            <AgentInput
+            <IsolatedAgentInput
+              inputValueRef={inputValueRef}
+              externalInputSetterRef={externalInputSetterRef}
               voiceScope={`${projectId}:${currentTaskId ?? "new"}:${agentSidebar.sessionId ?? "new"}`}
               sessionKey={currentTaskId ?? "draft"}
               onComposerActionsReady={(actions) => {
@@ -2274,7 +2336,6 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
                   agentSidebar.SpecialPanelsComponent
                 )
               }
-              value={inputValue}
               attachments={pendingAttachments}
               projectId={projectId}
               modelId={effectiveModelId}
@@ -2299,7 +2360,6 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
               pendingMessage={isViewingSubagent ? null : agentSidebar.pendingMessage}
               isModelsLoading={isModelsLoading}
               modelsError={!!modelsError}
-              onChange={setInputValue}
               onAttachmentsChange={setPendingAttachments}
               onUploadAttachments={async (files) => {
                 setPendingAttachments((current) => [

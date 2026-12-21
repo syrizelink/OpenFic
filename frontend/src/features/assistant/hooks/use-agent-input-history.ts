@@ -15,12 +15,10 @@ import {
 const AGENT_INPUT_DRAFT_SAVE_DELAY = 300;
 
 export function useAgentInputHistory(projectId: string) {
-  const [historyState, setHistoryState] = useState<AgentInputHistoryState>(() =>
-    createAgentInputHistoryState([]),
-  );
   const [draft, setDraft] = useState("");
-  const [isDraftLoaded, setIsDraftLoaded] = useState(false);
-  const historyStateRef = useRef(historyState);
+  const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
+  const isDraftLoaded = loadedProjectId === projectId;
+  const historyStateRef = useRef<AgentInputHistoryState>(createAgentInputHistoryState([]));
   const draftRef = useRef("");
   const draftChangedRef = useRef(false);
   const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -28,7 +26,6 @@ export function useAgentInputHistory(projectId: string) {
 
   const commitState = useCallback((nextState: AgentInputHistoryState) => {
     historyStateRef.current = nextState;
-    setHistoryState(nextState);
   }, []);
 
   const persistState = useCallback(
@@ -65,7 +62,6 @@ export function useAgentInputHistory(projectId: string) {
     (value: string) => {
       draftRef.current = normalizeAgentInputDraft(value);
       draftChangedRef.current = true;
-      setDraft(draftRef.current);
       clearDraftSaveTimer();
       if (!projectId) return;
 
@@ -85,10 +81,10 @@ export function useAgentInputHistory(projectId: string) {
     draftRef.current = "";
     draftChangedRef.current = false;
     setDraft("");
-    setIsDraftLoaded(false);
+    setLoadedProjectId(null);
 
     if (!projectId) {
-      setIsDraftLoaded(true);
+      setLoadedProjectId(projectId);
       return () => undefined;
     }
 
@@ -105,7 +101,7 @@ export function useAgentInputHistory(projectId: string) {
       draftRef.current = nextDraft;
       draftChangedRef.current = false;
       setDraft(nextDraft);
-      setIsDraftLoaded(true);
+      setLoadedProjectId(projectId);
 
       if (hasPendingDraft || mergedEntries.length !== storedState.entries.length) {
         persistState(projectId, mergedEntries, nextDraft);
@@ -170,6 +166,8 @@ export function useAgentInputHistory(projectId: string) {
     isDraftLoaded,
     navigate,
     record,
-    historyState,
+    get historyState() {
+      return historyStateRef.current;
+    },
   };
 }

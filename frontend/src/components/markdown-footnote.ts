@@ -1,6 +1,6 @@
 import { mergeAttributes, Node, type JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { Plugin, PluginKey, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 export interface CollectedFootnoteItem {
@@ -13,6 +13,54 @@ export interface CollectedFootnoteItem {
 }
 
 const footnoteRefDecorationKey = new PluginKey("markdownFootnoteRefDecorations");
+
+function hasFootnoteNodeInRange(
+  doc: ProseMirrorNode,
+  from: number,
+  to: number,
+  includeDefinitions: boolean,
+): boolean {
+  const clampedFrom = Math.max(0, Math.min(from, doc.content.size));
+  const clampedTo = Math.max(clampedFrom, Math.min(to, doc.content.size));
+  let found = false;
+  doc.nodesBetween(clampedFrom, clampedTo, (node) => {
+    if (found) return false;
+    if (
+      node.type.name === "footnoteReference" ||
+      (includeDefinitions && node.type.name === "footnoteDefinition")
+    ) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
+
+export function transactionMayAffectFootnotes(
+  oldDoc: ProseMirrorNode,
+  newDoc: ProseMirrorNode,
+  tr: Transaction,
+  hasExistingFootnotes: boolean,
+  includeDefinitions = false,
+): boolean {
+  if (tr.mapping.maps.length !== 1) return true;
+  let affected = false;
+  tr.mapping.maps[0].forEach((oldStart, oldEnd, newStart, newEnd) => {
+    if (affected) return;
+    if (hasFootnoteNodeInRange(newDoc, newStart, newEnd, includeDefinitions)) {
+      affected = true;
+      return;
+    }
+    if (
+      hasExistingFootnotes &&
+      hasFootnoteNodeInRange(oldDoc, oldStart, oldEnd, includeDefinitions)
+    ) {
+      affected = true;
+    }
+  });
+  return affected;
+}
 
 function buildFootnoteRefDecorations(doc: ProseMirrorNode): DecorationSet {
   const counts = new Map<string, number>();
@@ -33,7 +81,31 @@ function buildFootnoteRefDecorations(doc: ProseMirrorNode): DecorationSet {
     );
   });
 
+  if (decorations.length === 0) return DecorationSet.empty;
   return DecorationSet.create(doc, decorations);
+}
+
+export function areCollectedFootnotesEqual(
+  prev: readonly CollectedFootnoteItem[],
+  next: readonly CollectedFootnoteItem[],
+): boolean {
+  if (prev.length !== next.length) return false;
+  if (prev.length === 0) return true;
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i];
+    const b = next[i];
+    if (
+      a.label !== b.label ||
+      a.index !== b.index ||
+      a.text !== b.text ||
+      a.refCount !== b.refCount ||
+      a.defPos !== b.defPos ||
+      JSON.stringify(a.content) !== JSON.stringify(b.content)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function extractDocumentFootnotes(doc: ProseMirrorNode): CollectedFootnoteItem[] {
@@ -242,8 +314,14 @@ export const FootnoteReference = Node.create({
           init(_, state) {
             return buildFootnoteRefDecorations(state.doc);
           },
-          apply(tr, oldSet, _oldState, newState) {
+          apply(tr, oldSet, oldState, newState) {
             if (!tr.docChanged) return oldSet;
+            const hasExisting = oldSet !== DecorationSet.empty;
+            if (
+              !transactionMayAffectFootnotes(oldState.doc, newState.doc, tr, hasExisting, false)
+            ) {
+              return hasExisting ? oldSet.map(tr.mapping, newState.doc) : oldSet;
+            }
             return buildFootnoteRefDecorations(newState.doc);
           },
         },

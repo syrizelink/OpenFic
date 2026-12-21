@@ -161,12 +161,28 @@ function isWrappedWith(
 }
 
 function isInsideFencedCodeBlock(text: string, position: number): boolean {
-  const linesBefore = text.slice(0, position).split("\n");
+  if (position <= 0 || !text.includes("```")) return false;
   let inside = false;
-  for (let i = 0; i < linesBefore.length - 1; i += 1) {
-    if (/^\s*```/.test(linesBefore[i])) {
+  let lineStart = 0;
+  while (lineStart < position) {
+    const nextNewline = text.indexOf("\n", lineStart);
+    if (nextNewline === -1 || nextNewline >= position) break;
+    // Skip leading whitespace without slicing the whole line.
+    let cursor = lineStart;
+    while (cursor < nextNewline) {
+      const code = text.charCodeAt(cursor);
+      if (code !== 32 && code !== 9) break;
+      cursor += 1;
+    }
+    if (
+      cursor + 2 < nextNewline &&
+      text.charCodeAt(cursor) === 96 &&
+      text.charCodeAt(cursor + 1) === 96 &&
+      text.charCodeAt(cursor + 2) === 96
+    ) {
       inside = !inside;
     }
+    lineStart = nextNewline + 1;
   }
   return inside;
 }

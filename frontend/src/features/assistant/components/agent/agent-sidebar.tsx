@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import type React from "react";
+import { useTranslation } from "react-i18next";
 
 import { toast } from "@/components";
 import { pluginsQueryOptions } from "@/features/plugins/api";
@@ -27,7 +28,7 @@ interface AgentSidebarProps {
   modelId: string;
   reasoningEffort?: ReasoningEffort;
   agentKey?: string;
-  inputValue: string;
+  getInputValue: () => string;
   attachments: PendingAgentAttachment[];
   onClearInput: () => void;
   onClearAttachments: () => void;
@@ -69,7 +70,7 @@ export function useAgentSidebar({
   modelId,
   reasoningEffort,
   agentKey,
-  inputValue,
+  getInputValue,
   attachments,
   onClearInput,
   onClearAttachments,
@@ -90,6 +91,7 @@ export function useAgentSidebar({
   historyStatusHost,
   scrollToBottomFnRef,
 }: AgentSidebarProps) {
+  const { i18n: i18nInstance } = useTranslation();
   const { data: plugins, isError: isPluginQueryError } = useQuery(pluginsQueryOptions);
   const {
     messages: agentMessages,
@@ -161,7 +163,7 @@ export function useAgentSidebar({
         toast.error(i18n.t("writing.aiSidebar.cannotSendPendingMessage"));
         return;
       }
-      const messageToSend = messageOverride ?? inputValue;
+      const messageToSend = messageOverride ?? getInputValue();
       if (!messageToSend.trim() && attachments.length === 0) return;
       if (!modelId) {
         toast.error(i18n.t("writing.aiSidebar.noModelSelected"));
@@ -216,7 +218,7 @@ export function useAgentSidebar({
     [
       isStopping,
       projectId,
-      inputValue,
+      getInputValue,
       agentStatus,
       modelId,
       onClearInput,
@@ -260,7 +262,12 @@ export function useAgentSidebar({
     },
     [forkAgentFromRevision, onForkCreated],
   );
-  const specialPanels = [...getAgentSpecialPanels(agentMessages), ...projectedSpecialPanels];
+  const specialPanels = useMemo(
+    () => [...getAgentSpecialPanels(agentMessages), ...projectedSpecialPanels],
+    // getAgentSpecialPanels translates summaries via i18n.t at projection time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [agentMessages, i18nInstance.language, projectedSpecialPanels],
+  );
   const hasProjectedApprovalPanels = projectedSpecialPanels.some(
     (panel) => panel.kind === "approval",
   );

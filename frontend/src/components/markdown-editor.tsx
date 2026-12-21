@@ -13,7 +13,6 @@ import {
   memo,
   startTransition,
   useCallback,
-  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -62,9 +61,11 @@ import {
   sanitizeParsedMarkdownDoc,
 } from "./markdown-editor-config";
 import {
+  areCollectedFootnotesEqual,
   extractDocumentFootnotes,
   getMaxFootnoteNumberFromSource,
   getNextFootnoteLabelFromSource,
+  transactionMayAffectFootnotes,
   type CollectedFootnoteItem,
 } from "./markdown-footnote";
 import {
@@ -90,9 +91,11 @@ import {
 } from "./markdown-source-commands";
 import {
   applySearchHighlightsToLines,
+  createMarkdownSourceHighlightCache,
   ensureMarkdownSourceHighlighter,
-  highlightMarkdownSourceLines,
+  highlightMarkdownSourceLinesIncremental,
   isMarkdownSourceHighlighterReady,
+  resetMarkdownSourceHighlightCache,
   type HighlightedSourcePart,
   type HighlightedSourceToken,
 } from "./markdown-source-highlight";
@@ -101,7 +104,8 @@ import { TitleInput } from "./title-input";
 
 const MARKDOWN_LOCAL_ORIGIN = "openfic-markdown-local";
 const LOCAL_SYNC_DEBOUNCE_MS = 200;
-const SOURCE_HIGHLIGHT_DEFER_THRESHOLD = 4000;
+const SOURCE_HIGHLIGHT_CHUNK_SIZE = 64;
+const SOURCE_UNDO_MERGE_WINDOW_MS = 400;
 
 function applyRemoteMarkdownToEditor(editor: Editor, remoteMarkdown: string): boolean {
   if (editor.isDestroyed) return false;
@@ -216,6 +220,7 @@ export interface MarkdownEditorProps {
   controllerRef?: React.MutableRefObject<MarkdownEditorController | null>;
   onEditorChange?: (editor: Editor | null) => void;
   onSelectionChange?: (selection: MarkdownEditorSelection) => void;
+  shouldEmitSelectionChange?: () => boolean;
   selectionSource?: { kind: "note" | "character" | "world-info"; id: string; projectId?: string };
   scrollTop?: number;
   onScrollPositionChange?: (scrollTop: number) => void;
@@ -642,6 +647,23 @@ const SourceHighlightLine = memo(function SourceHighlightLine({
   );
 });
 
+const SourceHighlightChunk = memo(function SourceHighlightChunk({
+  lines,
+}: {
+  lines: readonly HighlightedSourcePart[][];
+}) {
+  return (
+    <>
+      {lines.map((parts, index) => (
+        <SourceHighlightLine
+          key={index}
+          parts={parts}
+        />
+      ))}
+    </>
+  );
+});
+
 function EditorLinkTooltip({ link, hint }: { link: HoveredEditorLink | null; hint?: string }) {
   if (!link) return null;
 
@@ -693,6 +715,7 @@ export function MarkdownEditor({
   controllerRef,
   onEditorChange,
   onSelectionChange,
+  shouldEmitSelectionChange,
   selectionSource,
   scrollTop = 0,
   onScrollPositionChange,
@@ -750,6 +773,7 @@ export function MarkdownEditor({
   const onContentChangeRef = useRef(onContentChange);
   const onContentLimitExceededRef = useRef(onContentLimitExceeded);
   const onSelectionChangeRef = useRef(onSelectionChange);
+  const shouldEmitSelectionChangeRef = useRef(shouldEmitSelectionChange);
   const isLockedRef = useRef(isLocked);
   const isEditorLockedRef = useRef(isEditorLocked);
   const hasCollaborationErrorRef = useRef(hasCollaborationError);
@@ -775,6 +799,26 @@ export function MarkdownEditor({
   const sourceTextareaRef = useRef<HTMLTextAreaElement>(null);
   const sourceUndoStackRef = useRef<SourceTextEditResult[]>([]);
   const sourceRedoStackRef = useRef<SourceTextEditResult[]>([]);
+  const sourceSelectionRef = useRef({ start: 0, end: 0 });
+  const sourceHighlightCacheRef = useRef(createMarkdownSourceHighlightCache());
+  const prevSourceHighlightChunksRef = useRef<HighlightedSourcePart[][][]>([]);
+  const sourceTextRafRef = useRef<number | null>(null);
+  const lastSourceUndoPushAtRef = useRef(Number.NEGATIVE_INFINITY);
+  const lastSourceUndoLengthRef = useRef(0);
+  const lastSourceUndoCaretRef = useRef<number | null>(null);
+  const sourceSelectionStateRef = useRef<ReturnType<typeof inspectSourceSelection> | null>(null);
+  const applySourceCommandRef = useRef<
+    (
+      transform: (
+        text: string,
+        selectionStart: number,
+        selectionEnd: number,
+      ) => SourceTextEditResult,
+    ) => void
+  >(() => {});
+  const handleSourceUndoRef = useRef<() => void>(() => {});
+  const handleSourceRedoRef = useRef<() => void>(() => {});
+  const hasFootnotesRef = useRef(false);
   const shellRef = useRef<HTMLDivElement>(null);
   const editorContentRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -793,7 +837,7 @@ export function MarkdownEditor({
     isCollaborative ? initialCollaborativeContent : normalizedContent,
   );
   const [sourceSelection, setSourceSelection] = useState({ start: 0, end: 0 });
-  const [, setSourceHistoryTick] = useState(0);
+  const [sourceHistoryFlags, setSourceHistoryFlags] = useState({ canUndo: false, canRedo: false });
   const [isSourceHighlighterReady, setIsSourceHighlighterReady] = useState(
     isMarkdownSourceHighlighterReady,
   );
@@ -820,6 +864,7 @@ export function MarkdownEditor({
   onContentChangeRef.current = onContentChange;
   onContentLimitExceededRef.current = onContentLimitExceeded;
   onSelectionChangeRef.current = onSelectionChange;
+  shouldEmitSelectionChangeRef.current = shouldEmitSelectionChange;
   isLockedRef.current = isLocked;
   isEditorLockedRef.current = isEditorLocked;
   hasCollaborationErrorRef.current = hasCollaborationError;
@@ -1138,13 +1183,26 @@ export function MarkdownEditor({
 
     const syncFootnotes = () => {
       if (editor.isDestroyed) return;
-      setFootnotes(extractDocumentFootnotes(editor.state.doc));
+      const next = extractDocumentFootnotes(editor.state.doc);
+      hasFootnotesRef.current = next.length > 0;
+      setFootnotes((prev) => (areCollectedFootnotesEqual(prev, next) ? prev : next));
     };
 
     const handleTransaction = ({ transaction }: { transaction: Transaction }) => {
-      if (transaction.docChanged) {
-        syncFootnotes();
+      if (!transaction.docChanged) return;
+      if (
+        !hasFootnotesRef.current &&
+        !transactionMayAffectFootnotes(
+          transaction.before,
+          transaction.doc,
+          transaction,
+          false,
+          true,
+        )
+      ) {
+        return;
       }
+      syncFootnotes();
     };
 
     syncFootnotes();
@@ -1336,6 +1394,33 @@ export function MarkdownEditor({
     isRemoteTransaction: isRemoteMarkdownTransaction,
   });
 
+  const cancelPendingSourceTextFrame = useCallback(() => {
+    if (sourceTextRafRef.current !== null) {
+      window.cancelAnimationFrame(sourceTextRafRef.current);
+      sourceTextRafRef.current = null;
+    }
+  }, []);
+
+  const syncSourceTextareaDom = useCallback((nextValue: string) => {
+    const textarea = sourceTextareaRef.current;
+    if (!textarea || textarea.value === nextValue) return;
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    textarea.value = nextValue;
+    if (document.activeElement === textarea && start !== null && end !== null) {
+      textarea.setSelectionRange(
+        Math.min(start, nextValue.length),
+        Math.min(end, nextValue.length),
+      );
+    }
+  }, []);
+
+  const resetSourceUndoMerge = useCallback(() => {
+    lastSourceUndoPushAtRef.current = Number.NEGATIVE_INFINITY;
+    lastSourceUndoLengthRef.current = 0;
+    lastSourceUndoCaretRef.current = null;
+  }, []);
+
   useEffect(() => {
     if (!editor || !sharedDocument) return;
     const yText = sharedDocument.getText("markdown");
@@ -1430,14 +1515,37 @@ export function MarkdownEditor({
       if (transaction.origin === MARKDOWN_LOCAL_ORIGIN) return;
       if (editor.isDestroyed) return;
       if (editorModeRef.current === "source") {
+        const hasPendingLocalSync = sourceSyncTimerRef.current !== null;
         if (sourceSyncTimerRef.current) {
           clearTimeout(sourceSyncTimerRef.current);
           sourceSyncTimerRef.current = null;
+        }
+        const prevBase = lastKnownYTextRef.current;
+        const localMarkdown = sourceMarkdownRef.current;
+        if (
+          hasPendingLocalSync &&
+          !isSourceComposingRef.current &&
+          !isEditorLockedRef.current &&
+          localMarkdown !== prevBase
+        ) {
+          const transformedEdits = transformEditsThroughDelta(
+            computeTextEdits(prevBase, localMarkdown),
+            event.delta as YDeltaOp[],
+          );
+          if (transformedEdits.length > 0) {
+            applyEditsToYText(yText, transformedEdits, MARKDOWN_LOCAL_ORIGIN);
+          }
         }
         const remoteMarkdown = yText.toString();
         lastKnownYTextRef.current = remoteMarkdown;
         sourceMarkdownRef.current = remoteMarkdown;
         tiptapDirtyFromSourceRef.current = true;
+        resetSourceUndoMerge();
+        sourceUndoStackRef.current = [];
+        sourceRedoStackRef.current = [];
+        setSourceHistoryFlags({ canUndo: false, canRedo: false });
+        cancelPendingSourceTextFrame();
+        syncSourceTextareaDom(remoteMarkdown);
         setSourceText(remoteMarkdown);
         onContentChangeRef.current(remoteMarkdown);
         setRemoteSyncTick((tick) => tick + 1);
@@ -1484,6 +1592,12 @@ export function MarkdownEditor({
       if (editorModeRef.current === "source") {
         sourceMarkdownRef.current = latestRemote;
         tiptapDirtyFromSourceRef.current = true;
+        resetSourceUndoMerge();
+        sourceUndoStackRef.current = [];
+        sourceRedoStackRef.current = [];
+        setSourceHistoryFlags({ canUndo: false, canRedo: false });
+        cancelPendingSourceTextFrame();
+        syncSourceTextareaDom(latestRemote);
         setSourceText(latestRemote);
       } else {
         applyRemote(latestRemote);
@@ -1504,7 +1618,13 @@ export function MarkdownEditor({
       yText.unobserve(handleYTextChange);
       dom.removeEventListener("compositionend", handleCompositionEnd);
     };
-  }, [editor, sharedDocument]);
+  }, [
+    cancelPendingSourceTextFrame,
+    editor,
+    resetSourceUndoMerge,
+    sharedDocument,
+    syncSourceTextareaDom,
+  ]);
 
   useEffect(() => {
     if (!editor) return;
@@ -1523,6 +1643,12 @@ export function MarkdownEditor({
     contentSyncedRef.current = normalizedContent;
     sourceMarkdownRef.current = normalizedContent;
     if (editorModeRef.current === "source") {
+      resetSourceUndoMerge();
+      sourceUndoStackRef.current = [];
+      sourceRedoStackRef.current = [];
+      setSourceHistoryFlags({ canUndo: false, canRedo: false });
+      cancelPendingSourceTextFrame();
+      syncSourceTextareaDom(normalizedContent);
       setSourceText(normalizedContent);
       tiptapDirtyFromSourceRef.current = true;
       return;
@@ -1531,7 +1657,14 @@ export function MarkdownEditor({
       contentType: "markdown",
       emitUpdate: false,
     });
-  }, [normalizedContent, editor, isCollaborative]);
+  }, [
+    cancelPendingSourceTextFrame,
+    normalizedContent,
+    editor,
+    isCollaborative,
+    resetSourceUndoMerge,
+    syncSourceTextareaDom,
+  ]);
 
   const flushSourceEditsToYText = useCallback(
     (nextMarkdown: string) => {
@@ -1593,9 +1726,15 @@ export function MarkdownEditor({
       sourceMarkdownRef.current = latestMarkdown;
       sourceUndoStackRef.current = [];
       sourceRedoStackRef.current = [];
-      setSourceHistoryTick((tick) => tick + 1);
+      resetSourceUndoMerge();
+      cancelPendingSourceTextFrame();
+      setSourceHistoryFlags((prev) =>
+        !prev.canUndo && !prev.canRedo ? prev : { canUndo: false, canRedo: false },
+      );
+      syncSourceTextareaDom(latestMarkdown);
       setSourceText(latestMarkdown);
       setSourceSelection({ start: 0, end: 0 });
+      sourceSelectionRef.current = { start: 0, end: 0 };
       return;
     }
 
@@ -1618,39 +1757,119 @@ export function MarkdownEditor({
       }
       tiptapDirtyFromSourceRef.current = false;
     }
-  }, [editorMode, flushPendingSourceSync, sharedDocument]);
+  }, [
+    cancelPendingSourceTextFrame,
+    editorMode,
+    flushPendingSourceSync,
+    resetSourceUndoMerge,
+    sharedDocument,
+    syncSourceTextareaDom,
+  ]);
+
+  const scheduleSourceUiSync = useCallback(() => {
+    if (sourceTextRafRef.current !== null) return;
+    sourceTextRafRef.current = window.requestAnimationFrame(() => {
+      sourceTextRafRef.current = null;
+      const latestText = sourceMarkdownRef.current;
+      const latestSel = sourceSelectionRef.current;
+      setSourceText((prev) => (prev === latestText ? prev : latestText));
+      setSourceSelection((prev) =>
+        prev.start === latestSel.start && prev.end === latestSel.end ? prev : latestSel,
+      );
+    });
+  }, []);
+
+  useEffect(() => cancelPendingSourceTextFrame, [cancelPendingSourceTextFrame]);
+
+  const scheduleSourcePersistence = useCallback(() => {
+    if (sharedDocument && isSourceComposingRef.current) return;
+    if (sourceSyncTimerRef.current) {
+      clearTimeout(sourceSyncTimerRef.current);
+    }
+    sourceSyncTimerRef.current = setTimeout(() => {
+      sourceSyncTimerRef.current = null;
+      flushPendingSourceSync();
+    }, LOCAL_SYNC_DEBOUNCE_MS);
+  }, [flushPendingSourceSync, sharedDocument]);
 
   const commitSourceText = useCallback(
     (nextValue: string) => {
-      setSourceText(nextValue);
+      cancelPendingSourceTextFrame();
       sourceMarkdownRef.current = nextValue;
       tiptapDirtyFromSourceRef.current = true;
-      if (sharedDocument && isSourceComposingRef.current) return;
-      if (sourceSyncTimerRef.current) {
-        clearTimeout(sourceSyncTimerRef.current);
-      }
-      sourceSyncTimerRef.current = setTimeout(() => {
-        sourceSyncTimerRef.current = null;
-        flushPendingSourceSync();
-      }, LOCAL_SYNC_DEBOUNCE_MS);
+      syncSourceTextareaDom(nextValue);
+      setSourceText(nextValue);
+      scheduleSourcePersistence();
     },
-    [flushPendingSourceSync, sharedDocument],
+    [cancelPendingSourceTextFrame, scheduleSourcePersistence, syncSourceTextareaDom],
   );
 
+  const syncSourceHistoryFlags = useCallback(() => {
+    const canUndo = sourceUndoStackRef.current.length > 0;
+    const canRedo = sourceRedoStackRef.current.length > 0;
+    setSourceHistoryFlags((prev) =>
+      prev.canUndo === canUndo && prev.canRedo === canRedo ? prev : { canUndo, canRedo },
+    );
+  }, []);
+
   const pushSourceUndoSnapshot = useCallback(
-    (text: string, selectionStart: number, selectionEnd: number) => {
+    (
+      text: string,
+      selectionStart: number,
+      selectionEnd: number,
+      merge?: { canMerge: boolean; nextTextLength: number; nextCaret: number },
+    ) => {
+      const now = performance.now();
       const stack = sourceUndoStackRef.current;
+      if (
+        merge?.canMerge &&
+        stack.length > 0 &&
+        now - lastSourceUndoPushAtRef.current < SOURCE_UNDO_MERGE_WINDOW_MS &&
+        Math.abs(text.length - lastSourceUndoLengthRef.current) <= 2 &&
+        lastSourceUndoCaretRef.current !== null &&
+        selectionStart === lastSourceUndoCaretRef.current
+      ) {
+        lastSourceUndoPushAtRef.current = now;
+        lastSourceUndoLengthRef.current = merge.nextTextLength;
+        lastSourceUndoCaretRef.current = merge.nextCaret;
+        if (sourceRedoStackRef.current.length > 0) {
+          sourceRedoStackRef.current = [];
+          syncSourceHistoryFlags();
+        }
+        return;
+      }
       const last = stack[stack.length - 1];
-      if (last && last.text === text) return;
+      if (last && last.text === text) {
+        if (merge) {
+          lastSourceUndoPushAtRef.current = now;
+          lastSourceUndoLengthRef.current = merge.nextTextLength;
+          lastSourceUndoCaretRef.current = merge.nextCaret;
+        } else {
+          resetSourceUndoMerge();
+        }
+        if (sourceRedoStackRef.current.length > 0) {
+          sourceRedoStackRef.current = [];
+          syncSourceHistoryFlags();
+        }
+        return;
+      }
       stack.push({ text, selectionStart, selectionEnd });
       if (stack.length > 100) stack.shift();
+      if (merge) {
+        lastSourceUndoPushAtRef.current = now;
+        lastSourceUndoLengthRef.current = merge.nextTextLength;
+        lastSourceUndoCaretRef.current = merge.nextCaret;
+      } else {
+        resetSourceUndoMerge();
+      }
       sourceRedoStackRef.current = [];
-      setSourceHistoryTick((tick) => tick + 1);
+      syncSourceHistoryFlags();
     },
-    [],
+    [resetSourceUndoMerge, syncSourceHistoryFlags],
   );
 
   const restoreSourceSelection = useCallback((selectionStart: number, selectionEnd: number) => {
+    sourceSelectionRef.current = { start: selectionStart, end: selectionEnd };
     setSourceSelection({ start: selectionStart, end: selectionEnd });
     window.requestAnimationFrame(() => {
       const textarea = sourceTextareaRef.current;
@@ -1663,15 +1882,18 @@ export function MarkdownEditor({
   const syncSourceSelectionFromElement = useCallback((textarea: HTMLTextAreaElement) => {
     const start = textarea.selectionStart ?? 0;
     const end = textarea.selectionEnd ?? start;
+    sourceSelectionRef.current = { start, end };
     setSourceSelection((prev) => {
       if (prev.start === start && prev.end === end) return prev;
-      const range = computePlainTextSelectionRange(textarea.value, start, end);
-      onSelectionChangeRef.current?.({
-        from: start,
-        to: end,
-        text: textarea.value.slice(start, end),
-        ...range,
-      });
+      if (onSelectionChangeRef.current && (shouldEmitSelectionChangeRef.current?.() ?? true)) {
+        const range = computePlainTextSelectionRange(textarea.value, start, end);
+        onSelectionChangeRef.current({
+          from: start,
+          to: end,
+          text: textarea.value.slice(start, end),
+          ...range,
+        });
+      }
       return { start, end };
     });
   }, []);
@@ -1687,8 +1909,8 @@ export function MarkdownEditor({
       if (isEditorLockedRef.current) return;
       const textarea = sourceTextareaRef.current;
       const currentText = sourceMarkdownRef.current;
-      const currentStart = textarea?.selectionStart ?? sourceSelection.start;
-      const currentEnd = textarea?.selectionEnd ?? sourceSelection.end;
+      const currentStart = textarea?.selectionStart ?? sourceSelectionRef.current.start;
+      const currentEnd = textarea?.selectionEnd ?? sourceSelectionRef.current.end;
       const result = transform(currentText, currentStart, currentEnd);
       if (result.text !== currentText) {
         pushSourceUndoSnapshot(currentText, currentStart, currentEnd);
@@ -1696,59 +1918,81 @@ export function MarkdownEditor({
       }
       restoreSourceSelection(result.selectionStart, result.selectionEnd);
     },
-    [
-      commitSourceText,
-      pushSourceUndoSnapshot,
-      restoreSourceSelection,
-      sourceSelection.end,
-      sourceSelection.start,
-    ],
+    [commitSourceText, pushSourceUndoSnapshot, restoreSourceSelection],
   );
 
   const handleSourceUndo = useCallback(() => {
     if (isEditorLockedRef.current) return;
     const prev = sourceUndoStackRef.current.pop();
     if (!prev) return;
+    resetSourceUndoMerge();
     const textarea = sourceTextareaRef.current;
     sourceRedoStackRef.current.push({
       text: sourceMarkdownRef.current,
-      selectionStart: textarea?.selectionStart ?? sourceSelection.start,
-      selectionEnd: textarea?.selectionEnd ?? sourceSelection.end,
+      selectionStart: textarea?.selectionStart ?? sourceSelectionRef.current.start,
+      selectionEnd: textarea?.selectionEnd ?? sourceSelectionRef.current.end,
     });
-    setSourceHistoryTick((tick) => tick + 1);
+    syncSourceHistoryFlags();
     commitSourceText(prev.text);
     restoreSourceSelection(prev.selectionStart, prev.selectionEnd);
-  }, [commitSourceText, restoreSourceSelection, sourceSelection.end, sourceSelection.start]);
+  }, [commitSourceText, resetSourceUndoMerge, restoreSourceSelection, syncSourceHistoryFlags]);
 
   const handleSourceRedo = useCallback(() => {
     if (isEditorLockedRef.current) return;
     const next = sourceRedoStackRef.current.pop();
     if (!next) return;
+    resetSourceUndoMerge();
     const textarea = sourceTextareaRef.current;
     sourceUndoStackRef.current.push({
       text: sourceMarkdownRef.current,
-      selectionStart: textarea?.selectionStart ?? sourceSelection.start,
-      selectionEnd: textarea?.selectionEnd ?? sourceSelection.end,
+      selectionStart: textarea?.selectionStart ?? sourceSelectionRef.current.start,
+      selectionEnd: textarea?.selectionEnd ?? sourceSelectionRef.current.end,
     });
-    setSourceHistoryTick((tick) => tick + 1);
+    syncSourceHistoryFlags();
     commitSourceText(next.text);
     restoreSourceSelection(next.selectionStart, next.selectionEnd);
-  }, [commitSourceText, restoreSourceSelection, sourceSelection.end, sourceSelection.start]);
+  }, [commitSourceText, resetSourceUndoMerge, restoreSourceSelection, syncSourceHistoryFlags]);
 
   const handleSourceChange = useCallback(
     (event: React.ChangeEvent<HTMLTextAreaElement>) => {
       if (isEditorLockedRef.current) return;
       const prevText = sourceMarkdownRef.current;
-      const nextValue = event.target.value.replace(/\r\n?/g, "\n");
+      const rawValue = event.target.value;
+      const nextValue = rawValue.includes("\r") ? rawValue.replace(/\r\n?/g, "\n") : rawValue;
       const nextStart = event.target.selectionStart ?? nextValue.length;
       const nextEnd = event.target.selectionEnd ?? nextStart;
       if (!isSourceComposingRef.current && nextValue !== prevText) {
-        pushSourceUndoSnapshot(prevText, sourceSelection.start, sourceSelection.end);
+        const inputType = (event.nativeEvent as InputEvent | undefined)?.inputType;
+        const hadSelection = sourceSelectionRef.current.start !== sourceSelectionRef.current.end;
+        const isSingleStepInput =
+          inputType === "insertText" ||
+          inputType === "deleteContentBackward" ||
+          inputType === "deleteContentForward";
+        const isSmallDelta = Math.abs(nextValue.length - prevText.length) <= 2;
+        const merge =
+          !hadSelection && isSingleStepInput && isSmallDelta
+            ? {
+                canMerge:
+                  lastSourceUndoCaretRef.current !== null &&
+                  sourceSelectionRef.current.start === lastSourceUndoCaretRef.current,
+                nextTextLength: nextValue.length,
+                nextCaret: nextStart,
+              }
+            : undefined;
+        pushSourceUndoSnapshot(
+          prevText,
+          sourceSelectionRef.current.start,
+          sourceSelectionRef.current.end,
+          merge,
+        );
       }
-      setSourceSelection({ start: nextStart, end: nextEnd });
-      commitSourceText(nextValue);
+      sourceMarkdownRef.current = nextValue;
+      tiptapDirtyFromSourceRef.current = true;
+      sourceSelectionRef.current = { start: nextStart, end: nextEnd };
+      scheduleSourcePersistence();
+      scheduleSourceUiSync();
     },
-    [commitSourceText, pushSourceUndoSnapshot, sourceSelection.end, sourceSelection.start],
+    [pushSourceUndoSnapshot, scheduleSourcePersistence, scheduleSourceUiSync],
   );
 
   const handleSourceKeyDown = useCallback(
@@ -1774,8 +2018,12 @@ export function MarkdownEditor({
 
   const handleSourceCompositionStart = useCallback(() => {
     isSourceComposingRef.current = true;
-    pushSourceUndoSnapshot(sourceMarkdownRef.current, sourceSelection.start, sourceSelection.end);
-  }, [pushSourceUndoSnapshot, sourceSelection.end, sourceSelection.start]);
+    pushSourceUndoSnapshot(
+      sourceMarkdownRef.current,
+      sourceSelectionRef.current.start,
+      sourceSelectionRef.current.end,
+    );
+  }, [pushSourceUndoSnapshot]);
 
   const handleSourceCompositionEnd = useCallback(
     (event: React.CompositionEvent<HTMLTextAreaElement>) => {
@@ -2123,8 +2371,10 @@ export function MarkdownEditor({
             textarea?.selectionStart ?? 0,
             textarea?.selectionEnd ?? 0,
           );
-          setSourceText(normalized);
+          cancelPendingSourceTextFrame();
           sourceMarkdownRef.current = normalized;
+          syncSourceTextareaDom(normalized);
+          setSourceText(normalized);
           tiptapDirtyFromSourceRef.current = true;
           flushPendingSourceSync();
           return;
@@ -2143,8 +2393,10 @@ export function MarkdownEditor({
           const end = textarea?.selectionEnd ?? currentText.length;
           pushSourceUndoSnapshot(currentText, start, end);
           const nextValue = currentText.slice(0, start) + text + currentText.slice(end);
-          setSourceText(nextValue);
+          cancelPendingSourceTextFrame();
           sourceMarkdownRef.current = nextValue;
+          syncSourceTextareaDom(nextValue);
+          setSourceText(nextValue);
           tiptapDirtyFromSourceRef.current = true;
           flushPendingSourceSync();
           restoreSourceSelection(start + text.length, start + text.length);
@@ -2174,6 +2426,7 @@ export function MarkdownEditor({
       }
     };
   }, [
+    cancelPendingSourceTextFrame,
     controllerRef,
     flushPendingSourceSync,
     getLiveSourceMarkdown,
@@ -2183,6 +2436,7 @@ export function MarkdownEditor({
     sharedDocument,
     sourceSelection.end,
     sourceSelection.start,
+    syncSourceTextareaDom,
   ]);
 
   useEffect(() => {
@@ -2199,6 +2453,9 @@ export function MarkdownEditor({
     if (!editor || editor.isDestroyed) return;
     const handleTiptapSelection = () => {
       if (editorModeRef.current === "source" || editor.isDestroyed) return;
+      const onSelection = onSelectionChangeRef.current;
+      if (!onSelection) return;
+      if (shouldEmitSelectionChangeRef.current && !shouldEmitSelectionChangeRef.current()) return;
       const { from, to } = editor.state.selection;
       const range = computeMarkdownSourceSelectionRange(
         editor,
@@ -2206,7 +2463,7 @@ export function MarkdownEditor({
         from,
         to,
       );
-      onSelectionChangeRef.current?.({
+      onSelection({
         from,
         to,
         text: editor.state.doc.textBetween(from, to, "\n"),
@@ -2288,7 +2545,17 @@ export function MarkdownEditor({
 
   useLayoutEffect(() => {
     updateLineNumbers();
-  }, [updateLineNumbers, sourceText]);
+  }, [updateLineNumbers]);
+
+  useEffect(() => {
+    if (!showEffectiveLineNumbers || editorMode !== "source") return;
+    const frameId = window.requestAnimationFrame(() => {
+      updateLineNumbers();
+    });
+    return () => {
+      window.cancelAnimationFrame(frameId);
+    };
+  }, [editorMode, showEffectiveLineNumbers, sourceText, updateLineNumbers]);
 
   useEffect(() => {
     if (!showEffectiveLineNumbers) return;
@@ -2373,14 +2640,18 @@ export function MarkdownEditor({
     };
   }, [isSourceHighlighterReady, isSourceMode]);
 
-  const deferredSourceText = useDeferredValue(sourceText);
-  const highlightSourceInput =
-    sourceText.length > SOURCE_HIGHLIGHT_DEFER_THRESHOLD ? deferredSourceText : sourceText;
-  const highlightedSourceLines = useMemo(
-    () => (isSourceMode ? highlightMarkdownSourceLines(highlightSourceInput) : []),
+  const highlightSourceInput = sourceText;
+  const highlightedSourceLines = useMemo(() => {
+    if (!isSourceMode) {
+      resetMarkdownSourceHighlightCache(sourceHighlightCacheRef.current);
+      return [];
+    }
+    return highlightMarkdownSourceLinesIncremental(
+      highlightSourceInput,
+      sourceHighlightCacheRef.current,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [highlightSourceInput, isSourceHighlighterReady, isSourceMode],
-  );
+  }, [highlightSourceInput, isSourceHighlighterReady, isSourceMode]);
   const isSourceSearchActive =
     isSourceMode && findReplaceMode !== "closed" && searchTerm.length > 0;
   const sourceSearchMatches = useMemo(
@@ -2402,6 +2673,41 @@ export function MarkdownEditor({
         : highlightedSourceLines,
     [clampedSourceResultIndex, highlightedSourceLines, isSourceSearchActive, sourceSearchMatches],
   );
+
+  const highlightedSourceChunks = useMemo(() => {
+    if (!isSourceMode) {
+      prevSourceHighlightChunksRef.current = [];
+      return [];
+    }
+    const prevChunks = prevSourceHighlightChunksRef.current;
+    const chunkCount = Math.ceil(
+      highlightedSourceDisplayLines.length / SOURCE_HIGHLIGHT_CHUNK_SIZE,
+    );
+    const nextChunks = new Array<HighlightedSourcePart[][]>(chunkCount);
+
+    for (let chunkIdx = 0; chunkIdx < chunkCount; chunkIdx += 1) {
+      const start = chunkIdx * SOURCE_HIGHLIGHT_CHUNK_SIZE;
+      const end = Math.min(
+        start + SOURCE_HIGHLIGHT_CHUNK_SIZE,
+        highlightedSourceDisplayLines.length,
+      );
+      const prevChunk = prevChunks[chunkIdx];
+      let same = prevChunk !== undefined && prevChunk.length === end - start;
+      if (same && prevChunk) {
+        for (let i = 0; i < prevChunk.length; i += 1) {
+          if (prevChunk[i] !== highlightedSourceDisplayLines[start + i]) {
+            same = false;
+            break;
+          }
+        }
+      }
+      nextChunks[chunkIdx] =
+        same && prevChunk ? prevChunk : highlightedSourceDisplayLines.slice(start, end);
+    }
+
+    prevSourceHighlightChunksRef.current = nextChunks;
+    return nextChunks;
+  }, [highlightedSourceDisplayLines, isSourceMode]);
 
   const handleSearchTermChange = useCallback((value: string) => {
     searchTermRef.current = value;
@@ -2630,92 +2936,136 @@ export function MarkdownEditor({
         : null,
     [isSourceMode, sourceSelection.end, sourceSelection.start, sourceText],
   );
-  const sourceToolbarAdapter: MarkdownSourceToolbarAdapter | undefined =
+  sourceSelectionStateRef.current = sourceSelectionState;
+  applySourceCommandRef.current = applySourceCommand;
+  handleSourceUndoRef.current = handleSourceUndo;
+  handleSourceRedoRef.current = handleSourceRedo;
+
+  const sourceHasSelection = sourceSelection.end > sourceSelection.start;
+  const sourceToolbarKey =
     isSourceMode && sourceSelectionState
-      ? {
-          headingValue: sourceSelectionState.headingValue,
-          activeMarks: sourceSelectionState.activeMarks,
-          canUndo: sourceUndoStackRef.current.length > 0,
-          canRedo: sourceRedoStackRef.current.length > 0,
-          setHeading: (value) =>
-            applySourceCommand((text, start, end) => setSourceHeading(text, start, end, value)),
-          toggleBold: () =>
-            applySourceCommand((text, start, end) =>
-              toggleSourceInlineWrap(text, start, end, "**"),
+      ? [
+          sourceSelectionState.headingValue,
+          sourceSelectionState.activeMarks.bold ? 1 : 0,
+          sourceSelectionState.activeMarks.italic ? 1 : 0,
+          sourceSelectionState.activeMarks.strike ? 1 : 0,
+          sourceSelectionState.activeMarks.underline ? 1 : 0,
+          sourceSelectionState.activeMarks.code ? 1 : 0,
+          sourceSelectionState.activeMarks.blockquote ? 1 : 0,
+          sourceSelectionState.activeMarks.codeBlock ? 1 : 0,
+          sourceSelectionState.activeMarks.link ? 1 : 0,
+          sourceSelectionState.activeMarks.footnote ? 1 : 0,
+          sourceSelectionState.activeMarks.bulletList ? 1 : 0,
+          sourceSelectionState.activeMarks.orderedList ? 1 : 0,
+          sourceSelectionState.activeMarks.taskList ? 1 : 0,
+          sourceHasSelection ? 1 : 0,
+          sourceHistoryFlags.canUndo ? 1 : 0,
+          sourceHistoryFlags.canRedo ? 1 : 0,
+        ].join("|")
+      : "";
+
+  const sourceToolbarAdapter: MarkdownSourceToolbarAdapter | undefined = useMemo(() => {
+    if (!sourceToolbarKey || !sourceSelectionStateRef.current) return undefined;
+    const state = sourceSelectionStateRef.current;
+    return {
+      headingValue: state.headingValue,
+      activeMarks: state.activeMarks,
+      canUndo: sourceHistoryFlags.canUndo,
+      canRedo: sourceHistoryFlags.canRedo,
+      setHeading: (value) =>
+        applySourceCommandRef.current((text, start, end) =>
+          setSourceHeading(text, start, end, value),
+        ),
+      toggleBold: () =>
+        applySourceCommandRef.current((text, start, end) =>
+          toggleSourceInlineWrap(text, start, end, "**"),
+        ),
+      toggleItalic: () =>
+        applySourceCommandRef.current((text, start, end) =>
+          toggleSourceInlineWrap(text, start, end, "*"),
+        ),
+      toggleStrike: () =>
+        applySourceCommandRef.current((text, start, end) =>
+          toggleSourceInlineWrap(text, start, end, "~~"),
+        ),
+      toggleUnderline: () =>
+        applySourceCommandRef.current((text, start, end) =>
+          toggleSourceInlineWrap(text, start, end, "<u>", "</u>"),
+        ),
+      toggleCode: () =>
+        applySourceCommandRef.current((text, start, end) =>
+          toggleSourceInlineWrap(text, start, end, "`"),
+        ),
+      toggleBlockquote: () =>
+        applySourceCommandRef.current((text, start, end) =>
+          toggleSourceLinePrefix(text, start, end, "blockquote"),
+        ),
+      toggleCodeBlock: () =>
+        applySourceCommandRef.current((text, start, end) =>
+          toggleSourceCodeBlock(text, start, end),
+        ),
+      getLinkContext: () => ({
+        initialHref: sourceSelectionStateRef.current?.linkMatch?.href ?? "",
+        hasSelection: sourceSelectionRef.current.end > sourceSelectionRef.current.start,
+        isLinkActive: sourceSelectionStateRef.current?.linkMatch !== null,
+      }),
+      applyLink: (href) =>
+        applySourceCommandRef.current((text, start, end) =>
+          applySourceLink(text, start, end, href),
+        ),
+      getFootnoteContext: () => {
+        const refMatch = sourceSelectionStateRef.current?.footnoteRefMatch ?? null;
+        const maxNumber = Math.max(
+          1,
+          getMaxFootnoteNumberFromSource(sourceMarkdownRef.current) + 1,
+        );
+        if (refMatch) {
+          return {
+            isEditing: true,
+            initialLabel: refMatch.label,
+            initialContent: findSourceFootnoteDefinitionContent(
+              sourceMarkdownRef.current,
+              refMatch.label,
             ),
-          toggleItalic: () =>
-            applySourceCommand((text, start, end) => toggleSourceInlineWrap(text, start, end, "*")),
-          toggleStrike: () =>
-            applySourceCommand((text, start, end) =>
-              toggleSourceInlineWrap(text, start, end, "~~"),
-            ),
-          toggleUnderline: () =>
-            applySourceCommand((text, start, end) =>
-              toggleSourceInlineWrap(text, start, end, "<u>", "</u>"),
-            ),
-          toggleCode: () =>
-            applySourceCommand((text, start, end) => toggleSourceInlineWrap(text, start, end, "`")),
-          toggleBlockquote: () =>
-            applySourceCommand((text, start, end) =>
-              toggleSourceLinePrefix(text, start, end, "blockquote"),
-            ),
-          toggleCodeBlock: () =>
-            applySourceCommand((text, start, end) => toggleSourceCodeBlock(text, start, end)),
-          getLinkContext: () => ({
-            initialHref: sourceSelectionState.linkMatch?.href ?? "",
-            hasSelection: sourceSelection.end > sourceSelection.start,
-            isLinkActive: sourceSelectionState.linkMatch !== null,
-          }),
-          applyLink: (href) =>
-            applySourceCommand((text, start, end) => applySourceLink(text, start, end, href)),
-          getFootnoteContext: () => {
-            const refMatch = sourceSelectionState.footnoteRefMatch;
-            const maxNumber = Math.max(
-              1,
-              getMaxFootnoteNumberFromSource(sourceMarkdownRef.current) + 1,
-            );
-            if (refMatch) {
-              return {
-                isEditing: true,
-                initialLabel: refMatch.label,
-                initialContent: findSourceFootnoteDefinitionContent(
-                  sourceMarkdownRef.current,
-                  refMatch.label,
-                ),
-                maxNumber,
-              };
-            }
-            return {
-              isEditing: false,
-              initialLabel: getNextFootnoteLabelFromSource(sourceMarkdownRef.current),
-              initialContent: "",
-              maxNumber,
-            };
-          },
-          insertFootnote: (label, footnoteContent) =>
-            applySourceCommand((text, start, end) =>
-              insertSourceFootnote(text, start, end, label, footnoteContent),
-            ),
-          toggleBulletList: () =>
-            applySourceCommand((text, start, end) =>
-              toggleSourceLinePrefix(text, start, end, "bulletList"),
-            ),
-          toggleOrderedList: () =>
-            applySourceCommand((text, start, end) =>
-              toggleSourceLinePrefix(text, start, end, "orderedList"),
-            ),
-          toggleTaskList: () =>
-            applySourceCommand((text, start, end) =>
-              toggleSourceLinePrefix(text, start, end, "taskList"),
-            ),
-          indent: () =>
-            applySourceCommand((text, start, end) => indentSourceLines(text, start, end)),
-          outdent: () =>
-            applySourceCommand((text, start, end) => outdentSourceLines(text, start, end)),
-          undo: handleSourceUndo,
-          redo: handleSourceRedo,
+            maxNumber,
+          };
         }
-      : undefined;
+        return {
+          isEditing: false,
+          initialLabel: getNextFootnoteLabelFromSource(sourceMarkdownRef.current),
+          initialContent: "",
+          maxNumber,
+        };
+      },
+      insertFootnote: (label, footnoteContent) =>
+        applySourceCommandRef.current((text, start, end) =>
+          insertSourceFootnote(text, start, end, label, footnoteContent),
+        ),
+      toggleBulletList: () =>
+        applySourceCommandRef.current((text, start, end) =>
+          toggleSourceLinePrefix(text, start, end, "bulletList"),
+        ),
+      toggleOrderedList: () =>
+        applySourceCommandRef.current((text, start, end) =>
+          toggleSourceLinePrefix(text, start, end, "orderedList"),
+        ),
+      toggleTaskList: () =>
+        applySourceCommandRef.current((text, start, end) =>
+          toggleSourceLinePrefix(text, start, end, "taskList"),
+        ),
+      indent: () =>
+        applySourceCommandRef.current((text, start, end) => indentSourceLines(text, start, end)),
+      outdent: () =>
+        applySourceCommandRef.current((text, start, end) => outdentSourceLines(text, start, end)),
+      undo: () => handleSourceUndoRef.current(),
+      redo: () => handleSourceRedoRef.current(),
+    };
+  }, [sourceHistoryFlags.canRedo, sourceHistoryFlags.canUndo, sourceToolbarKey]);
+
+  useLayoutEffect(() => {
+    if (!isSourceMode) return;
+    syncSourceTextareaDom(sourceMarkdownRef.current);
+  }, [isSourceMode, sourceText, syncSourceTextareaDom]);
   const wordCount =
     externalWordCount ??
     (isSourceMode ? sourceText.length : (editor?.storage.characterCount?.characters() ?? 0));
@@ -2845,17 +3195,17 @@ export function MarkdownEditor({
                     className="markdown-source-editor__highlight"
                     aria-hidden="true"
                   >
-                    {highlightedSourceDisplayLines.map((parts, index) => (
-                      <SourceHighlightLine
-                        key={index}
-                        parts={parts}
+                    {highlightedSourceChunks.map((chunk, chunkIndex) => (
+                      <SourceHighlightChunk
+                        key={chunkIndex}
+                        lines={chunk}
                       />
                     ))}
                   </div>
                   <textarea
                     ref={sourceTextareaRef}
                     className="markdown-source-editor__textarea"
-                    value={sourceText}
+                    defaultValue={sourceText}
                     onChange={handleSourceChange}
                     onKeyDown={handleSourceKeyDown}
                     onSelect={(event) => syncSourceSelectionFromElement(event.currentTarget)}

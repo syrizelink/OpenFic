@@ -1,5 +1,5 @@
 import { Box } from "@radix-ui/themes";
-import { useCallback, useEffect, useRef } from "react";
+import { memo, useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 const MOBILE_TITLE_LONG_PRESS_MS = 280;
@@ -15,7 +15,7 @@ export interface TitleInputProps {
   placeholder?: string;
 }
 
-export function TitleInput({
+export const TitleInput = memo(function TitleInput({
   value,
   onChange,
   onBlur,
@@ -153,4 +153,4 @@ export function TitleInput({
       />
     </Box>
   );
-}
+});

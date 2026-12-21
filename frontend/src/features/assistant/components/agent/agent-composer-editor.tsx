@@ -6,7 +6,7 @@ import { TextSelection } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ClipboardEvent as ReactClipboardEvent,
   DragEvent as ReactDragEvent,
@@ -246,7 +246,7 @@ function markupToInlineNodes(markup: string): JSONContent[] {
   return nodes;
 }
 
-export function AgentComposerEditor({
+export const AgentComposerEditor = memo(function AgentComposerEditor({
   projectId,
   sessionKey = "draft",
   value,
@@ -263,19 +263,31 @@ export function AgentComposerEditor({
 }: AgentComposerEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const isApplyingExternalValueRef = useRef(false);
+  const lastDocRef = useRef<ProseMirrorNode | null>(null);
   const lastEditorValueRef = useRef(value);
   const valueRef = useRef(value);
   valueRef.current = value;
   const sessionKeyRef = useRef(sessionKey);
   sessionKeyRef.current = sessionKey;
   const caretBySessionRef = useRef(new Map<string, { from: number; to: number; value: string }>());
-  const recordCaret = useCallback((instance: Editor, canonicalValue?: string) => {
-    caretBySessionRef.current.set(sessionKeyRef.current, {
-      from: instance.state.selection.from,
-      to: instance.state.selection.to,
-      value: canonicalValue ?? docToCanonicalText(instance.state.doc),
-    });
+  const getCanonicalText = useCallback((doc: ProseMirrorNode) => {
+    if (lastDocRef.current === doc) return lastEditorValueRef.current;
+    const text = docToCanonicalText(doc);
+    lastDocRef.current = doc;
+    lastEditorValueRef.current = text;
+    return text;
   }, []);
+  const recordCaret = useCallback(
+    (instance: Editor, canonicalValue?: string) => {
+      const valueText = canonicalValue ?? getCanonicalText(instance.state.doc);
+      caretBySessionRef.current.set(sessionKeyRef.current, {
+        from: instance.state.selection.from,
+        to: instance.state.selection.to,
+        value: valueText,
+      });
+    },
+    [getCanonicalText],
+  );
   const [initialContent] = useState(() => mentionTextToHtml(value));
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [mentionQuery, setMentionQuery] = useState<MentionQueryState>(
@@ -382,8 +394,7 @@ export function AgentComposerEditor({
     },
     onUpdate: ({ editor: instance }) => {
       if (isApplyingExternalValueRef.current) return;
-      const nextValue = docToCanonicalText(instance.state.doc);
-      lastEditorValueRef.current = nextValue;
+      const nextValue = getCanonicalText(instance.state.doc);
       if (instance.isFocused) {
         recordCaret(instance, nextValue);
       }
@@ -442,12 +453,22 @@ export function AgentComposerEditor({
         return;
       }
 
-      setMentionQuery({
-        mode: activeCommandQuery ? "command" : "mention",
-        query: activeQuery.query,
-        replaceFrom: from - activeQuery.replaceLength,
-        visible: true,
-      });
+      const nextMode: AgentComposerSuggestionMode = activeCommandQuery ? "command" : "mention";
+      const nextQuery = activeQuery.query;
+      const nextReplaceFrom = from - activeQuery.replaceLength;
+      setMentionQuery((current) =>
+        current.visible &&
+        current.mode === nextMode &&
+        current.query === nextQuery &&
+        current.replaceFrom === nextReplaceFrom
+          ? current
+          : {
+              mode: nextMode,
+              query: nextQuery,
+              replaceFrom: nextReplaceFrom,
+              visible: true,
+            },
+      );
     },
     [disabled],
   );
@@ -467,6 +488,7 @@ export function AgentComposerEditor({
     isApplyingExternalValueRef.current = true;
     editor.commands.setContent(mentionTextToHtml(value), { emitUpdate: false });
     isApplyingExternalValueRef.current = false;
+    lastDocRef.current = editor.state.doc;
     lastEditorValueRef.current = value;
     updateMentionQuery(editor);
   }, [editor, sessionKey, updateMentionQuery, value]);
@@ -746,4 +768,4 @@ export function AgentComposerEditor({
       <EditorContent editor={editor} />
     </div>
   );
-}
+});

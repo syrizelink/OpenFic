@@ -642,6 +642,7 @@ function NoteEditorContent({
       controllerRef={controllerRef}
       onEditorChange={setEditor}
       onSelectionChange={handlePluginSelectionChange}
+      shouldEmitSelectionChange={hasEditorEventConsumers}
       selectionSource={{ kind: "note", id: note.id, projectId: note.projectId }}
       toolbarActions={(placement) => (
         <EditorPluginActions
