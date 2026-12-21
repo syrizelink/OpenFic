@@ -27,7 +27,7 @@ import {
   buildNoteMentionTag,
 } from "@/features/assistant/lib/mention-text";
 import { usePluginMenuItems } from "@/features/plugins/menu-items";
-import { getNoteCategoryExportUrl, getNoteExportUrl } from "@/lib/api-client";
+import { exportNote, exportNoteCategory } from "@/lib/api-client";
 import type { NoteCategoryItem, NoteListItem, NoteTreeResponse } from "@/lib/note.types";
 import { createToastThrottler } from "@/lib/ui-utils";
 
@@ -221,19 +221,27 @@ export function NoteSidebar({
     onNoteSelect(target.id, target.title);
   }, [contextMenuTarget, handleCloseContextMenu, onNoteSelect]);
 
-  const handleExport = useCallback(() => {
+  const handleExport = useCallback(async () => {
     if (!contextMenuTarget) return;
     const target = contextMenuTarget;
     handleCloseContextMenu();
-    const url =
-      target.type === "note" ? getNoteExportUrl(target.id) : getNoteCategoryExportUrl(target.id);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${target.title || t(target.type === "note" ? "writing.untitledNote" : "writing.untitledCategory")}.${target.type === "note" ? "md" : "zip"}`;
-    anchor.style.display = "none";
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
+    try {
+      const blob =
+        target.type === "note" ? await exportNote(target.id) : await exportNoteCategory(target.id);
+      const downloadUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = downloadUrl;
+      anchor.download = `${target.title || t(target.type === "note" ? "writing.untitledNote" : "writing.untitledCategory")}.${target.type === "note" ? "md" : "zip"}`;
+      anchor.style.display = "none";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+    } catch {
+      toast.error(
+        t(target.type === "note" ? "writing.exportNoteFailed" : "writing.exportCategoryFailed"),
+      );
+    }
   }, [contextMenuTarget, handleCloseContextMenu, t]);
 
   const handleAddToConversation = useCallback(() => {
@@ -337,7 +345,7 @@ export function NoteSidebar({
       id: "export",
       label: t(contextMenuTarget.type === "note" ? "writing.exportNote" : "writing.exportCategory"),
       icon: Download,
-      onClick: handleExport,
+      onClick: () => void handleExport(),
     });
 
     if (contextMenuTarget.type === "note") {

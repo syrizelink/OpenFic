@@ -3232,10 +3232,17 @@ export async function importNotes(projectId: string, file: File): Promise<NoteIm
   return transformNoteImportResult(response.data);
 }
 
-export function getNoteExportUrl(noteId: string): string {
-  return getApiUrl(`/notes/${encodeURIComponent(noteId)}/export`);
+export async function exportNote(noteId: string): Promise<Blob> {
+  const response = await apiClient.get<Blob>(`/notes/${encodeURIComponent(noteId)}/export`, {
+    responseType: "blob",
+  });
+  return response.data;
 }
 
-export function getNoteCategoryExportUrl(categoryId: string): string {
-  return getApiUrl(`/note-categories/${encodeURIComponent(categoryId)}/export`);
+export async function exportNoteCategory(categoryId: string): Promise<Blob> {
+  const response = await apiClient.get<Blob>(
+    `/note-categories/${encodeURIComponent(categoryId)}/export`,
+    { responseType: "blob" },
+  );
+  return response.data;
 }
