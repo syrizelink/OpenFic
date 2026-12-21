@@ -865,7 +865,6 @@ export function MarkdownEditor({
   onContentLimitExceededRef.current = onContentLimitExceeded;
   onSelectionChangeRef.current = onSelectionChange;
   shouldEmitSelectionChangeRef.current = shouldEmitSelectionChange;
-  sourceSelectionRef.current = sourceSelection;
   isLockedRef.current = isLocked;
   isEditorLockedRef.current = isEditorLocked;
   hasCollaborationErrorRef.current = hasCollaborationError;
@@ -1516,9 +1515,26 @@ export function MarkdownEditor({
       if (transaction.origin === MARKDOWN_LOCAL_ORIGIN) return;
       if (editor.isDestroyed) return;
       if (editorModeRef.current === "source") {
+        const hasPendingLocalSync = sourceSyncTimerRef.current !== null;
         if (sourceSyncTimerRef.current) {
           clearTimeout(sourceSyncTimerRef.current);
           sourceSyncTimerRef.current = null;
+        }
+        const prevBase = lastKnownYTextRef.current;
+        const localMarkdown = sourceMarkdownRef.current;
+        if (
+          hasPendingLocalSync &&
+          !isSourceComposingRef.current &&
+          !isEditorLockedRef.current &&
+          localMarkdown !== prevBase
+        ) {
+          const transformedEdits = transformEditsThroughDelta(
+            computeTextEdits(prevBase, localMarkdown),
+            event.delta as YDeltaOp[],
+          );
+          if (transformedEdits.length > 0) {
+            applyEditsToYText(yText, transformedEdits, MARKDOWN_LOCAL_ORIGIN);
+          }
         }
         const remoteMarkdown = yText.toString();
         lastKnownYTextRef.current = remoteMarkdown;
@@ -1628,6 +1644,9 @@ export function MarkdownEditor({
     sourceMarkdownRef.current = normalizedContent;
     if (editorModeRef.current === "source") {
       resetSourceUndoMerge();
+      sourceUndoStackRef.current = [];
+      sourceRedoStackRef.current = [];
+      setSourceHistoryFlags({ canUndo: false, canRedo: false });
       cancelPendingSourceTextFrame();
       syncSourceTextareaDom(normalizedContent);
       setSourceText(normalizedContent);
