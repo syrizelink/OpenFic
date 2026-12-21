@@ -811,7 +811,7 @@ export function MarkdownEditor({
   const sourceHighlightCacheRef = useRef(createMarkdownSourceHighlightCache());
   const prevSourceHighlightChunksRef = useRef<HighlightedSourcePart[][][]>([]);
   const sourceTextRafRef = useRef<number | null>(null);
-  const lastSourceUndoPushAtRef = useRef(0);
+  const lastSourceUndoPushAtRef = useRef(Number.NEGATIVE_INFINITY);
   const lastSourceUndoLengthRef = useRef(0);
   const sourceSelectionStateRef = useRef<ReturnType<typeof inspectSourceSelection> | null>(null);
   const applySourceCommandRef = useRef<
@@ -1424,7 +1424,7 @@ export function MarkdownEditor({
   }, []);
 
   const resetSourceUndoMerge = useCallback(() => {
-    lastSourceUndoPushAtRef.current = 0;
+    lastSourceUndoPushAtRef.current = Number.NEGATIVE_INFINITY;
     lastSourceUndoLengthRef.current = 0;
   }, []);
 
@@ -1530,6 +1530,7 @@ export function MarkdownEditor({
         lastKnownYTextRef.current = remoteMarkdown;
         sourceMarkdownRef.current = remoteMarkdown;
         tiptapDirtyFromSourceRef.current = true;
+        resetSourceUndoMerge();
         cancelPendingSourceTextFrame();
         syncSourceTextareaDom(remoteMarkdown);
         setSourceText(remoteMarkdown);
@@ -1578,6 +1579,7 @@ export function MarkdownEditor({
       if (editorModeRef.current === "source") {
         sourceMarkdownRef.current = latestRemote;
         tiptapDirtyFromSourceRef.current = true;
+        resetSourceUndoMerge();
         cancelPendingSourceTextFrame();
         syncSourceTextareaDom(latestRemote);
         setSourceText(latestRemote);
@@ -1600,7 +1602,13 @@ export function MarkdownEditor({
       yText.unobserve(handleYTextChange);
       dom.removeEventListener("compositionend", handleCompositionEnd);
     };
-  }, [cancelPendingSourceTextFrame, editor, sharedDocument, syncSourceTextareaDom]);
+  }, [
+    cancelPendingSourceTextFrame,
+    editor,
+    resetSourceUndoMerge,
+    sharedDocument,
+    syncSourceTextareaDom,
+  ]);
 
   useEffect(() => {
     if (!editor) return;
@@ -1619,6 +1627,7 @@ export function MarkdownEditor({
     contentSyncedRef.current = normalizedContent;
     sourceMarkdownRef.current = normalizedContent;
     if (editorModeRef.current === "source") {
+      resetSourceUndoMerge();
       cancelPendingSourceTextFrame();
       syncSourceTextareaDom(normalizedContent);
       setSourceText(normalizedContent);
@@ -1634,6 +1643,7 @@ export function MarkdownEditor({
     normalizedContent,
     editor,
     isCollaborative,
+    resetSourceUndoMerge,
     syncSourceTextareaDom,
   ]);
 
@@ -1803,6 +1813,7 @@ export function MarkdownEditor({
       }
       const last = stack[stack.length - 1];
       if (last && last.text === text) {
+        if (!allowMerge) resetSourceUndoMerge();
         if (sourceRedoStackRef.current.length > 0) {
           sourceRedoStackRef.current = [];
           syncSourceHistoryFlags();
@@ -1811,12 +1822,16 @@ export function MarkdownEditor({
       }
       stack.push({ text, selectionStart, selectionEnd });
       if (stack.length > 100) stack.shift();
-      lastSourceUndoPushAtRef.current = now;
-      lastSourceUndoLengthRef.current = text.length;
+      if (allowMerge) {
+        lastSourceUndoPushAtRef.current = now;
+        lastSourceUndoLengthRef.current = text.length;
+      } else {
+        resetSourceUndoMerge();
+      }
       sourceRedoStackRef.current = [];
       syncSourceHistoryFlags();
     },
-    [syncSourceHistoryFlags],
+    [resetSourceUndoMerge, syncSourceHistoryFlags],
   );
 
   const restoreSourceSelection = useCallback((selectionStart: number, selectionEnd: number) => {
@@ -1913,12 +1928,19 @@ export function MarkdownEditor({
       const nextStart = event.target.selectionStart ?? nextValue.length;
       const nextEnd = event.target.selectionEnd ?? nextStart;
       if (!isSourceComposingRef.current && nextValue !== prevText) {
-        const isSmallEdit = Math.abs(nextValue.length - prevText.length) <= 2;
+        const inputType = (event.nativeEvent as InputEvent | undefined)?.inputType;
+        const hadSelection = sourceSelectionRef.current.start !== sourceSelectionRef.current.end;
+        const isSingleStepInput =
+          inputType === "insertText" ||
+          inputType === "deleteContentBackward" ||
+          inputType === "deleteContentForward";
+        const canMerge =
+          !hadSelection && isSingleStepInput && Math.abs(nextValue.length - prevText.length) <= 2;
         pushSourceUndoSnapshot(
           prevText,
           sourceSelectionRef.current.start,
           sourceSelectionRef.current.end,
-          isSmallEdit,
+          canMerge,
         );
       }
       sourceMarkdownRef.current = nextValue;
