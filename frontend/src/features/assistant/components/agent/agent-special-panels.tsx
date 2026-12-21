@@ -1,4 +1,5 @@
 import { Flex } from "@radix-ui/themes";
+import { memo } from "react";
 
 import { type AgentSpecialPanel, getAgentSpecialPanelVariant } from "./agent-special-panels-state";
 import type { ClarificationAnswerItem } from "./message-blocks/messages/special/clarification-flow-state";
@@ -18,7 +19,7 @@ interface AgentSpecialPanelsProps {
   readOnly?: boolean;
 }
 
-export function AgentSpecialPanels({
+export const AgentSpecialPanels = memo(function AgentSpecialPanels({
   panels,
   embedded = false,
   onApproveTool,
@@ -76,4 +77,4 @@ export function AgentSpecialPanels({
       })}
     </Flex>
   );
-}
+});

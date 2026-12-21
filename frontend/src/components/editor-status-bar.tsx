@@ -1,6 +1,6 @@
 import { Flex, Text, Tooltip } from "@radix-ui/themes";
 import { BookOpen, ChevronLeft, ChevronRight, Code, PenLine } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { MarkdownEditorMode } from "@/stores";
@@ -34,7 +34,7 @@ interface EditorStatusBarProps {
   onMarkdownModeChange?: (mode: MarkdownEditorMode) => void;
 }
 
-export function EditorStatusBar({
+export const EditorStatusBar = memo(function EditorStatusBar({
   scope,
   count,
   countLabel,
@@ -298,4 +298,4 @@ export function EditorStatusBar({
       ))}
     </Flex>
   );
-}
+});

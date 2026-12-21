@@ -41,7 +41,7 @@ import {
   Underline as UnderlineIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -400,7 +400,63 @@ function FootnoteInputDialog({
   );
 }
 
-export function EditorToolbar({
+function getEditorToolbarSnapshotKey(
+  editor: Editor,
+  showMarkdownTools: boolean,
+  showChapterTools: boolean,
+  canUndo: boolean,
+  canRedo: boolean,
+): string {
+  const activeListItemType = showMarkdownTools
+    ? editor.isActive("taskItem")
+      ? "taskItem"
+      : "listItem"
+    : "listItem";
+  const taskItemDepth =
+    showMarkdownTools && activeListItemType === "taskItem" ? getTaskItemDepth(editor) : 0;
+  const headingValue = editor.isActive("heading")
+    ? String(editor.getAttributes("heading").level)
+    : "paragraph";
+  const isSelectionEmpty = editor.state.selection.empty;
+  const isLinkActive = editor.isActive("link");
+  const isCurrentParagraphIndented = showChapterTools
+    ? isParagraphIndented(
+        editor.state.doc.textBetween(
+          editor.state.selection.$from.start(),
+          editor.state.selection.$from.end(),
+        ),
+      )
+    : false;
+  const canIndentListItem =
+    showMarkdownTools &&
+    (activeListItemType !== "taskItem" || taskItemDepth < MAX_TASK_ITEM_DEPTH) &&
+    editor.can().sinkListItem(activeListItemType);
+  const canOutdentListItem = showMarkdownTools && editor.can().liftListItem(activeListItemType);
+
+  return [
+    headingValue,
+    canUndo ? 1 : 0,
+    canRedo ? 1 : 0,
+    canIndentListItem ? 1 : 0,
+    canOutdentListItem ? 1 : 0,
+    editor.isActive("bold") ? 1 : 0,
+    editor.isActive("italic") ? 1 : 0,
+    editor.isActive("strike") ? 1 : 0,
+    editor.isActive("underline") ? 1 : 0,
+    editor.isActive("code") ? 1 : 0,
+    editor.isActive("blockquote") ? 1 : 0,
+    editor.isActive("codeBlock") ? 1 : 0,
+    isLinkActive ? 1 : 0,
+    isSelectionEmpty ? 1 : 0,
+    editor.isActive("footnoteReference") ? 1 : 0,
+    editor.isActive("bulletList") ? 1 : 0,
+    editor.isActive("orderedList") ? 1 : 0,
+    editor.isActive("taskList") ? 1 : 0,
+    isCurrentParagraphIndented ? 1 : 0,
+  ].join("|");
+}
+
+export const EditorToolbar = memo(function EditorToolbar({
   editor,
   onSave,
   isSaving,
@@ -421,7 +477,18 @@ export function EditorToolbar({
 
   const [canUndo, setCanUndo] = useState(() => editor?.can().undo() ?? false);
   const [canRedo, setCanRedo] = useState(() => editor?.can().redo() ?? false);
-  const [, forceToolbarUpdate] = useState(0);
+  const [, setToolbarSnapshotKey] = useState(() =>
+    editor && !sourceAdapter
+      ? getEditorToolbarSnapshotKey(
+          editor,
+          showMarkdownTools,
+          showChapterTools,
+          editor.can().undo(),
+          editor.can().redo(),
+        )
+      : "",
+  );
+  const hasSourceAdapter = Boolean(sourceAdapter);
   const [isLinkDialogOpen, setIsLinkDialogOpen] = useState(false);
   const [linkDialogHref, setLinkDialogHref] = useState("");
   const [isFootnoteDialogOpen, setIsFootnoteDialogOpen] = useState(false);
@@ -486,23 +553,31 @@ export function EditorToolbar({
   }, [editor]);
 
   const updateUndoRedoState = useCallback(() => {
-    if (!editor) return;
-    setCanUndo(editor.can().undo());
-    setCanRedo(editor.can().redo());
-    forceToolbarUpdate((version) => version + 1);
-  }, [editor]);
+    if (!editor || hasSourceAdapter) return;
+    const nextCanUndo = editor.can().undo();
+    const nextCanRedo = editor.can().redo();
+    setCanUndo((prev) => (prev === nextCanUndo ? prev : nextCanUndo));
+    setCanRedo((prev) => (prev === nextCanRedo ? prev : nextCanRedo));
+    const nextSnapshotKey = getEditorToolbarSnapshotKey(
+      editor,
+      showMarkdownTools,
+      showChapterTools,
+      nextCanUndo,
+      nextCanRedo,
+    );
+    setToolbarSnapshotKey((prev) => (prev === nextSnapshotKey ? prev : nextSnapshotKey));
+  }, [editor, hasSourceAdapter, showChapterTools, showMarkdownTools]);
 
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || hasSourceAdapter) return;
 
+    // ProseMirror emits `transaction` for every state change, including selection updates.
     editor.on("transaction", updateUndoRedoState);
-    editor.on("selectionUpdate", updateUndoRedoState);
     updateUndoRedoState();
     return () => {
       editor.off("transaction", updateUndoRedoState);
-      editor.off("selectionUpdate", updateUndoRedoState);
     };
-  }, [editor, updateUndoRedoState]);
+  }, [editor, hasSourceAdapter, updateUndoRedoState]);
 
   useEffect(() => {
     if (!editor || typeof window === "undefined") return;
@@ -749,12 +824,14 @@ export function EditorToolbar({
   const isLinkDisabled = sourceAdapter
     ? isAgentLocked
     : isAgentLocked || (editor.state.selection.empty && !editor.isActive("link"));
-  const currentParagraphStart = editor.state.selection.$from.start();
-  const currentParagraphText = editor.state.doc.textBetween(
-    currentParagraphStart,
-    editor.state.selection.$from.end(),
-  );
-  const isCurrentParagraphIndented = isParagraphIndented(currentParagraphText);
+  const isCurrentParagraphIndented = showChapterTools
+    ? isParagraphIndented(
+        editor.state.doc.textBetween(
+          editor.state.selection.$from.start(),
+          editor.state.selection.$from.end(),
+        ),
+      )
+    : false;
   const canIndentParagraph = showChapterTools && !isCurrentParagraphIndented;
   const canOutdentParagraph = showChapterTools && isCurrentParagraphIndented;
   const handleHeadingChange = (value: string) => {
@@ -1445,4 +1522,4 @@ export function EditorToolbar({
   );
 
   return toolbar;
-}
+});

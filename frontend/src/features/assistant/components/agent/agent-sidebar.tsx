@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import type React from "react";
 
 import { toast } from "@/components";
@@ -27,7 +27,7 @@ interface AgentSidebarProps {
   modelId: string;
   reasoningEffort?: ReasoningEffort;
   agentKey?: string;
-  inputValue: string;
+  getInputValue: () => string;
   attachments: PendingAgentAttachment[];
   onClearInput: () => void;
   onClearAttachments: () => void;
@@ -69,7 +69,7 @@ export function useAgentSidebar({
   modelId,
   reasoningEffort,
   agentKey,
-  inputValue,
+  getInputValue,
   attachments,
   onClearInput,
   onClearAttachments,
@@ -161,7 +161,7 @@ export function useAgentSidebar({
         toast.error(i18n.t("writing.aiSidebar.cannotSendPendingMessage"));
         return;
       }
-      const messageToSend = messageOverride ?? inputValue;
+      const messageToSend = messageOverride ?? getInputValue();
       if (!messageToSend.trim() && attachments.length === 0) return;
       if (!modelId) {
         toast.error(i18n.t("writing.aiSidebar.noModelSelected"));
@@ -216,7 +216,7 @@ export function useAgentSidebar({
     [
       isStopping,
       projectId,
-      inputValue,
+      getInputValue,
       agentStatus,
       modelId,
       onClearInput,
@@ -260,7 +260,10 @@ export function useAgentSidebar({
     },
     [forkAgentFromRevision, onForkCreated],
   );
-  const specialPanels = [...getAgentSpecialPanels(agentMessages), ...projectedSpecialPanels];
+  const specialPanels = useMemo(
+    () => [...getAgentSpecialPanels(agentMessages), ...projectedSpecialPanels],
+    [agentMessages, projectedSpecialPanels],
+  );
   const hasProjectedApprovalPanels = projectedSpecialPanels.some(
     (panel) => panel.kind === "approval",
   );

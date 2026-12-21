@@ -389,6 +389,12 @@ export function createMarkdownCollaborationContentLimitExtension(
             if (!tr.docChanged) return true;
             if (tr.getMeta(MARKDOWN_COLLABORATION_SYNC_META)) return true;
 
+            const safeFastBound =
+              Math.min(MAX_EDITOR_CONTENT_CHARACTERS, MAX_EDITOR_CONTENT_LINES) * 0.7;
+            if (tr.doc.content.size <= safeFastBound) {
+              return true;
+            }
+
             const serializeDoc = (doc: typeof tr.doc) => {
               const plain = doc.textBetween(0, doc.content.size, "\n", "\n");
               if (
@@ -435,6 +441,8 @@ export function createMarkdownCollaborationContentLimitExtension(
   });
 }
 
+const sharedLowlight = createLowlight(common);
+
 export interface MarkdownEditorExtensionsOptions {
   placeholder?: string;
   shortcuts?: EditorShortcutCallbacks;
@@ -462,7 +470,7 @@ export function createMarkdownEditorExtensions(options: MarkdownEditorExtensions
     TaskList,
     TaskItem.configure({ nested: true }),
     CodeBlockLowlight.configure({
-      lowlight: createLowlight(common),
+      lowlight: sharedLowlight,
     }),
     Placeholder.configure({
       placeholder,

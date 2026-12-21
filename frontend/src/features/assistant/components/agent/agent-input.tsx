@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { PhotoProvider, PhotoView } from "react-photo-view";
@@ -103,7 +103,7 @@ interface AgentInputProps {
   [ignoredModeSelectorProp: string]: unknown;
 }
 
-export function AgentInput({
+export const AgentInput = memo(function AgentInput({
   projectId,
   sessionKey,
   value,
@@ -239,6 +239,8 @@ export function AgentInput({
     record: recordInputHistory,
   } = useAgentInputHistory(projectId);
   const historyValueRef = useRef<string | null>(null);
+  const lastHandledHistoryValueRef = useRef<string | null>(null);
+  const restoredDraftProjectIdRef = useRef<string | null>(null);
   const previousProjectIdRef = useRef(projectId);
   const selectedModel = useMemo(
     () => models.find((model) => model.value === modelId || model.id === modelId),
@@ -280,29 +282,38 @@ export function AgentInput({
   useEffect(() => {
     if (previousProjectIdRef.current === projectId) return;
     previousProjectIdRef.current = projectId;
+    restoredDraftProjectIdRef.current = null;
     historyValueRef.current = "";
     onChange("");
   }, [onChange, projectId]);
 
   useEffect(() => {
-    if (!isDraftLoaded || !persistedDraft || value !== "") return;
+    if (!isDraftLoaded || restoredDraftProjectIdRef.current === projectId) return;
+    restoredDraftProjectIdRef.current = projectId;
+    if (!persistedDraft || value !== "") return;
     historyValueRef.current = persistedDraft;
     onChange(persistedDraft);
-  }, [isDraftLoaded, onChange, persistedDraft, value]);
+  }, [isDraftLoaded, onChange, persistedDraft, projectId, value]);
 
   useEffect(() => {
     if (!isDraftLoaded) return;
     if (historyValueRef.current === value) {
       historyValueRef.current = null;
+      lastHandledHistoryValueRef.current = value;
+      return;
+    }
+    if (lastHandledHistoryValueRef.current === value) {
       return;
     }
     historyValueRef.current = null;
+    lastHandledHistoryValueRef.current = value;
     handleHistoryInputChange(value);
   }, [handleHistoryInputChange, isDraftLoaded, value]);
 
   const handleComposerChange = useCallback(
     (nextValue: string) => {
       historyValueRef.current = null;
+      lastHandledHistoryValueRef.current = nextValue;
       handleHistoryInputChange(nextValue);
       onChange(nextValue);
     },
@@ -1131,4 +1142,4 @@ export function AgentInput({
       )}
     </Box>
   );
-}
+});
