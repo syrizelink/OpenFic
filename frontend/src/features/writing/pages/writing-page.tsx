@@ -216,6 +216,7 @@ export function WritingPage() {
 
   useEffect(() => {
     if (!projectId || isMobile || !isTabsLoaded || isChapterReadMode) return;
+    let active = true;
     const toInfo = (tab: (typeof tabs)[number], currentActiveId: string | null): PluginTabInfo => ({
       id: tab.id,
       area: "editor",
@@ -229,7 +230,7 @@ export function WritingPage() {
       const state = useTabsStore.getState();
       return state.tabs.map((tab) => toInfo(tab, state.activeTabId));
     };
-    return registerPluginTabHost("editor", {
+    const unregister = registerPluginTabHost("editor", {
       projectId,
       supportedKinds: ["chapter", "note"],
       list,
@@ -270,10 +271,15 @@ export function WritingPage() {
           resolvedTitle ??= match.title;
         }
         const store = useTabsStore.getState();
+        if (!active || store.currentProjectId !== projectId) {
+          throw new Error("Tab host changed while opening tab");
+        }
         store.openTab(entityId, resolvedTitle, kind, { activate });
         const next = useTabsStore.getState();
         const target = next.tabs.find((tab) => tab.type === kind && tab.refId === entityId);
-        if (!target) throw new Error("Cannot open tab: maximum number of locked tabs reached");
+        if (!target) {
+          throw new Error("Cannot open tab: no evictable unlocked tab available");
+        }
         return toInfo(target, next.activeTabId);
       },
       activate: (tabId) => {
@@ -327,6 +333,10 @@ export function WritingPage() {
         return toInfo(next.tabs.find((tab) => tab.id === tabId)!, next.activeTabId);
       },
     });
+    return () => {
+      active = false;
+      unregister();
+    };
   }, [isChapterReadMode, isMobile, isTabsLoaded, projectId, queryClient]);
 
   const hasInitialized = useRef(false);

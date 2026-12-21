@@ -18,6 +18,7 @@ import {
   useEffect,
   useId,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -137,9 +138,20 @@ export const RightSidebar = memo(
         return index >= 0 && unloadedTaskQueries[index].data?.isRunning === true;
       })
       .map((tab) => tab.id);
-    const runningTabIdsRef = useRef(runningTabIds);
-    runningTabIdsRef.current = runningTabIds;
+    const runningTabIdsRef = useRef<string[]>([]);
+    const agentRunningByIdRef = useRef<Record<string, boolean>>({});
+    const agentStatesRef = useRef(agentStates);
     const isAgentRunning = runningTabIds.length > 0;
+    useLayoutEffect(() => {
+      runningTabIdsRef.current = runningTabIds;
+      agentStatesRef.current = agentStates;
+    });
+    const isTabRunning = useCallback((id: string) => {
+      if (Object.hasOwn(agentRunningByIdRef.current, id)) {
+        return agentRunningByIdRef.current[id];
+      }
+      return runningTabIdsRef.current.includes(id);
+    }, []);
     const mobileAgent =
       tabs.find((tab) => tab.id === lastAgentId.current && tab.kind === "agent") ??
       tabs.find((tab) => tab.kind === "agent");
@@ -278,6 +290,16 @@ export const RightSidebar = memo(
       const subscription = subscribeBackgroundEvents(projectId, (event) => {
         if (event.type !== "task_run_status_updated" || !event.task_id) return;
         const isRunning = event.is_running === true;
+        for (const tab of tabsRef.current) {
+          const state = agentStatesRef.current[tab.id];
+          if (
+            tab.kind !== "agent" ||
+            (state?.taskId ?? tab.taskId) !== event.task_id ||
+            agentRefs.current.has(tab.id)
+          )
+            continue;
+          agentRunningByIdRef.current[tab.id] = isRunning;
+        }
         setAgentStates((current) => {
           const next = { ...current };
           for (const tab of tabsRef.current) {
@@ -303,6 +325,8 @@ export const RightSidebar = memo(
     }, [hasUnloadedAgents, projectId]);
 
     const handleAgentStateChange = useCallback((id: string, state: AssistantSidebarState) => {
+      agentRunningByIdRef.current[id] = state.isAgentRunning;
+      agentStatesRef.current = { ...agentStatesRef.current, [id]: state };
       setAgentStates((current) => ({ ...current, [id]: state }));
       setTabs((current) =>
         current.map((tab) =>
@@ -387,11 +411,11 @@ export const RightSidebar = memo(
     function handleCloseTabs(ids: string[]) {
       const currentTabs = tabsRef.current;
       const currentActiveId = activeIdRef.current;
-      const closedIds = new Set(ids.filter((id) => !runningTabIdsRef.current.includes(id)));
+      const closedIds = new Set(ids.filter((id) => !isTabRunning(id)));
       const index = currentTabs.findIndex((tab) => tab.id === currentActiveId);
       const remaining = currentTabs.filter((tab) => !closedIds.has(tab.id));
       tabsRef.current = remaining;
-      setTabs(remaining);
+      setTabs((current) => current.filter((tab) => !closedIds.has(tab.id)));
       setLoadedTabIds((current) => current.filter((id) => !closedIds.has(id)));
       if (closedIds.has(currentActiveId)) {
         const nextId = remaining[Math.min(index, remaining.length - 1)]?.id ?? "";
@@ -400,6 +424,7 @@ export const RightSidebar = memo(
       }
       if (closedIds.has(lastAgentId.current))
         lastAgentId.current = remaining.find((tab) => tab.kind === "agent")?.id ?? "";
+      for (const id of closedIds) delete agentRunningByIdRef.current[id];
       setAgentStates((current) => {
         const next = { ...current };
         for (const id of closedIds) delete next[id];
@@ -414,7 +439,11 @@ export const RightSidebar = memo(
       const to = current.findIndex((tab) => tab.id === overTabId);
       const next = from < 0 || to < 0 ? current : arrayMove(current, from, to);
       tabsRef.current = next;
-      setTabs(next);
+      setTabs((prev) => {
+        const prevFrom = prev.findIndex((tab) => tab.id === activeTabId);
+        const prevTo = prev.findIndex((tab) => tab.id === overTabId);
+        return prevFrom < 0 || prevTo < 0 ? prev : arrayMove(prev, prevFrom, prevTo);
+      });
       return next;
     }
 
@@ -438,6 +467,7 @@ export const RightSidebar = memo(
       queryClient,
       handleCloseTabs,
       handleReorder,
+      isTabRunning,
     });
     pluginTabCallbacksRef.current = {
       activateTab,
@@ -445,10 +475,12 @@ export const RightSidebar = memo(
       queryClient,
       handleCloseTabs,
       handleReorder,
+      isTabRunning,
     };
 
     useEffect(() => {
       if (isMobile || !isHydrated || !isActive) return;
+      let active = true;
       const supportedKinds: PluginTabKind[] = [
         "agent",
         "chapter",
@@ -464,7 +496,9 @@ export const RightSidebar = memo(
         ...(tab.kind === "agent" ? { taskId: tab.taskId ?? null } : {}),
         title: tab.title,
         active: tab.id === currentActiveId,
-        ...(tab.kind === "agent" ? { running: runningTabIdsRef.current.includes(tab.id) } : {}),
+        ...(tab.kind === "agent"
+          ? { running: pluginTabCallbacksRef.current.isTabRunning(tab.id) }
+          : {}),
       });
       const resolveEntityTitle = async (
         kind: SidebarEntityKind,
@@ -533,7 +567,7 @@ export const RightSidebar = memo(
         }
         return match?.name ?? null;
       };
-      return registerPluginTabHost("sidebar", {
+      const unregister = registerPluginTabHost("sidebar", {
         projectId,
         supportedKinds,
         isOpen: () => getIsOpenRef.current?.() ?? true,
@@ -546,7 +580,9 @@ export const RightSidebar = memo(
             const tab: SidebarTab = { id, kind: "agent", title: title ?? "" };
             const next = [...tabsRef.current, tab];
             tabsRef.current = next;
-            setTabs(next);
+            setTabs((current) =>
+              current.some((item) => item.id === id) ? current : [...current, tab],
+            );
             if (shouldActivate) {
               pluginTabCallbacksRef.current.activateTab(id);
               lastAgentId.current = id;
@@ -564,14 +600,32 @@ export const RightSidebar = memo(
             }
             return toInfo(existing, activeIdRef.current);
           }
-          const resolvedTitle = title ?? (await resolveEntityTitle(kind, entityId));
-          if (resolvedTitle === null) {
+          const matchedTitle = await resolveEntityTitle(kind, entityId);
+          if (!active) {
+            throw new Error("Tab host changed while opening tab");
+          }
+          if (matchedTitle === null) {
             throw new Error("Entity not found in the current project");
           }
-          const tab: SidebarTab = { id: tabId, kind, entityId, title: resolvedTitle };
+          const latestExisting = tabsRef.current.find((tab) => tab.id === tabId);
+          if (latestExisting) {
+            if (shouldActivate) {
+              pluginTabCallbacksRef.current.activateTab(tabId);
+              pluginTabCallbacksRef.current.openAssistantSidebar();
+            }
+            return toInfo(latestExisting, activeIdRef.current);
+          }
+          const tab: SidebarTab = {
+            id: tabId,
+            kind,
+            entityId,
+            title: title ?? matchedTitle,
+          };
           const next = [...tabsRef.current, tab];
           tabsRef.current = next;
-          setTabs(next);
+          setTabs((current) =>
+            current.some((item) => item.id === tabId) ? current : [...current, tab],
+          );
           if (shouldActivate) {
             pluginTabCallbacksRef.current.activateTab(tabId);
             pluginTabCallbacksRef.current.openAssistantSidebar();
@@ -589,7 +643,7 @@ export const RightSidebar = memo(
         close: (tabId) => {
           const target = tabsRef.current.find((tab) => tab.id === tabId);
           if (!target) throw new Error("Tab not found");
-          if (runningTabIdsRef.current.includes(tabId)) {
+          if (pluginTabCallbacksRef.current.isTabRunning(tabId)) {
             throw new Error("Running agent tab cannot be closed");
           }
           return pluginTabCallbacksRef.current.handleCloseTabs([tabId]);
@@ -614,6 +668,10 @@ export const RightSidebar = memo(
           return next.map((tab) => toInfo(tab, activeIdRef.current));
         },
       });
+      return () => {
+        active = false;
+        unregister();
+      };
     }, [isActive, isHydrated, isMobile, projectId]);
 
     if (!isHydrated) return null;

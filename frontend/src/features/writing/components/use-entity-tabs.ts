@@ -215,6 +215,7 @@ export function useEntityPluginTabHost({
 
   useEffect(() => {
     if (!enabled || !projectId) return;
+    let active = true;
     const toInfo = (tab: EditorTab, activeId: string | null): PluginTabInfo => ({
       id: tab.id,
       area: "editor",
@@ -229,7 +230,7 @@ export function useEntityPluginTabHost({
       const activeId = selectedIdRef.current;
       return tabsRef.current.map((tab) => toInfo(tab, activeId));
     };
-    return registerPluginTabHost("editor", {
+    const unregister = registerPluginTabHost("editor", {
       projectId,
       supportedKinds: [entityKind],
       list,
@@ -237,6 +238,9 @@ export function useEntityPluginTabHost({
       open: async ({ entityId, title, activate }) => {
         if (!entityId) throw new Error("Missing entityId");
         const matched = await callbacksRef.current.resolveEntity(entityId);
+        if (!active) {
+          throw new Error("Tab host changed while opening tab");
+        }
         if (!matched) {
           throw new Error(
             entityKind === "character"
@@ -307,5 +311,9 @@ export function useEntityPluginTabHost({
         return toInfo(updated, selectedIdRef.current);
       },
     });
+    return () => {
+      active = false;
+      unregister();
+    };
   }, [enabled, projectId, entityKind]);
 }

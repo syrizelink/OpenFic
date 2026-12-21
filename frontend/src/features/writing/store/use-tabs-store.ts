@@ -153,7 +153,9 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
     let newTabs = [...tabs];
 
     if (tabs.length >= MAX_TABS) {
-      const unlockIndex = tabs.findIndex((t) => !t.isLocked);
+      const unlockIndex = tabs.findIndex(
+        (t) => !t.isLocked && (shouldActivate || t.id !== activeTabId),
+      );
       if (unlockIndex === -1) {
         return;
       }

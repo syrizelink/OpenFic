@@ -154,7 +154,13 @@ export async function frontendCall(
       throw new Error("Editor is locked by an Agent");
     return activeEditor.run(method.slice(7), params);
   }
-  if (method.startsWith("tabs.")) return handlePluginTabCall(method, params);
+  if (method.startsWith("tabs.")) {
+    const expectedProjectId =
+      typeof overlayContext.projectId === "string" && overlayContext.projectId.length > 0
+        ? overlayContext.projectId
+        : undefined;
+    return handlePluginTabCall(method, params, expectedProjectId);
+  }
   if (method === "ui.navigate") {
     const path = String(params.path);
     if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\"))

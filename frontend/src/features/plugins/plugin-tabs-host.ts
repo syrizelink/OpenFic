@@ -97,7 +97,16 @@ function assertArea(raw: unknown): PluginTabArea {
   return raw as PluginTabArea;
 }
 
-function requireHost(rawArea: unknown): { area: PluginTabArea; host: PluginTabHost } {
+function assertExpectedProject(host: PluginTabHost, expectedProjectId?: string) {
+  if (expectedProjectId && host.projectId !== expectedProjectId) {
+    throw new Error("Tab host project changed since this action started");
+  }
+}
+
+function requireHost(
+  rawArea: unknown,
+  expectedProjectId?: string,
+): { area: PluginTabArea; host: PluginTabHost } {
   const area = assertArea(rawArea);
   const host = hosts[area];
   if (!host) {
@@ -107,6 +116,7 @@ function requireHost(rawArea: unknown): { area: PluginTabArea; host: PluginTabHo
         : "No right sidebar tab area is available on the current page",
     );
   }
+  assertExpectedProject(host, expectedProjectId);
   return { area, host };
 }
 
@@ -127,12 +137,15 @@ function requireKind(raw: unknown): PluginTabKind {
 export async function handlePluginTabCall(
   method: string,
   params: Record<string, unknown>,
+  expectedProjectId?: string,
 ): Promise<unknown> {
   if (method === "tabs.list") {
     if (params.area !== undefined) {
-      const { area } = requireHost(params.area);
+      const { area } = requireHost(params.area, expectedProjectId);
       return getAreaState(area);
     }
+    if (hosts.editor) assertExpectedProject(hosts.editor, expectedProjectId);
+    if (hosts.sidebar) assertExpectedProject(hosts.sidebar, expectedProjectId);
     return {
       projectId: hosts.editor?.projectId ?? hosts.sidebar?.projectId ?? null,
       areas: {
@@ -142,7 +155,7 @@ export async function handlePluginTabCall(
     } satisfies PluginTabsSnapshot;
   }
 
-  const { area, host } = requireHost(params.area);
+  const { area, host } = requireHost(params.area, expectedProjectId);
 
   if (method === "tabs.open") {
     const kind = requireKind(params.kind);
