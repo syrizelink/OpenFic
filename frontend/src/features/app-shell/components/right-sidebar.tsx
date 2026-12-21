@@ -138,12 +138,20 @@ export const RightSidebar = memo(
         return index >= 0 && unloadedTaskQueries[index].data?.isRunning === true;
       })
       .map((tab) => tab.id);
+    const unknownStatusTabIds = unloadedAgentTabs
+      .filter((tab) => {
+        const index = unloadedTaskIds.indexOf(tab.taskId!);
+        return index >= 0 && unloadedTaskQueries[index].isPending;
+      })
+      .map((tab) => tab.id);
     const runningTabIdsRef = useRef<string[]>([]);
+    const unknownStatusTabIdsRef = useRef<string[]>([]);
     const agentRunningByIdRef = useRef<Record<string, boolean>>({});
     const agentStatesRef = useRef(agentStates);
     const isAgentRunning = runningTabIds.length > 0;
     useLayoutEffect(() => {
       runningTabIdsRef.current = runningTabIds;
+      unknownStatusTabIdsRef.current = unknownStatusTabIds;
       agentStatesRef.current = agentStates;
     });
     const isTabRunning = useCallback((id: string) => {
@@ -151,6 +159,10 @@ export const RightSidebar = memo(
         return agentRunningByIdRef.current[id];
       }
       return runningTabIdsRef.current.includes(id);
+    }, []);
+    const isTabStatusUnknown = useCallback((id: string) => {
+      if (Object.hasOwn(agentRunningByIdRef.current, id)) return false;
+      return unknownStatusTabIdsRef.current.includes(id);
     }, []);
     const mobileAgent =
       tabs.find((tab) => tab.id === lastAgentId.current && tab.kind === "agent") ??
@@ -408,10 +420,14 @@ export const RightSidebar = memo(
       onStateChange?.({ ...state, isAgentRunning });
     }, [visibleTabId, agentStates, isAgentRunning, onStateChange, isHydrated]);
 
-    function handleCloseTabs(ids: string[]) {
+    function handleCloseTabs(ids: string[], options?: { protectUnknownStatus?: boolean }) {
       const currentTabs = tabsRef.current;
       const currentActiveId = activeIdRef.current;
-      const closedIds = new Set(ids.filter((id) => !isTabRunning(id)));
+      const closedIds = new Set(
+        ids.filter(
+          (id) => !isTabRunning(id) && !(options?.protectUnknownStatus && isTabStatusUnknown(id)),
+        ),
+      );
       const index = currentTabs.findIndex((tab) => tab.id === currentActiveId);
       const remaining = currentTabs.filter((tab) => !closedIds.has(tab.id));
       tabsRef.current = remaining;
@@ -468,6 +484,7 @@ export const RightSidebar = memo(
       handleCloseTabs,
       handleReorder,
       isTabRunning,
+      isTabStatusUnknown,
     });
     pluginTabCallbacksRef.current = {
       activateTab,
@@ -476,6 +493,7 @@ export const RightSidebar = memo(
       handleCloseTabs,
       handleReorder,
       isTabRunning,
+      isTabStatusUnknown,
     };
 
     useEffect(() => {
@@ -515,7 +533,7 @@ export const RightSidebar = memo(
             .flatMap((volume) => volume.chapters)
             .find((item) => item.id === entityId);
           if (!match) {
-            const fresh = await client.fetchQuery(opts);
+            const fresh = await client.fetchQuery({ ...opts, staleTime: 0 });
             match = fresh.volumes
               .flatMap((volume) => volume.chapters)
               .find((item) => item.id === entityId);
@@ -535,7 +553,8 @@ export const RightSidebar = memo(
             );
           };
           const cached = await client.ensureQueryData(opts);
-          const match = findNote(cached) ?? findNote(await client.fetchQuery(opts));
+          const match =
+            findNote(cached) ?? findNote(await client.fetchQuery({ ...opts, staleTime: 0 }));
           return match?.title ?? null;
         }
         if (kind === "character") {
@@ -546,7 +565,7 @@ export const RightSidebar = memo(
           const cached = await client.ensureQueryData(opts);
           let match = cached.items.find((item) => item.id === entityId);
           if (!match) {
-            const fresh = await client.fetchQuery(opts);
+            const fresh = await client.fetchQuery({ ...opts, staleTime: 0 });
             match = fresh.items.find((item) => item.id === entityId);
           }
           return match?.name ?? null;
@@ -562,7 +581,7 @@ export const RightSidebar = memo(
         const cached = await client.ensureQueryData(entriesOpts);
         let match = cached.items.find((item) => item.id === entityId);
         if (!match) {
-          const fresh = await client.fetchQuery(entriesOpts);
+          const fresh = await client.fetchQuery({ ...entriesOpts, staleTime: 0 });
           match = fresh.items.find((item) => item.id === entityId);
         }
         return match?.name ?? null;
@@ -646,16 +665,26 @@ export const RightSidebar = memo(
           if (pluginTabCallbacksRef.current.isTabRunning(tabId)) {
             throw new Error("Running agent tab cannot be closed");
           }
-          return pluginTabCallbacksRef.current.handleCloseTabs([tabId]);
+          if (pluginTabCallbacksRef.current.isTabStatusUnknown(tabId)) {
+            throw new Error("Agent tab status is still loading");
+          }
+          return pluginTabCallbacksRef.current.handleCloseTabs([tabId], {
+            protectUnknownStatus: true,
+          });
         },
         closeOthers: (tabId) => {
           const current = tabsRef.current;
           if (!current.some((tab) => tab.id === tabId)) throw new Error("Tab not found");
           const otherIds = current.filter((tab) => tab.id !== tabId).map((tab) => tab.id);
-          return pluginTabCallbacksRef.current.handleCloseTabs(otherIds);
+          return pluginTabCallbacksRef.current.handleCloseTabs(otherIds, {
+            protectUnknownStatus: true,
+          });
         },
         closeAll: () =>
-          pluginTabCallbacksRef.current.handleCloseTabs(tabsRef.current.map((tab) => tab.id)),
+          pluginTabCallbacksRef.current.handleCloseTabs(
+            tabsRef.current.map((tab) => tab.id),
+            { protectUnknownStatus: true },
+          ),
         reorder: (activeTabId, overTabId) => {
           const current = tabsRef.current;
           if (

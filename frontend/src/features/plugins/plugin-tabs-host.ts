@@ -56,26 +56,43 @@ export interface PluginTabHost {
   setLocked?: (tabId: string, locked: boolean) => PluginTabInfo;
 }
 
+export interface PluginTabScope {
+  projectId: string | null;
+  hosts: Record<PluginTabArea, number | null>;
+}
+
 const VALID_AREAS = new Set<string>(["editor", "sidebar"]);
 const VALID_KINDS = new Set<string>(["chapter", "note", "character", "world_info_entry", "agent"]);
-const hosts: Record<PluginTabArea, PluginTabHost | null> = {
+let nextHostInstanceId = 1;
+const hosts: Record<PluginTabArea, { id: number; host: PluginTabHost } | null> = {
   editor: null,
   sidebar: null,
 };
 
 export function currentPluginTabProjectId(): string | null {
-  return hosts.editor?.projectId ?? hosts.sidebar?.projectId ?? null;
+  return hosts.editor?.host.projectId ?? hosts.sidebar?.host.projectId ?? null;
+}
+
+export function currentPluginTabScope(): PluginTabScope {
+  return {
+    projectId: currentPluginTabProjectId(),
+    hosts: {
+      editor: hosts.editor?.id ?? null,
+      sidebar: hosts.sidebar?.id ?? null,
+    },
+  };
 }
 
 export function registerPluginTabHost(area: PluginTabArea, host: PluginTabHost): () => void {
-  hosts[area] = host;
+  const entry = { id: nextHostInstanceId++, host };
+  hosts[area] = entry;
   return () => {
-    if (hosts[area] === host) hosts[area] = null;
+    if (hosts[area] === entry) hosts[area] = null;
   };
 }
 
 function getAreaState(area: PluginTabArea): PluginTabAreaState {
-  const host = hosts[area];
+  const host = hosts[area]?.host;
   if (!host) {
     return {
       available: false,
@@ -107,21 +124,34 @@ function assertExpectedProject(host: PluginTabHost, expectedProjectId?: string |
   }
 }
 
+function assertExpectedHost(
+  area: PluginTabArea,
+  entry: { id: number; host: PluginTabHost },
+  expectedProjectId?: string | null,
+  expectedScope?: PluginTabScope,
+) {
+  assertExpectedProject(entry.host, expectedProjectId);
+  if (expectedScope && expectedScope.hosts[area] !== entry.id) {
+    throw new Error("Tab host changed since this action started");
+  }
+}
+
 function requireHost(
   rawArea: unknown,
   expectedProjectId?: string | null,
+  expectedScope?: PluginTabScope,
 ): { area: PluginTabArea; host: PluginTabHost } {
   const area = assertArea(rawArea);
-  const host = hosts[area];
-  if (!host) {
+  const entry = hosts[area];
+  if (!entry) {
     throw new Error(
       area === "editor"
         ? "No editor tab area is available on the current page"
         : "No right sidebar tab area is available on the current page",
     );
   }
-  assertExpectedProject(host, expectedProjectId);
-  return { area, host };
+  assertExpectedHost(area, entry, expectedProjectId, expectedScope);
+  return { area, host: entry.host };
 }
 
 function requireTabId(raw: unknown, name = "tabId"): string {
@@ -142,16 +172,18 @@ export async function handlePluginTabCall(
   method: string,
   params: Record<string, unknown>,
   expectedProjectId?: string | null,
+  expectedScope?: PluginTabScope,
 ): Promise<unknown> {
   if (method === "tabs.list") {
     if (params.area !== undefined) {
-      const { area } = requireHost(params.area, expectedProjectId);
+      const { area } = requireHost(params.area, expectedProjectId, expectedScope);
       return getAreaState(area);
     }
-    if (hosts.editor) assertExpectedProject(hosts.editor, expectedProjectId);
-    if (hosts.sidebar) assertExpectedProject(hosts.sidebar, expectedProjectId);
+    if (hosts.editor) assertExpectedHost("editor", hosts.editor, expectedProjectId, expectedScope);
+    if (hosts.sidebar)
+      assertExpectedHost("sidebar", hosts.sidebar, expectedProjectId, expectedScope);
     return {
-      projectId: hosts.editor?.projectId ?? hosts.sidebar?.projectId ?? null,
+      projectId: hosts.editor?.host.projectId ?? hosts.sidebar?.host.projectId ?? null,
       areas: {
         editor: getAreaState("editor"),
         sidebar: getAreaState("sidebar"),
@@ -159,7 +191,7 @@ export async function handlePluginTabCall(
     } satisfies PluginTabsSnapshot;
   }
 
-  const { area, host } = requireHost(params.area, expectedProjectId);
+  const { area, host } = requireHost(params.area, expectedProjectId, expectedScope);
 
   if (method === "tabs.open") {
     const kind = requireKind(params.kind);

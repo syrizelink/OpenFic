@@ -13,7 +13,7 @@ import { pluginError, pluginsQueryOptions, type InstalledPlugin, type PluginView
 import { runUIEffects } from "./declarative-effects";
 import { frontendCall } from "./frontend-host";
 import { PluginIcon } from "./plugin-icon";
-import { currentPluginTabProjectId } from "./plugin-tabs-host";
+import { currentPluginTabProjectId, currentPluginTabScope } from "./plugin-tabs-host";
 
 import "./plugins.css";
 
@@ -78,6 +78,7 @@ export function EditorPluginCommandButton({
     setPending(true);
     const clickProjectId =
       context.projectId !== undefined ? context.projectId : currentPluginTabProjectId();
+    const tabScope = currentPluginTabScope();
     const actionContext = {
       ...context,
       projectId: clickProjectId,
@@ -112,7 +113,7 @@ export function EditorPluginCommandButton({
             plugin.id,
             undefined,
             undefined,
-            actionContext,
+            { ...actionContext, tabScope },
           ),
         (next, values) => send(next, values, "change"),
         () => !signal.aborted,

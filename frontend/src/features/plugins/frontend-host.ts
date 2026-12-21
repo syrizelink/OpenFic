@@ -3,7 +3,7 @@ import { apiClient } from "@/lib/api-client";
 import type { EditorSelectionRange } from "@/lib/editor-selection-range";
 import type { MarkdownEditorMode } from "@/stores";
 
-import { handlePluginTabCall } from "./plugin-tabs-host";
+import { handlePluginTabCall, type PluginTabScope } from "./plugin-tabs-host";
 import type { SelectionSnapshot } from "./selection";
 
 export interface EditorSnapshot {
@@ -162,7 +162,8 @@ export async function frontendCall(
         : rawProjectId === null && overlayContext.enforceNullProject === true
           ? null
           : undefined;
-    return handlePluginTabCall(method, params, expectedProjectId);
+    const tabScope = overlayContext.tabScope as PluginTabScope | undefined;
+    return handlePluginTabCall(method, params, expectedProjectId, tabScope);
   }
   if (method === "ui.navigate") {
     const path = String(params.path);

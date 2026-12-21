@@ -186,6 +186,7 @@ export function CharactersPage() {
         const latest = await queryClient.fetchQuery({
           queryKey: ["characters", currentProjectId],
           queryFn: () => fetchCharactersByProject(currentProjectId),
+          staleTime: 0,
         });
         matched = latest.items.find((character) => character.id === entityId);
       }

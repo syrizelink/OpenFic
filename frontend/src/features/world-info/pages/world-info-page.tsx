@@ -237,6 +237,7 @@ export function WorldInfoPage() {
         const latest = await queryClient.fetchQuery({
           queryKey: ["world-info-entries", currentWorldInfoId],
           queryFn: () => fetchWorldInfoEntries(currentWorldInfoId),
+          staleTime: 0,
         });
         matched = latest.items.find((entry) => entry.id === entityId);
       }

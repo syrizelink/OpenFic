@@ -254,6 +254,7 @@ export function WritingPage() {
             const latest = await queryClient.fetchQuery({
               queryKey: ["volume-tree", projectId],
               queryFn: () => fetchChapters(projectId),
+              staleTime: 0,
             });
             match = latest.volumes
               .flatMap((volume) => volume.chapters)
@@ -267,6 +268,7 @@ export function WritingPage() {
             const latest = await queryClient.fetchQuery({
               queryKey: ["note-tree", projectId],
               queryFn: () => fetchNoteTree(projectId),
+              staleTime: 0,
             });
             const walk = (categories: typeof latest.categories): { id: string; title: string }[] =>
               categories.flatMap((cat) => [...cat.notes, ...walk(cat.categories)]);
