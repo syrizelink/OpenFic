@@ -1402,6 +1402,32 @@ export function MarkdownEditor({
     isRemoteTransaction: isRemoteMarkdownTransaction,
   });
 
+  const cancelPendingSourceTextFrame = useCallback(() => {
+    if (sourceTextRafRef.current !== null) {
+      window.cancelAnimationFrame(sourceTextRafRef.current);
+      sourceTextRafRef.current = null;
+    }
+  }, []);
+
+  const syncSourceTextareaDom = useCallback((nextValue: string) => {
+    const textarea = sourceTextareaRef.current;
+    if (!textarea || textarea.value === nextValue) return;
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    textarea.value = nextValue;
+    if (document.activeElement === textarea && start !== null && end !== null) {
+      textarea.setSelectionRange(
+        Math.min(start, nextValue.length),
+        Math.min(end, nextValue.length),
+      );
+    }
+  }, []);
+
+  const resetSourceUndoMerge = useCallback(() => {
+    lastSourceUndoPushAtRef.current = 0;
+    lastSourceUndoLengthRef.current = 0;
+  }, []);
+
   useEffect(() => {
     if (!editor || !sharedDocument) return;
     const yText = sharedDocument.getText("markdown");
@@ -1504,6 +1530,8 @@ export function MarkdownEditor({
         lastKnownYTextRef.current = remoteMarkdown;
         sourceMarkdownRef.current = remoteMarkdown;
         tiptapDirtyFromSourceRef.current = true;
+        cancelPendingSourceTextFrame();
+        syncSourceTextareaDom(remoteMarkdown);
         setSourceText(remoteMarkdown);
         onContentChangeRef.current(remoteMarkdown);
         setRemoteSyncTick((tick) => tick + 1);
@@ -1550,6 +1578,8 @@ export function MarkdownEditor({
       if (editorModeRef.current === "source") {
         sourceMarkdownRef.current = latestRemote;
         tiptapDirtyFromSourceRef.current = true;
+        cancelPendingSourceTextFrame();
+        syncSourceTextareaDom(latestRemote);
         setSourceText(latestRemote);
       } else {
         applyRemote(latestRemote);
@@ -1570,7 +1600,7 @@ export function MarkdownEditor({
       yText.unobserve(handleYTextChange);
       dom.removeEventListener("compositionend", handleCompositionEnd);
     };
-  }, [editor, sharedDocument]);
+  }, [cancelPendingSourceTextFrame, editor, sharedDocument, syncSourceTextareaDom]);
 
   useEffect(() => {
     if (!editor) return;
@@ -1589,6 +1619,8 @@ export function MarkdownEditor({
     contentSyncedRef.current = normalizedContent;
     sourceMarkdownRef.current = normalizedContent;
     if (editorModeRef.current === "source") {
+      cancelPendingSourceTextFrame();
+      syncSourceTextareaDom(normalizedContent);
       setSourceText(normalizedContent);
       tiptapDirtyFromSourceRef.current = true;
       return;
@@ -1597,7 +1629,13 @@ export function MarkdownEditor({
       contentType: "markdown",
       emitUpdate: false,
     });
-  }, [normalizedContent, editor, isCollaborative]);
+  }, [
+    cancelPendingSourceTextFrame,
+    normalizedContent,
+    editor,
+    isCollaborative,
+    syncSourceTextareaDom,
+  ]);
 
   const flushSourceEditsToYText = useCallback(
     (nextMarkdown: string) => {
@@ -1659,9 +1697,12 @@ export function MarkdownEditor({
       sourceMarkdownRef.current = latestMarkdown;
       sourceUndoStackRef.current = [];
       sourceRedoStackRef.current = [];
+      resetSourceUndoMerge();
+      cancelPendingSourceTextFrame();
       setSourceHistoryFlags((prev) =>
         !prev.canUndo && !prev.canRedo ? prev : { canUndo: false, canRedo: false },
       );
+      syncSourceTextareaDom(latestMarkdown);
       setSourceText(latestMarkdown);
       setSourceSelection({ start: 0, end: 0 });
       sourceSelectionRef.current = { start: 0, end: 0 };
@@ -1687,14 +1728,14 @@ export function MarkdownEditor({
       }
       tiptapDirtyFromSourceRef.current = false;
     }
-  }, [editorMode, flushPendingSourceSync, sharedDocument]);
-
-  const cancelPendingSourceTextFrame = useCallback(() => {
-    if (sourceTextRafRef.current !== null) {
-      window.cancelAnimationFrame(sourceTextRafRef.current);
-      sourceTextRafRef.current = null;
-    }
-  }, []);
+  }, [
+    cancelPendingSourceTextFrame,
+    editorMode,
+    flushPendingSourceSync,
+    resetSourceUndoMerge,
+    sharedDocument,
+    syncSourceTextareaDom,
+  ]);
 
   const scheduleSourceUiSync = useCallback(() => {
     if (sourceTextRafRef.current !== null) return;
@@ -1725,12 +1766,13 @@ export function MarkdownEditor({
   const commitSourceText = useCallback(
     (nextValue: string) => {
       cancelPendingSourceTextFrame();
-      setSourceText(nextValue);
       sourceMarkdownRef.current = nextValue;
       tiptapDirtyFromSourceRef.current = true;
+      syncSourceTextareaDom(nextValue);
+      setSourceText(nextValue);
       scheduleSourcePersistence();
     },
-    [cancelPendingSourceTextFrame, scheduleSourcePersistence],
+    [cancelPendingSourceTextFrame, scheduleSourcePersistence, syncSourceTextareaDom],
   );
 
   const syncSourceHistoryFlags = useCallback(() => {
@@ -1753,10 +1795,20 @@ export function MarkdownEditor({
       ) {
         lastSourceUndoPushAtRef.current = now;
         lastSourceUndoLengthRef.current = text.length;
+        if (sourceRedoStackRef.current.length > 0) {
+          sourceRedoStackRef.current = [];
+          syncSourceHistoryFlags();
+        }
         return;
       }
       const last = stack[stack.length - 1];
-      if (last && last.text === text) return;
+      if (last && last.text === text) {
+        if (sourceRedoStackRef.current.length > 0) {
+          sourceRedoStackRef.current = [];
+          syncSourceHistoryFlags();
+        }
+        return;
+      }
       stack.push({ text, selectionStart, selectionEnd });
       if (stack.length > 100) stack.shift();
       lastSourceUndoPushAtRef.current = now;
@@ -1824,6 +1876,7 @@ export function MarkdownEditor({
     if (isEditorLockedRef.current) return;
     const prev = sourceUndoStackRef.current.pop();
     if (!prev) return;
+    resetSourceUndoMerge();
     const textarea = sourceTextareaRef.current;
     sourceRedoStackRef.current.push({
       text: sourceMarkdownRef.current,
@@ -1833,12 +1886,13 @@ export function MarkdownEditor({
     syncSourceHistoryFlags();
     commitSourceText(prev.text);
     restoreSourceSelection(prev.selectionStart, prev.selectionEnd);
-  }, [commitSourceText, restoreSourceSelection, syncSourceHistoryFlags]);
+  }, [commitSourceText, resetSourceUndoMerge, restoreSourceSelection, syncSourceHistoryFlags]);
 
   const handleSourceRedo = useCallback(() => {
     if (isEditorLockedRef.current) return;
     const next = sourceRedoStackRef.current.pop();
     if (!next) return;
+    resetSourceUndoMerge();
     const textarea = sourceTextareaRef.current;
     sourceUndoStackRef.current.push({
       text: sourceMarkdownRef.current,
@@ -1848,7 +1902,7 @@ export function MarkdownEditor({
     syncSourceHistoryFlags();
     commitSourceText(next.text);
     restoreSourceSelection(next.selectionStart, next.selectionEnd);
-  }, [commitSourceText, restoreSourceSelection, syncSourceHistoryFlags]);
+  }, [commitSourceText, resetSourceUndoMerge, restoreSourceSelection, syncSourceHistoryFlags]);
 
   const handleSourceChange = useCallback(
     (event: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -2252,8 +2306,10 @@ export function MarkdownEditor({
             textarea?.selectionStart ?? 0,
             textarea?.selectionEnd ?? 0,
           );
-          setSourceText(normalized);
+          cancelPendingSourceTextFrame();
           sourceMarkdownRef.current = normalized;
+          syncSourceTextareaDom(normalized);
+          setSourceText(normalized);
           tiptapDirtyFromSourceRef.current = true;
           flushPendingSourceSync();
           return;
@@ -2272,8 +2328,10 @@ export function MarkdownEditor({
           const end = textarea?.selectionEnd ?? currentText.length;
           pushSourceUndoSnapshot(currentText, start, end);
           const nextValue = currentText.slice(0, start) + text + currentText.slice(end);
-          setSourceText(nextValue);
+          cancelPendingSourceTextFrame();
           sourceMarkdownRef.current = nextValue;
+          syncSourceTextareaDom(nextValue);
+          setSourceText(nextValue);
           tiptapDirtyFromSourceRef.current = true;
           flushPendingSourceSync();
           restoreSourceSelection(start + text.length, start + text.length);
@@ -2303,6 +2361,7 @@ export function MarkdownEditor({
       }
     };
   }, [
+    cancelPendingSourceTextFrame,
     controllerRef,
     flushPendingSourceSync,
     getLiveSourceMarkdown,
@@ -2312,6 +2371,7 @@ export function MarkdownEditor({
     sharedDocument,
     sourceSelection.end,
     sourceSelection.start,
+    syncSourceTextareaDom,
   ]);
 
   useEffect(() => {
@@ -2426,6 +2486,9 @@ export function MarkdownEditor({
     () => (showEffectiveLineNumbers && isSourceMode ? countSourceLines(sourceText) : 0),
     [isSourceMode, showEffectiveLineNumbers, sourceText],
   );
+  // Under the 400px min-height mirror, soft-wrapping won't resize the mirror container.
+  const sourceSmallDocLayoutKey =
+    showEffectiveLineNumbers && isSourceMode && sourceLineCount <= 20 ? sourceText : "";
 
   useEffect(() => {
     if (!showEffectiveLineNumbers || editorMode !== "source") return;
@@ -2435,7 +2498,13 @@ export function MarkdownEditor({
     return () => {
       window.cancelAnimationFrame(frameId);
     };
-  }, [editorMode, showEffectiveLineNumbers, sourceLineCount, updateLineNumbers]);
+  }, [
+    editorMode,
+    showEffectiveLineNumbers,
+    sourceLineCount,
+    sourceSmallDocLayoutKey,
+    updateLineNumbers,
+  ]);
 
   useEffect(() => {
     if (!showEffectiveLineNumbers) return;
@@ -2944,20 +3013,8 @@ export function MarkdownEditor({
 
   useLayoutEffect(() => {
     if (!isSourceMode) return;
-    const textarea = sourceTextareaRef.current;
-    if (!textarea) return;
-    const targetText = sourceMarkdownRef.current;
-    if (textarea.value === targetText) return;
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    textarea.value = targetText;
-    if (document.activeElement === textarea && start !== null && end !== null) {
-      textarea.setSelectionRange(
-        Math.min(start, targetText.length),
-        Math.min(end, targetText.length),
-      );
-    }
-  }, [isSourceMode, sourceText]);
+    syncSourceTextareaDom(sourceMarkdownRef.current);
+  }, [isSourceMode, sourceText, syncSourceTextareaDom]);
   const wordCount =
     externalWordCount ??
     (isSourceMode ? sourceText.length : (editor?.storage.characterCount?.characters() ?? 0));

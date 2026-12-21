@@ -453,6 +453,16 @@ function getEditorToolbarSnapshotKey(
     editor.isActive("orderedList") ? 1 : 0,
     editor.isActive("taskList") ? 1 : 0,
     isCurrentParagraphIndented ? 1 : 0,
+    showMarkdownTools && editor.can().chain().focus().toggleBold().run() ? 1 : 0,
+    showMarkdownTools && editor.can().chain().focus().toggleItalic().run() ? 1 : 0,
+    showMarkdownTools && editor.can().chain().focus().toggleStrike().run() ? 1 : 0,
+    showMarkdownTools && editor.can().chain().focus().toggleUnderline().run() ? 1 : 0,
+    showMarkdownTools && editor.can().chain().focus().toggleCode().run() ? 1 : 0,
+    showMarkdownTools && editor.can().toggleBlockquote() ? 1 : 0,
+    showMarkdownTools && editor.can().chain().focus().toggleCodeBlock().run() ? 1 : 0,
+    showMarkdownTools && editor.can().chain().focus().toggleBulletList().run() ? 1 : 0,
+    showMarkdownTools && editor.can().chain().focus().toggleOrderedList().run() ? 1 : 0,
+    showMarkdownTools && editor.can().chain().focus().toggleTaskList().run() ? 1 : 0,
   ].join("|");
 }
 

@@ -139,8 +139,14 @@ function tokenizeLineLinearFallback(line: string): HighlightedSourceToken[] {
     }
   }
 
-  // Strictly O(N) forward-only scan without regex backtracking.
+  // Strictly O(N) forward-only scan without regex backtracking or suffix rescanning.
   let plainStart = cursor;
+  let noMoreBacktick = false;
+  let noMoreDoubleStar = false;
+  let noMoreStar = false;
+  let noMoreDoubleTilde = false;
+  let noMoreCloseBracket = false;
+  let noMoreCloseParen = false;
   const flushPlain = (end: number) => {
     if (end > plainStart) {
       pushSimpleToken(out, line.slice(plainStart, end), "text");
@@ -151,7 +157,7 @@ function tokenizeLineLinearFallback(line: string): HighlightedSourceToken[] {
     const ch = line.charCodeAt(cursor);
 
     // Inline code: `...`
-    if (ch === 96 /* ` */) {
+    if (ch === 96 /* ` */ && !noMoreBacktick) {
       const close = line.indexOf("`", cursor + 1);
       if (close > cursor) {
         flushPlain(cursor);
@@ -160,10 +166,16 @@ function tokenizeLineLinearFallback(line: string): HighlightedSourceToken[] {
         plainStart = cursor;
         continue;
       }
+      noMoreBacktick = true;
     }
 
     // Bold: **...**
-    if (ch === 42 /* * */ && cursor + 1 < len && line.charCodeAt(cursor + 1) === 42) {
+    if (
+      ch === 42 /* * */ &&
+      !noMoreDoubleStar &&
+      cursor + 1 < len &&
+      line.charCodeAt(cursor + 1) === 42
+    ) {
       const close = line.indexOf("**", cursor + 2);
       if (close > cursor + 2) {
         flushPlain(cursor);
@@ -172,10 +184,11 @@ function tokenizeLineLinearFallback(line: string): HighlightedSourceToken[] {
         plainStart = cursor;
         continue;
       }
+      if (close === -1) noMoreDoubleStar = true;
     }
 
     // Italic: *...*
-    if (ch === 42 /* * */) {
+    if (ch === 42 /* * */ && !noMoreStar) {
       const close = line.indexOf("*", cursor + 1);
       if (close > cursor + 1) {
         flushPlain(cursor);
@@ -184,10 +197,16 @@ function tokenizeLineLinearFallback(line: string): HighlightedSourceToken[] {
         plainStart = cursor;
         continue;
       }
+      if (close === -1) noMoreStar = true;
     }
 
     // Strikethrough: ~~...~~
-    if (ch === 126 /* ~ */ && cursor + 1 < len && line.charCodeAt(cursor + 1) === 126) {
+    if (
+      ch === 126 /* ~ */ &&
+      !noMoreDoubleTilde &&
+      cursor + 1 < len &&
+      line.charCodeAt(cursor + 1) === 126
+    ) {
       const close = line.indexOf("~~", cursor + 2);
       if (close > cursor + 2) {
         flushPlain(cursor);
@@ -198,10 +217,11 @@ function tokenizeLineLinearFallback(line: string): HighlightedSourceToken[] {
         plainStart = cursor;
         continue;
       }
+      if (close === -1) noMoreDoubleTilde = true;
     }
 
     // Link or footnote: [text](url) or [^label]
-    if (ch === 91 /* [ */) {
+    if (ch === 91 /* [ */ && !noMoreCloseBracket) {
       if (cursor + 1 < len && line.charCodeAt(cursor + 1) === 94 /* ^ */) {
         const closeBracket = line.indexOf("]", cursor + 2);
         if (closeBracket > cursor + 2) {
@@ -211,10 +231,14 @@ function tokenizeLineLinearFallback(line: string): HighlightedSourceToken[] {
           plainStart = cursor;
           continue;
         }
+        if (closeBracket === -1) noMoreCloseBracket = true;
       } else {
         const closeBracket = line.indexOf("]", cursor + 1);
-        if (
+        if (closeBracket === -1) {
+          noMoreCloseBracket = true;
+        } else if (
           closeBracket > cursor &&
+          !noMoreCloseParen &&
           closeBracket + 1 < len &&
           line.charCodeAt(closeBracket + 1) === 40 /* ( */
         ) {
@@ -232,6 +256,7 @@ function tokenizeLineLinearFallback(line: string): HighlightedSourceToken[] {
             plainStart = cursor;
             continue;
           }
+          if (closeParen === -1) noMoreCloseParen = true;
         }
       }
     }
@@ -253,6 +278,25 @@ function isFencedCodeDelimiter(line: string): boolean {
   return (
     (c0 === 96 || c0 === 126) && line.charCodeAt(i + 1) === c0 && line.charCodeAt(i + 2) === c0
   );
+}
+
+function probeMultilineRuleStack(
+  grammar: TextMateGrammar,
+  lineText: string,
+  prevStack: TextMateRuleStack | null,
+): TextMateRuleStack | null {
+  const lastCloseComment = lineText.lastIndexOf("-->");
+  const lastOpenComment = lineText.lastIndexOf("<!--");
+  if (lastCloseComment !== -1 && lastCloseComment > lastOpenComment) {
+    const probe = grammar.tokenizeLine2("-->", prevStack, TEXTMATE_LINE_TIME_LIMIT_MS);
+    return probe.stoppedEarly ? prevStack : probe.ruleStack;
+  }
+  if (lastOpenComment !== -1 && lastOpenComment > lastCloseComment) {
+    const probeText = lastOpenComment === 0 ? "<!--" : "x<!--";
+    const probe = grammar.tokenizeLine2(probeText, prevStack, TEXTMATE_LINE_TIME_LIMIT_MS);
+    return probe.stoppedEarly ? prevStack : probe.ruleStack;
+  }
+  return prevStack;
 }
 
 interface TextMateRuleStack {
@@ -426,16 +470,20 @@ function updateThemeCacheIncremental(
       lineText.length > MAX_TEXTMATE_LINE_LENGTH && !isFencedCodeDelimiter(lineText);
 
     if (shouldBypassTextMate) {
+      const nextStack = probeMultilineRuleStack(grammar, lineText, ruleStack);
       nextRawTokens[lineIdx] = null;
-      nextStacks[lineIdx] = ruleStack;
+      nextStacks[lineIdx] = nextStack;
       nextFallbackFlags[lineIdx] = true;
+      ruleStack = nextStack;
       lineIdx += 1;
     } else {
       const result = grammar.tokenizeLine2(lineText, ruleStack, TEXTMATE_LINE_TIME_LIMIT_MS);
       if (result.stoppedEarly) {
+        const nextStack = probeMultilineRuleStack(grammar, lineText, ruleStack);
         nextRawTokens[lineIdx] = null;
-        nextStacks[lineIdx] = ruleStack;
+        nextStacks[lineIdx] = nextStack;
         nextFallbackFlags[lineIdx] = true;
+        ruleStack = nextStack;
       } else {
         nextRawTokens[lineIdx] = result.tokens;
         nextStacks[lineIdx] = result.ruleStack;

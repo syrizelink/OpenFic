@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import type React from "react";
+import { useTranslation } from "react-i18next";
 
 import { toast } from "@/components";
 import { pluginsQueryOptions } from "@/features/plugins/api";
@@ -90,6 +91,7 @@ export function useAgentSidebar({
   historyStatusHost,
   scrollToBottomFnRef,
 }: AgentSidebarProps) {
+  const { i18n: i18nInstance } = useTranslation();
   const { data: plugins, isError: isPluginQueryError } = useQuery(pluginsQueryOptions);
   const {
     messages: agentMessages,
@@ -262,7 +264,9 @@ export function useAgentSidebar({
   );
   const specialPanels = useMemo(
     () => [...getAgentSpecialPanels(agentMessages), ...projectedSpecialPanels],
-    [agentMessages, projectedSpecialPanels],
+    // getAgentSpecialPanels translates summaries via i18n.t at projection time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [agentMessages, i18nInstance.language, projectedSpecialPanels],
   );
   const hasProjectedApprovalPanels = projectedSpecialPanels.some(
     (panel) => panel.kind === "approval",

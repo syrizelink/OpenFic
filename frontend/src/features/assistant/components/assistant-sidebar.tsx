@@ -1601,14 +1601,14 @@ export const AssistantSidebar = forwardRef<AssistantSidebarHandle, AssistantSide
 
     const handleSend = useCallback(
       (messageOverride?: string) => {
-        if (!(messageOverride ?? inputValueRef.current).trim() && pendingAttachments.length === 0)
-          return;
+        const snapshotMessage = messageOverride ?? inputValueRef.current;
+        if (!snapshotMessage.trim() && pendingAttachments.length === 0) return;
         if (!hasIncompleteContextSummaries) {
-          performSend(messageOverride);
+          performSend(snapshotMessage);
           return;
         }
 
-        pendingSendActionRef.current = () => performSend(messageOverride);
+        pendingSendActionRef.current = () => performSend(snapshotMessage);
         setSummaryWarningOpen(true);
       },
       [hasIncompleteContextSummaries, pendingAttachments.length, performSend],
