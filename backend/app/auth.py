@@ -93,10 +93,20 @@ class AuthMiddleware:
             await self._reject_websocket(scope, send)
             return
 
+        headers = {"WWW-Authenticate": "Cookie"}
+        origin = Headers(scope=scope).get("origin")
+        if origin:
+            headers.update(
+                {
+                    "Access-Control-Allow-Origin": origin,
+                    "Access-Control-Allow-Credentials": "true",
+                    "Vary": "Origin",
+                }
+            )
         response = JSONResponse(
             {"detail": "Authentication required"},
             status_code=401,
-            headers={"WWW-Authenticate": "Cookie"},
+            headers=headers,
         )
         await response(scope, receive, send)
 
