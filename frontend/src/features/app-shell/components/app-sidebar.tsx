@@ -111,6 +111,7 @@ export const AppSidebar = memo(function AppSidebar({
   useEffect(() => {
     if (isMobile || !isExpanded) return;
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       if (event.key === "Escape") {
         restoreFocusOnCollapseRef.current = true;
         setIsExpanded(false);

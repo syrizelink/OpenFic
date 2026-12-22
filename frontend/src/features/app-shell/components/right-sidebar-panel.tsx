@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { Panel, Separator, usePanelRef } from "react-resizable-panels";
 
 import { useAppShell, useAssistantSidebarOpen } from "./app-shell-context";
@@ -31,7 +31,6 @@ export function RightSidebarPanel({ id, children }: RightSidebarPanelProps) {
   const closedByDragRef = useRef(false);
   const isPointerDraggingRef = useRef(false);
   const pointerCleanupRef = useRef<(() => void) | null>(null);
-  const [isDragClosing, setIsDragClosing] = useState(false);
 
   useEffect(
     () => () => {
@@ -48,6 +47,15 @@ export function RightSidebarPanel({ id, children }: RightSidebarPanelProps) {
       isPointerDraggingRef.current = false;
       pointerCleanupRef.current?.();
       pointerCleanupRef.current = null;
+      const panel = panelRef.current;
+      if (!panel || !isAssistantSidebarOpenRef.current) return;
+      const size = panel.getSize();
+      if (panel.isCollapsed() || size.inPixels <= COLLAPSED_WIDTH + 1) {
+        closedByDragRef.current = true;
+        closeAssistantSidebar();
+      } else {
+        expandedWidthRef.current = size.inPixels;
+      }
     };
     window.addEventListener("pointerup", endPointerDrag, { once: true });
     window.addEventListener("pointercancel", endPointerDrag, { once: true });
@@ -55,24 +63,7 @@ export function RightSidebarPanel({ id, children }: RightSidebarPanelProps) {
       window.removeEventListener("pointerup", endPointerDrag);
       window.removeEventListener("pointercancel", endPointerDrag);
     };
-  }, []);
-
-  useEffect(() => {
-    if (!isDragClosing) return;
-    const finishDragClose = () => {
-      setIsDragClosing(false);
-      const panel = panelRef.current;
-      if (!isAssistantSidebarOpenRef.current && panel && !panel.isCollapsed()) {
-        panel.collapse();
-      }
-    };
-    window.addEventListener("pointerup", finishDragClose, { once: true });
-    window.addEventListener("pointercancel", finishDragClose, { once: true });
-    return () => {
-      window.removeEventListener("pointerup", finishDragClose);
-      window.removeEventListener("pointercancel", finishDragClose);
-    };
-  }, [isDragClosing, panelRef]);
+  }, [closeAssistantSidebar, panelRef]);
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -201,13 +192,11 @@ export function RightSidebarPanel({ id, children }: RightSidebarPanelProps) {
     };
   }, [getAssistantSidebarElement, isAssistantSidebarOpen, panelRef]);
 
-  const isDisabled = !isAssistantSidebarOpen && !isDragClosing;
-
   return (
     <>
       <Separator
         className="resize-handle right-sidebar-separator"
-        disabled={isDisabled}
+        disabled={!isAssistantSidebarOpen}
         onPointerDown={handleSeparatorPointerDown}
       />
       <Panel
@@ -220,7 +209,7 @@ export function RightSidebarPanel({ id, children }: RightSidebarPanelProps) {
         minSize={300}
         maxSize={600}
         groupResizeBehavior="preserve-pixel-size"
-        disabled={isDisabled}
+        disabled={!isAssistantSidebarOpen}
         collapsible
         collapsedSize={COLLAPSED_WIDTH}
         onResize={(size, _id, previous) => {
@@ -230,12 +219,14 @@ export function RightSidebarPanel({ id, children }: RightSidebarPanelProps) {
             }
             return;
           }
-          if (size.inPixels > COLLAPSED_WIDTH + 1) expandedWidthRef.current = size.inPixels;
-          else if (previous && previous.inPixels > COLLAPSED_WIDTH + 1) {
+          if (size.inPixels > COLLAPSED_WIDTH + 1) {
+            expandedWidthRef.current = size.inPixels;
+          } else if (
+            !isPointerDraggingRef.current &&
+            previous &&
+            previous.inPixels > COLLAPSED_WIDTH + 1
+          ) {
             closedByDragRef.current = true;
-            if (isPointerDraggingRef.current) {
-              setIsDragClosing(true);
-            }
             closeAssistantSidebar();
           }
         }}
