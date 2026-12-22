@@ -64,16 +64,13 @@ function RecentProjectNavItem({
       data-active={isActive ? "true" : "false"}
       data-expanded={isExpanded ? "true" : "false"}
     >
-      {isExpanded ? (
-        link
-      ) : (
-        <Tooltip
-          content={project.title}
-          side="right"
-        >
-          {link}
-        </Tooltip>
-      )}
+      <Tooltip
+        content={project.title}
+        side="right"
+        open={isExpanded ? false : undefined}
+      >
+        {link}
+      </Tooltip>
       <button
         type="button"
         className="app-sidebar-recent-project__close"

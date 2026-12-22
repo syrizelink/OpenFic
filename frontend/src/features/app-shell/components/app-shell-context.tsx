@@ -14,6 +14,7 @@ interface AppShellContextValue {
   openSettings: (route?: SettingsDialogRoute) => void;
   closeSettings: () => void;
   appendToAssistant: (markup: string) => void;
+  getIsAssistantSidebarOpen: () => boolean;
   openAssistantSidebar: () => void;
   closeAssistantSidebar: () => void;
   registerAssistantSidebarHost: (registration: AssistantSidebarHostRegistration) => void;

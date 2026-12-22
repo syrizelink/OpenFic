@@ -6,14 +6,11 @@ import type { KeyboardEvent, PointerEvent } from "react";
 import "./sidebar-brand.css";
 
 import {
-  SIDEBAR_EXPANDED_WIDTH,
   SIDEBAR_ICON_ACTIVE_COLOR,
   SIDEBAR_ICON_SIZE,
   SIDEBAR_ITEM_HEIGHT,
   sidebarActionButtonStyle,
 } from "./app-sidebar.constants";
-
-const MotionFlex = motion.create(Flex);
 
 interface SidebarBrandProps {
   isExpanded: boolean;
@@ -54,8 +51,10 @@ export function SidebarBrand({
       gap="0"
       style={{ height: SIDEBAR_ITEM_HEIGHT, flexShrink: 0 }}
     >
-      <MotionFlex
-        align="center"
+      <div
+        className="sidebar-brand-button"
+        data-expanded={isExpanded ? "true" : "false"}
+        data-hovered={!isExpanded && isHovered ? "true" : undefined}
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}
         onPointerMove={onPointerMove}
@@ -69,23 +68,6 @@ export function SidebarBrand({
             handleActivate();
           }
         }}
-        animate={{
-          width: isExpanded ? SIDEBAR_EXPANDED_WIDTH - 72 : SIDEBAR_ITEM_HEIGHT,
-        }}
-        style={{
-          minWidth: SIDEBAR_ITEM_HEIGHT,
-          height: SIDEBAR_ITEM_HEIGHT,
-          width: isExpanded ? SIDEBAR_EXPANDED_WIDTH - 72 : SIDEBAR_ITEM_HEIGHT,
-          cursor: "pointer",
-          borderRadius: "8px",
-          backgroundColor:
-            !isExpanded && isHovered ? "var(--theme-hover-background)" : "transparent",
-          justifyContent: "flex-start",
-          overflow: "hidden",
-          position: "relative",
-        }}
-        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-        whileTap={{ scale: 0.97 }}
       >
         <div className="sidebar-brand-collapsed">
           <AnimatePresence
@@ -125,19 +107,17 @@ export function SidebarBrand({
           </AnimatePresence>
         </div>
 
-        <motion.div
+        <div
           className="sidebar-brand-wordmark-wrapper"
-          initial={false}
-          animate={{ opacity: isExpanded ? 1 : 0 }}
-          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          data-expanded={isExpanded ? "true" : "false"}
           aria-hidden={!isExpanded}
         >
           <span
             className="sidebar-brand-wordmark"
             aria-hidden="true"
           />
-        </motion.div>
-      </MotionFlex>
+        </div>
+      </div>
 
       {isExpanded && (
         <Box

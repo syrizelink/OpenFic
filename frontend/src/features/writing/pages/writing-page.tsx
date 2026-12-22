@@ -18,7 +18,6 @@ import { EditorSidebarPanelContent } from "@/components/editor-sidebar-panel-con
 import "./writing-page.css";
 
 import { AssistantSidebarHost, MobileAppSidebarTrigger, useAppShell } from "@/features/app-shell";
-import { useAssistantSidebarOpen } from "@/features/app-shell/components/app-shell-context";
 import { RightSidebarPanel } from "@/features/app-shell/components/right-sidebar-panel";
 import type { AssistantSidebarState, ResolvedToolJumpTarget } from "@/features/assistant";
 import { registerPluginTabHost, type PluginTabInfo } from "@/features/plugins/plugin-tabs-host";
@@ -65,9 +64,13 @@ export function WritingPage() {
   const queryClient = useQueryClient();
   const editorSidebarControls = useEditorSidebarControls();
   const { projectId } = useParams<{ projectId: string }>();
-  const { appendToAssistant, closeAssistantSidebar, isMobile, openAssistantSidebar } =
-    useAppShell();
-  const isAssistantSidebarOpen = useAssistantSidebarOpen();
+  const {
+    appendToAssistant,
+    closeAssistantSidebar,
+    getIsAssistantSidebarOpen,
+    isMobile,
+    openAssistantSidebar,
+  } = useAppShell();
 
   const {
     setCurrentChapter,
@@ -603,7 +606,7 @@ export function WritingPage() {
     (markup: string) => {
       if (!markup.trim()) return;
 
-      if (isMobile && !isAssistantSidebarOpen) {
+      if (isMobile && !getIsAssistantSidebarOpen()) {
         openAssistantSidebar();
         window.requestAnimationFrame(() => {
           appendToAssistant(markup);
@@ -613,7 +616,7 @@ export function WritingPage() {
 
       appendToAssistant(markup);
     },
-    [appendToAssistant, isAssistantSidebarOpen, isMobile, openAssistantSidebar],
+    [appendToAssistant, getIsAssistantSidebarOpen, isMobile, openAssistantSidebar],
   );
 
   const handleEditorScrollRequestHandled = useCallback((seq: number) => {
@@ -759,7 +762,6 @@ export function WritingPage() {
               maxSize={400}
               groupResizeBehavior="preserve-pixel-size"
               panelRef={editorSidebarControls.panelRef}
-              data-sidebar-transitioning={editorSidebarControls.isLeftTransitioning || undefined}
               collapsible
               collapsedSize={0}
               onResize={editorSidebarControls.onLeftResize}

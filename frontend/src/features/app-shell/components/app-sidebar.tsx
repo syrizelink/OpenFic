@@ -1,9 +1,18 @@
-import { Box, Flex } from "@radix-ui/themes";
+import { Flex } from "@radix-ui/themes";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { ChartNoAxesCombined, Globe, LibraryBig, UserRound, Workflow } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams } from "react-router";
 
@@ -31,16 +40,19 @@ import { SidebarBrand } from "./sidebar-brand";
 import { SidebarDivider } from "./sidebar-nav";
 import { SidebarNavigation } from "./sidebar-navigation";
 
-const MotionBox = motion.create(Box);
-const MotionFlex = motion.create(Flex);
-
 interface AppSidebarProps {
   appearance: "light" | "dark";
   themeMode: ThemeMode;
   onToggleTheme: () => void;
+  onSidebarWidthChange: (width: number) => void;
 }
 
-export function AppSidebar({ appearance, themeMode, onToggleTheme }: AppSidebarProps) {
+export const AppSidebar = memo(function AppSidebar({
+  appearance,
+  themeMode,
+  onToggleTheme,
+  onSidebarWidthChange,
+}: AppSidebarProps) {
   const { t, i18n } = useTranslation();
   const location = useLocation();
   const navigate = useNavigate();
@@ -73,12 +85,9 @@ export function AppSidebar({ appearance, themeMode, onToggleTheme }: AppSidebarP
       ? SIDEBAR_EXPANDED_WIDTH
       : SIDEBAR_COLLAPSED_WIDTH;
 
-  useEffect(() => {
-    document.documentElement.style.setProperty(
-      "--app-sidebar-width",
-      `${isMobile ? 0 : sidebarWidth}px`,
-    );
-  }, [isMobile, sidebarWidth]);
+  useLayoutEffect(() => {
+    onSidebarWidthChange(isMobile ? 0 : sidebarWidth);
+  }, [isMobile, onSidebarWidthChange, sidebarWidth]);
 
   useEffect(() => {
     if (isMobile && isSidebarOpen && prevPathnameRef.current !== location.pathname) {
@@ -295,100 +304,71 @@ export function AppSidebar({ appearance, themeMode, onToggleTheme }: AppSidebarP
         )}
       </AnimatePresence>
 
-      <AnimatePresence initial={false}>
-        <MotionBox
-          {...mobileSidebarSwipeHandlers}
-          className={isMobile ? "mobile-sidebar-sheet" : undefined}
-          data-open={isMobile ? String(isSidebarOpen) : undefined}
-          position="fixed"
-          top="0"
-          left="0"
-          bottom="var(--app-status-bar-height)"
-          initial={false}
-          animate={!isMobile ? { width: sidebarWidth } : undefined}
-          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-          style={{
-            width: isMobile ? SIDEBAR_EXPANDED_WIDTH : undefined,
-            borderRight: "1px solid var(--gray-a5)",
-            background: "color-mix(in srgb, var(--color-background) 92%, transparent)",
-            backdropFilter: "blur(12px)",
-            zIndex: 100,
-            overflow: "hidden",
-            boxShadow: isMobile && isSidebarOpen ? "var(--shadow-5)" : undefined,
-            clipPath: isMobile ? "inset(0 -64px 0 0)" : undefined,
-          }}
+      <div
+        {...mobileSidebarSwipeHandlers}
+        className={isMobile ? "app-sidebar mobile-sidebar-sheet" : "app-sidebar"}
+        data-mobile={isMobile ? "true" : "false"}
+        data-open={isMobile ? String(isSidebarOpen) : undefined}
+      >
+        <Flex
+          direction="column"
+          height="100%"
+          p="3"
         >
-          <Flex
-            direction="column"
-            height="100%"
-            p="3"
-          >
-            <SidebarBrand
-              isExpanded={isMobile || isExpanded}
-              isHovered={isLogoHovered}
-              expandLabel={t("topbar.expand")}
-              projectsLabel={t("topbar.projects")}
-              collapseLabel={t("topbar.collapse")}
-              onToggleExpanded={toggleExpanded}
-              onNavigateHome={navigateToProjects}
-              onPointerEnter={handleLogoPointerEnter}
-              onPointerLeave={handleLogoPointerLeave}
-              onPointerMove={handleLogoPointerMove}
-            />
+          <SidebarBrand
+            isExpanded={isMobile || isExpanded}
+            isHovered={isLogoHovered}
+            expandLabel={t("topbar.expand")}
+            projectsLabel={t("topbar.projects")}
+            collapseLabel={t("topbar.collapse")}
+            onToggleExpanded={toggleExpanded}
+            onNavigateHome={navigateToProjects}
+            onPointerEnter={handleLogoPointerEnter}
+            onPointerLeave={handleLogoPointerLeave}
+            onPointerMove={handleLogoPointerMove}
+          />
 
-            <SidebarDivider isExpanded={isMobile || isExpanded} />
+          <SidebarDivider isExpanded={isMobile || isExpanded} />
 
-            <SidebarNavigation
-              items={navItems}
-              isExpanded={isMobile || isExpanded}
-              recentProjects={{
-                projects: recentProjects,
-                currentProjectId: projectId,
-                ariaLabel: t("topbar.recentProjects"),
-                closeLabel: t("common.close"),
-                onRemove: handleRemoveRecentProject,
-              }}
-              onNavigate={closeSidebar}
-            />
+          <SidebarNavigation
+            items={navItems}
+            isExpanded={isMobile || isExpanded}
+            recentProjects={{
+              projects: recentProjects,
+              currentProjectId: projectId,
+              ariaLabel: t("topbar.recentProjects"),
+              closeLabel: t("common.close"),
+              onRemove: handleRemoveRecentProject,
+            }}
+            onNavigate={closeSidebar}
+          />
 
-            <MotionFlex
-              layout
-              flexShrink="0"
-              direction={isMobile || isExpanded ? "row" : "column"}
-              align="center"
-              justify={isMobile || isExpanded ? "end" : "center"}
-              gap="1"
-              width="100%"
-              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-            >
-              <SidebarActions
-                appearance={appearance}
-                themeMode={themeMode}
-                isExpanded={isMobile || isExpanded}
-                shouldAnimateTheme={shouldAnimateTheme}
-                languageLabel={t("topbar.language")}
-                settingsLabel={t("topbar.settings")}
-                toggleThemeLabel={t("topbar.toggleTheme")}
-                themeTooltip={
-                  themeMode === "system"
-                    ? t("topbar.toggleLightMode")
-                    : themeMode === "light"
-                      ? t("topbar.toggleDarkMode")
-                      : t("topbar.toggleSystemMode")
-                }
-                languages={supportedLanguages.map((lang) => ({
-                  code: lang.code,
-                  name: lang.name,
-                }))}
-                currentLanguage={i18n.language}
-                onLanguageChange={handleLanguageChange}
-                onToggleTheme={handleThemeToggle}
-                onOpenSettings={handleOpenSettings}
-              />
-            </MotionFlex>
-          </Flex>
-        </MotionBox>
-      </AnimatePresence>
+          <SidebarActions
+            appearance={appearance}
+            themeMode={themeMode}
+            isExpanded={isMobile || isExpanded}
+            shouldAnimateTheme={shouldAnimateTheme}
+            languageLabel={t("topbar.language")}
+            settingsLabel={t("topbar.settings")}
+            toggleThemeLabel={t("topbar.toggleTheme")}
+            themeTooltip={
+              themeMode === "system"
+                ? t("topbar.toggleLightMode")
+                : themeMode === "light"
+                  ? t("topbar.toggleDarkMode")
+                  : t("topbar.toggleSystemMode")
+            }
+            languages={supportedLanguages.map((lang) => ({
+              code: lang.code,
+              name: lang.name,
+            }))}
+            currentLanguage={i18n.language}
+            onLanguageChange={handleLanguageChange}
+            onToggleTheme={handleThemeToggle}
+            onOpenSettings={handleOpenSettings}
+          />
+        </Flex>
+      </div>
     </>
   );
-}
+});

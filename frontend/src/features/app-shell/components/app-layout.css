@@ -1,10 +1,17 @@
 .app-layout-root {
   --app-status-bar-height: 22px;
+  --app-sidebar-width: 64px;
 
   display: flex;
   flex-direction: column;
   height: 100dvh;
   overflow: hidden;
+}
+
+@media (max-width: 767px) {
+  .app-layout-root {
+    --app-sidebar-width: 0px;
+  }
 }
 
 .app-layout-body {

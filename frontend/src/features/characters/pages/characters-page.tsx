@@ -617,7 +617,6 @@ export function CharactersPage() {
             maxSize={400}
             groupResizeBehavior="preserve-pixel-size"
             panelRef={editorSidebarControls.panelRef}
-            data-sidebar-transitioning={editorSidebarControls.isLeftTransitioning || undefined}
             collapsible
             collapsedSize={0}
             onResize={editorSidebarControls.onLeftResize}

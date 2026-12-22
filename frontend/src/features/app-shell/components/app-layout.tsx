@@ -62,12 +62,16 @@ export function AppLayout({
     }
     return window.innerWidth >= 768;
   });
+  const layoutRootRef = useRef<HTMLDivElement | null>(null);
   const assistantSidebarRef = useRef<AssistantSidebarHandle | null>(null);
   const assistantSidebarContainerRef = useRef<HTMLDivElement | null>(null);
   const assistantSidebarProjectIdRef = useRef<string | null>(null);
   const isAssistantSidebarOpenRef = useRef(isAssistantSidebarOpen);
   isAssistantSidebarOpenRef.current = isAssistantSidebarOpen;
   const getIsAssistantSidebarOpen = useCallback(() => isAssistantSidebarOpenRef.current, []);
+  const handleSidebarWidthChange = useCallback((width: number) => {
+    layoutRootRef.current?.style.setProperty("--app-sidebar-width", `${width}px`);
+  }, []);
 
   useEffect(() => {
     try {
@@ -178,6 +182,7 @@ export function AppLayout({
       },
       closeSettings: () => setIsSettingsOpen(false),
       appendToAssistant,
+      getIsAssistantSidebarOpen,
       openAssistantSidebar,
       closeAssistantSidebar,
       registerAssistantSidebarHost,
@@ -187,6 +192,7 @@ export function AppLayout({
       appendToAssistant,
       closeAssistantSidebar,
       clearAssistantSidebarHost,
+      getIsAssistantSidebarOpen,
       isMobile,
       isSettingsOpen,
       isSidebarOpen,
@@ -202,12 +208,16 @@ export function AppLayout({
       <AssistantSidebarVisibilityContext.Provider value={isAssistantSidebarOpen}>
         <PluginRuntime />
         <PluginOverlays />
-        <div className="app-layout-root">
+        <div
+          ref={layoutRootRef}
+          className="app-layout-root"
+        >
           <div className="app-layout-body">
             <AppSidebar
               appearance={appearance}
               themeMode={themeMode}
               onToggleTheme={onToggleTheme}
+              onSidebarWidthChange={handleSidebarWidthChange}
             />
 
             <div className="app-layout-content">
