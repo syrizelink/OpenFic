@@ -667,7 +667,9 @@ export interface UIActionResult {
   effects: { method: "editor.read" | "editor.insert" | "editor.replaceSelection" | "editor.setContent" |
     "editor.setSelection" | "editor.focus" | "editor.save" | "editor.undo" | "editor.redo" | "selection.read" |
     "ui.navigate" | "ui.openExternal" | "ui.toast" | "ui.confirm" | "ui.copy" | "ui.download" |
-    "ui.invalidate" | "ui.context" | "ui.tools" | "ui.close" | "ui.openOverlay" | "ui.closeOverlay" | "assistant.fill" | "assistant.quote"; params?: Record<string, Json>; discardResult?: boolean }[];
+    "ui.invalidate" | "ui.context" | "ui.tools" | "ui.close" | "ui.openOverlay" | "ui.closeOverlay" |
+    "tabs.list" | "tabs.open" | "tabs.activate" | "tabs.close" | "tabs.closeOthers" | "tabs.closeAll" |
+    "tabs.reorder" | "tabs.setLocked" | "assistant.fill" | "assistant.quote"; params?: Record<string, Json>; discardResult?: boolean }[];
   next?: string;
 }
 `;

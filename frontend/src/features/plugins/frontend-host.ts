@@ -3,6 +3,7 @@ import { apiClient } from "@/lib/api-client";
 import type { EditorSelectionRange } from "@/lib/editor-selection-range";
 import type { MarkdownEditorMode } from "@/stores";
 
+import { handlePluginTabCall, type PluginTabScope } from "./plugin-tabs-host";
 import type { SelectionSnapshot } from "./selection";
 
 export interface EditorSnapshot {
@@ -152,6 +153,17 @@ export async function frontendCall(
     if (method !== "editor.setMode" && activeEditor.read().locked)
       throw new Error("Editor is locked by an Agent");
     return activeEditor.run(method.slice(7), params);
+  }
+  if (method.startsWith("tabs.")) {
+    const rawProjectId = overlayContext.projectId;
+    const expectedProjectId =
+      typeof rawProjectId === "string" && rawProjectId.length > 0
+        ? rawProjectId
+        : rawProjectId === null && overlayContext.enforceNullProject === true
+          ? null
+          : undefined;
+    const tabScope = overlayContext.tabScope as PluginTabScope | undefined;
+    return handlePluginTabCall(method, params, expectedProjectId, tabScope);
   }
   if (method === "ui.navigate") {
     const path = String(params.path);

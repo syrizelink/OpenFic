@@ -11,6 +11,7 @@ import { pluginError, pluginsQueryOptions } from "./api";
 import { runUIEffects } from "./declarative-effects";
 import { frontendCall } from "./frontend-host";
 import { PluginIcon } from "./plugin-icon";
+import { currentPluginTabScope } from "./plugin-tabs-host";
 
 export interface PluginMenuTarget {
   kind:
@@ -49,8 +50,10 @@ export function usePluginMenuItems(target: PluginMenuTarget | null): ContextMenu
               }
             : {}),
           onClick: (anchor) => {
+            const tabScope = currentPluginTabScope();
             const context = {
               projectId: target.projectId,
+              ...(target.projectId === null ? { enforceNullProject: true } : {}),
               pluginId: plugin.id,
               language: i18n.language,
               settings: plugin.configuration,
@@ -80,7 +83,7 @@ export function usePluginMenuItems(target: PluginMenuTarget | null): ContextMenu
                       plugin.id,
                       undefined,
                       undefined,
-                      context,
+                      { ...context, tabScope },
                     ),
                   (id, values) => send(id, values, "change"),
                   () => true,

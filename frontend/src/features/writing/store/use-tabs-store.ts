@@ -21,15 +21,29 @@ interface TabsState {
 
 interface TabsActions {
   setCurrentProject: (projectId: string) => Promise<void>;
-  openTab: (refId: string, title: string, type?: "chapter" | "note") => void;
-  openSingleTab: (refId: string, title: string, type?: "chapter" | "note") => void;
+  openTab: (
+    refId: string,
+    title: string,
+    type?: "chapter" | "note",
+    options?: { activate?: boolean; customTitle?: boolean },
+  ) => void;
+  openSingleTab: (
+    refId: string,
+    title: string,
+    type?: "chapter" | "note",
+    options?: { customTitle?: boolean },
+  ) => void;
   replaceActiveChapterTab: (chapterId: string, title: string, scrollTop: number) => boolean;
   closeTab: (tabId: string) => void;
   closeOtherTabs: (tabId: string) => void;
   closeAllTabs: () => void;
   setActiveTab: (tabId: string | null) => void;
   toggleLock: (tabId: string) => void;
-  updateTabTitle: (tabId: string, title: string) => void;
+  updateTabTitle: (
+    tabId: string,
+    title: string,
+    options?: { preserveCustomTitle?: boolean },
+  ) => void;
   updateTabScrollPosition: (tabId: string, scrollTop: number) => void;
   syncTabsWithChapters: (chapters: { id: string; title: string }[]) => void;
   syncTabs: (items: { id: string; title: string }[], type: "chapter" | "note") => void;
@@ -61,6 +75,7 @@ function toRecord(tab: EditorTab): EditorTabRecord {
     title: tab.title,
     isLocked: tab.isLocked,
     scrollTop: tab.scrollTop,
+    ...(tab.customTitle ? { customTitle: true } : {}),
   };
 }
 
@@ -75,6 +90,7 @@ function fromRecord(record: EditorTabRecord): EditorTab {
     title: record.title,
     isLocked: record.isLocked,
     scrollTop,
+    ...(record.customTitle ? { customTitle: true } : {}),
   };
 }
 
@@ -108,6 +124,7 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
     }
 
     const saved = await getProjectTabs(projectId);
+    if (get().currentProjectId !== projectId) return;
     if (saved) {
       const tabs = saved.tabs.map(fromRecord).filter((tab) => tab.refId !== null);
       const activeTabId = tabs.some((tab) => tab.id === saved.activeTabId)
@@ -132,20 +149,30 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
     }
   },
 
-  openTab: (refId, title, type = "chapter") => {
-    const { tabs, currentProjectId } = get();
+  openTab: (refId, title, type = "chapter", options) => {
+    const { tabs, activeTabId, currentProjectId } = get();
+    const shouldActivate = options?.activate !== false;
+    const isCustomTitle = options?.customTitle === true;
 
     const existingTab = tabs.find((t) => t.refId === refId && t.type === type);
     if (existingTab) {
-      set({ activeTabId: existingTab.id });
-      persistTabs(currentProjectId, tabs, existingTab.id);
+      const nextTabs = isCustomTitle
+        ? tabs.map((t) => (t.id === existingTab.id ? { ...t, title, customTitle: true } : t))
+        : tabs;
+      const nextActiveId = shouldActivate ? existingTab.id : activeTabId;
+      if (isCustomTitle || shouldActivate) {
+        set({ tabs: nextTabs, activeTabId: nextActiveId });
+        persistTabs(currentProjectId, nextTabs, nextActiveId);
+      }
       return;
     }
 
     let newTabs = [...tabs];
 
     if (tabs.length >= MAX_TABS) {
-      const unlockIndex = tabs.findIndex((t) => !t.isLocked);
+      const unlockIndex = tabs.findIndex(
+        (t) => !t.isLocked && (shouldActivate || t.id !== activeTabId),
+      );
       if (unlockIndex === -1) {
         return;
       }
@@ -160,17 +187,19 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
       title,
       isLocked: false,
       scrollTop: 0,
+      ...(isCustomTitle ? { customTitle: true } : {}),
     };
     newTabs.push(newTab);
+    const nextActiveId = shouldActivate ? newTab.id : activeTabId;
 
     set({
       tabs: newTabs,
-      activeTabId: newTab.id,
+      activeTabId: nextActiveId,
     });
-    persistTabs(currentProjectId, newTabs, newTab.id);
+    persistTabs(currentProjectId, newTabs, nextActiveId);
   },
 
-  openSingleTab: (refId, title, type = "chapter") => {
+  openSingleTab: (refId, title, type = "chapter", options) => {
     const { currentProjectId } = get();
     const newTab: EditorTab = {
       id: `${type}:${refId}`,
@@ -179,6 +208,7 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
       title,
       isLocked: false,
       scrollTop: 0,
+      ...(options?.customTitle ? { customTitle: true } : {}),
     };
 
     set({
@@ -197,7 +227,9 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
     const existingTab = tabs.find((t) => t.id === targetTabId);
     if (existingTab) {
       const newTabs = tabs.map((t) =>
-        t.id === targetTabId ? { ...t, title, scrollTop: nextScrollTop } : t,
+        t.id === targetTabId
+          ? { ...t, title: t.customTitle ? t.title : title, scrollTop: nextScrollTop }
+          : t,
       );
       set({ tabs: newTabs, activeTabId: targetTabId });
       persistTabs(currentProjectId, newTabs, targetTabId);
@@ -302,9 +334,15 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
     persistTabs(currentProjectId, newTabs, activeTabId);
   },
 
-  updateTabTitle: (tabId, title) => {
+  updateTabTitle: (tabId, title, options) => {
     const { tabs, activeTabId, currentProjectId } = get();
-    const newTabs = tabs.map((t) => (t.id === tabId ? { ...t, title } : t));
+    const newTabs = tabs.map((t) => {
+      if (t.id !== tabId) return t;
+      if (options?.preserveCustomTitle && t.customTitle) return t;
+      const nextTab = { ...t, title };
+      delete nextTab.customTitle;
+      return nextTab;
+    });
     set({ tabs: newTabs });
     persistTabs(currentProjectId, newTabs, activeTabId);
   },
@@ -337,7 +375,7 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
 
       const latestTitle = titleMap.get(tab.refId);
       if (latestTitle === undefined) return [];
-      if (tab.title === latestTitle) return [tab];
+      if (tab.customTitle || tab.title === latestTitle) return [tab];
 
       return [{ ...tab, title: latestTitle }];
     });

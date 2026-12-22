@@ -65,6 +65,9 @@ export function AppLayout({
   const assistantSidebarRef = useRef<AssistantSidebarHandle | null>(null);
   const assistantSidebarContainerRef = useRef<HTMLDivElement | null>(null);
   const assistantSidebarProjectIdRef = useRef<string | null>(null);
+  const isAssistantSidebarOpenRef = useRef(isAssistantSidebarOpen);
+  isAssistantSidebarOpenRef.current = isAssistantSidebarOpen;
+  const getIsAssistantSidebarOpen = useCallback(() => isAssistantSidebarOpenRef.current, []);
 
   useEffect(() => {
     try {
@@ -224,6 +227,8 @@ export function AppLayout({
                   key={assistantSidebarHost.projectId}
                   ref={assistantSidebarRef}
                   projectId={assistantSidebarHost.projectId}
+                  isActive={isAssistantSidebarVisible}
+                  getIsOpen={getIsAssistantSidebarOpen}
                   onStateChange={
                     assistantSidebarHost.isActive ? assistantSidebarHost.onStateChange : undefined
                   }

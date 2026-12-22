@@ -13,6 +13,7 @@ import { pluginError, pluginsQueryOptions, type InstalledPlugin, type PluginView
 import { runUIEffects } from "./declarative-effects";
 import { frontendCall } from "./frontend-host";
 import { PluginIcon } from "./plugin-icon";
+import { currentPluginTabScope } from "./plugin-tabs-host";
 import { readSelection, type SelectionSnapshot } from "./selection";
 
 interface SelectionMenuState {
@@ -210,8 +211,11 @@ export function SelectionMenu() {
       selection: SelectionSnapshot,
       anchor: { x: number; y: number; width: number; height: number },
     ) => {
+      const tabScope = currentPluginTabScope();
+      const projectId = selection.source.projectId ?? selection.target?.projectId ?? null;
       const context = {
-        projectId: selection.source.projectId ?? selection.target?.projectId ?? null,
+        projectId,
+        ...(projectId === null ? { enforceNullProject: true } : {}),
         pluginId: plugin.id,
         language: i18n.language,
         settings: plugin.configuration,
@@ -241,7 +245,7 @@ export function SelectionMenu() {
               plugin.id,
               undefined,
               selection,
-              context,
+              { ...context, tabScope },
             ),
           (id, values) => send(id, values, "change"),
           () => true,

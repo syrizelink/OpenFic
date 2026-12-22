@@ -2329,7 +2329,9 @@ export interface UIActionResult {
   effects: { method: "editor.read" | "editor.insert" | "editor.replaceSelection" | "editor.setContent" |
     "editor.setSelection" | "editor.focus" | "editor.save" | "editor.undo" | "editor.redo" | "selection.read" |
     "ui.navigate" | "ui.openExternal" | "ui.toast" | "ui.confirm" | "ui.copy" | "ui.download" |
-    "ui.invalidate" | "ui.context" | "ui.tools" | "ui.close" | "ui.openOverlay" | "ui.closeOverlay" | "assistant.fill" | "assistant.quote"; params?: Record<string, Json>; discardResult?: boolean }[];
+    "ui.invalidate" | "ui.context" | "ui.tools" | "ui.close" | "ui.openOverlay" | "ui.closeOverlay" |
+    "tabs.list" | "tabs.open" | "tabs.activate" | "tabs.close" | "tabs.closeOthers" | "tabs.closeAll" |
+    "tabs.reorder" | "tabs.setLocked" | "assistant.fill" | "assistant.quote"; params?: Record<string, Json>; discardResult?: boolean }[];
   next?: string;
 }
 export interface Context {
@@ -2376,6 +2378,34 @@ export interface SelectionSnapshot {
   range?: SelectionRange;
   target?: { projectId: string; tabId: string; taskId: string | null };
 }
+export type TabArea = "editor" | "sidebar";
+export type TabKind = "chapter" | "note" | "character" | "world_info_entry" | "agent";
+export interface TabInfo {
+  id: string; area: TabArea; kind: TabKind; entityId?: string; taskId?: string | null;
+  title: string; active: boolean; locked?: boolean; running?: boolean;
+}
+export interface TabAreaState {
+  available: boolean; supportedKinds: TabKind[]; activeTabId: string | null; isOpen?: boolean; tabs: TabInfo[];
+}
+export interface TabsSnapshot {
+  projectId: string | null;
+  areas: { editor: TabAreaState; sidebar: TabAreaState };
+}
+export interface OpenTabParams {
+  area: TabArea; kind: TabKind; entityId?: string; title?: string; activate?: boolean;
+}
+export interface TabCloseResult { closedIds: string[]; activeTabId: string | null; }
+export interface TabsAPI {
+  list(): Promise<TabsSnapshot>;
+  list(area: TabArea): Promise<TabAreaState>;
+  open(params: OpenTabParams): Promise<TabInfo>;
+  activate(area: TabArea, tabId: string): Promise<TabInfo>;
+  close(area: TabArea, tabId: string): Promise<TabCloseResult>;
+  closeOthers(area: TabArea, tabId: string): Promise<TabCloseResult>;
+  closeAll(area: TabArea): Promise<TabCloseResult>;
+  reorder(area: TabArea, activeId: string, overId: string): Promise<TabInfo[]>;
+  setLocked(area: TabArea, tabId: string, locked: boolean): Promise<TabInfo>;
+}
 export interface ChatMessage { role: "system" | "user" | "assistant" | "tool"; content: string | Json[]; tool_call_id?: string; tool_calls?: Json[]; }
 export interface HTTPResponse { status: number; ok: boolean; headers: Record<string, string>; text: string; json: Json; base64: string; }
 export interface OpenFicSDK {
@@ -2397,6 +2427,7 @@ export interface OpenFicSDK {
   editor: { read(): Promise<EditorSnapshot>; insert(text: string): Promise<EditorSnapshot>; replaceSelection(text: string): Promise<EditorSnapshot>; setContent(text: string): Promise<EditorSnapshot>; setSelection(from: number, to: number): Promise<EditorSnapshot>; focus(): Promise<void>; save(): Promise<void>; undo(): Promise<void>; redo(): Promise<void> };
   selection: { read(): Promise<SelectionSnapshot | null> };
   ui: { close(): Promise<void>; openOverlay(viewId: string, anchor?: { x: number; y: number; width: number; height: number }): Promise<void>; closeOverlay(): Promise<void>; resize(height: number): Promise<number>; setOverlayBounds(bounds: { x: number; y: number; width: number; height: number }): Promise<{ x: number; y: number; width: number; height: number }>; navigate(path: string): Promise<void>; openExternal(url: string): Promise<void>; toast(text: string): Promise<void>; confirm(text: string): Promise<boolean>; copy(text: string): Promise<void>; download(name: string, text: string, mime?: string): Promise<void>; context(): Promise<{ editor: EditorSnapshot | null; pathname: string }>; invalidate(viewId?: string): Promise<void> };
+  tabs: TabsAPI;
   assistant: { fill(text: string): Promise<void> }; log(message: string, level?: "info" | "warning" | "error"): Promise<void>;
   agent: { tools(): Promise<{name:string;description:string;access_level:string;inputSchema:Json}[]>; start(projectId:string,modelId:string,options?:Record<string,Json>):Promise<Json>; send(sessionId:string,message:string,options?:Record<string,Json>):Promise<Json>; cancel(sessionId:string):Promise<Json> };
 }

@@ -5,6 +5,7 @@ export interface EditorTab {
   title: string;
   isLocked: boolean;
   scrollTop: number;
+  customTitle?: boolean;
 }
 
 export const MAX_TABS = 10;
