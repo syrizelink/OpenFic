@@ -40,7 +40,11 @@ import { useMarkdownEditorModeStore, type MarkdownEditorMode } from "@/stores";
 import { CollaborationErrorOverlay } from "./collaboration-error-overlay";
 import { ContextMenu } from "./context-menu";
 import { shouldHandleScopedEditorHotkey } from "./editor-shortcuts";
-import { EditorStatusBar, type EditorStatusBarScope } from "./editor-status-bar";
+import {
+  EditorStatusBar,
+  type EditorStatusBarPluginContext,
+  type EditorStatusBarScope,
+} from "./editor-status-bar";
 import {
   EditorToolbar,
   type EditorToolbarActions,
@@ -753,6 +757,19 @@ export function MarkdownEditor({
   const isEditorLocked = isLocked || hasCollaborationError || isCollaborationReadOnly;
   const isTiptapEditable = !isEditorLocked && editorMode === "edit";
   const showEffectiveLineNumbers = showLineNumbers && !isReadMode;
+  const selectionSourceId = selectionSource?.id;
+  const selectionSourceKind = selectionSource?.kind;
+  const selectionSourceProjectId = selectionSource?.projectId;
+  const statusBarPluginContext = useMemo<EditorStatusBarPluginContext | undefined>(() => {
+    if (!selectionSourceId || !selectionSourceKind) return undefined;
+    const base = {
+      projectId: selectionSourceProjectId ?? null,
+      kind: selectionSourceKind,
+    };
+    if (selectionSourceKind === "note") return { ...base, noteId: selectionSourceId };
+    if (selectionSourceKind === "character") return { ...base, characterId: selectionSourceId };
+    return { ...base, entryId: selectionSourceId };
+  }, [selectionSourceId, selectionSourceKind, selectionSourceProjectId]);
   const hasUnsavedChanges = hasChanges || (collaboration?.hasPendingChanges ?? false);
 
   // Multipart form submissions normalize line endings to CRLF.
@@ -3395,6 +3412,7 @@ export function MarkdownEditor({
 
         <EditorStatusBar
           scope={scope}
+          pluginContext={statusBarPluginContext}
           count={wordCount}
           countLabel={wordCountLabel}
           saveStatus={saveStatus}

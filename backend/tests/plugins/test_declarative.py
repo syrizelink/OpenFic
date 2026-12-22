@@ -254,12 +254,13 @@ async def test_invalidate_ui_scopes_notifications_to_plugin_views(
     emit.assert_not_called()
 
 
+@pytest.mark.parametrize("slot", ["statusbar", "editor.statusbar"])
 @pytest.mark.parametrize("presentation", ["none", "action"])
-async def test_statusbar_view_contract(presentation):
+async def test_statusbar_view_contract(slot, presentation):
     fields = {
         "id": "status",
         "title": "Status",
-        "slot": "statusbar",
+        "slot": slot,
         "status": "ui.status",
         "presentation": presentation,
     }
@@ -270,6 +271,101 @@ async def test_statusbar_view_contract(presentation):
         View.model_validate({**fields, "status": "sdk.storage.get"})
     with pytest.raises(ValidationError):
         View.model_validate({**fields, "slot": "settings.plugins"})
+    with pytest.raises(ValidationError, match="Icons|icons"):
+        View.model_validate({**fields, "icon": "Activity"})
+    if slot == "editor.statusbar":
+        with pytest.raises(ValidationError, match="only supported in editor.toolbar"):
+            View.model_validate({**fields, "placement": "left-end"})
+        with pytest.raises(ValidationError, match="ui capability"):
+            Manifest.model_validate(
+                {
+                    "id": "editor-status-test",
+                    "name": "Editor Status Test",
+                    "version": "1.0.0",
+                    "api_version": 1,
+                    "capabilities": [],
+                    "views": [fields],
+                }
+            )
+
+
+async def test_editor_statusbar_passes_editor_context(plugin_api):
+    from app.api.routers.plugins import plugin_exception_handler
+    from app.plugins.host import PluginError
+
+    host, api, app = plugin_api
+    app.add_exception_handler(PluginError, plugin_exception_handler)
+    data = json.loads((FIXTURE / "plugin.json").read_text())
+    data["views"].append(
+        {
+            "id": "editor-status",
+            "title": "Editor Status",
+            "slot": "editor.statusbar",
+            "status": "ui.status",
+            "presentation": "action",
+            "renderer": "declarative",
+            "action": "ui.action",
+        }
+    )
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        for file in sorted(FIXTURE.rglob("*")):
+            if file.is_file():
+                rel = file.relative_to(FIXTURE).as_posix()
+                content = (
+                    json.dumps(data).encode()
+                    if rel == "plugin.json"
+                    else file.read_bytes()
+                )
+                archive.writestr(rel, content)
+    assert (await host_tests.install(api, buf.getvalue())).status_code == 201
+    await host.set_enabled("declarative-test", True)
+
+    seen: list[tuple[str, dict]] = []
+    registration = host.get("declarative-test").registration
+    registration.commands["ui.status"] = lambda context, params: (
+        seen.append(("status", params))
+        or {
+            "items": [
+                {"type": "icon", "name": "FileText"},
+                {
+                    "type": "text",
+                    "text": f"{params['context']['kind']}:{params['context']['chapterId']}",
+                },
+            ]
+        }
+    )
+    registration.commands["ui.action"] = lambda context, params: (
+        seen.append(("action", params)) or {"effects": []}
+    )
+
+    editor_ctx = {"projectId": "proj-1", "chapterId": "chap-1", "kind": "chapter"}
+    base = "/api/v1/plugins/declarative-test/views/editor-status"
+    status_resp = await api.post(base + "/status", json={"context": editor_ctx})
+    assert status_resp.status_code == 200
+    assert status_resp.json()["items"] == [
+        {"type": "icon", "name": "FileText"},
+        {"type": "text", "text": "chapter:chap-1"},
+    ]
+    action_resp = await api.post(
+        base + "/action",
+        json={"id": "editor-status", "event": "press", "context": editor_ctx},
+    )
+    assert action_resp.status_code == 200
+    assert seen[0][0] == "status"
+    assert seen[0][1]["slot"] == "editor.statusbar"
+    assert seen[0][1]["context"] == editor_ctx
+    assert seen[1][0] == "action"
+    assert seen[1][1]["slot"] == "editor.statusbar"
+    assert seen[1][1]["context"] == editor_ctx
+
+    registration.commands["ui.status"] = lambda context, params: {
+        "items": [{"type": "text", "text": "x", "style": "bad"}]
+    }
+    assert (await api.post(base + "/status", json={"context": editor_ctx})).status_code == 422
 
 
 @pytest.mark.parametrize(

@@ -24,6 +24,7 @@ UI_SLOTS = (
     "sidebar.extensions",
     "app.overlay",
     "editor.toolbar",
+    "editor.statusbar",
     "menu.selection",
     "menu.character",
     "menu.chapter",
@@ -157,6 +158,7 @@ class View(Contract):
             self.icon = normalize_icon(self.icon)
         if self.presentation is not None and self.slot not in {
             "editor.toolbar",
+            "editor.statusbar",
             "menu.selection",
             "menu.character",
             "menu.chapter",
@@ -176,7 +178,7 @@ class View(Contract):
             raise ValueError(
                 "Application overlays support only dialog or popover presentation"
             )
-        if self.slot == "statusbar":
+        if self.slot in {"statusbar", "editor.statusbar"}:
             if not self.status or self.status.startswith("sdk."):
                 raise ValueError("Statusbar requires a plugin status command")
             if self.icon is not None:
@@ -198,11 +200,11 @@ class View(Contract):
                 return self
         elif self.status is not None or self.presentation == "none":
             raise ValueError(
-                "status and none presentation are only supported in statusbar"
+                "status and none presentation are only supported in statusbar or editor.statusbar"
             )
         if self.presentation == "action":
             if (
-                self.slot not in {"editor.toolbar", "statusbar"}
+                self.slot not in {"editor.toolbar", "statusbar", "editor.statusbar"}
                 and not self.slot.startswith("menu.")
                 or self.renderer != "declarative"
             ):
@@ -431,7 +433,7 @@ class Manifest(Contract):
         if (
             any(
                 view.renderer == "declarative"
-                or view.slot in {"statusbar", "app.overlay"}
+                or view.slot in {"statusbar", "editor.statusbar", "app.overlay"}
                 for view in self.views
             )
             and "ui" not in self.capabilities

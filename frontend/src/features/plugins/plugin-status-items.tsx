@@ -1,6 +1,6 @@
 import { useThemeContext } from "@radix-ui/themes";
-import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { apiClient, getApiBaseUrl } from "@/lib/api-client";
@@ -12,46 +12,83 @@ import { EditorPluginCommandButton } from "./editor-plugin-actions";
 import { PluginIcon } from "./plugin-icon";
 import { shouldRefreshPluginView } from "./plugin-refresh";
 
+export type StatusBarSlot = "statusbar" | "editor.statusbar";
+
 type StatusPart =
   | { type: "text"; text: string }
   | { type: "icon"; name: string }
   | { type: "asset"; path: string };
 
-export function PluginStatusItems() {
+export function PluginStatusItems({
+  slot = "statusbar",
+  context,
+  className,
+}: {
+  slot?: StatusBarSlot;
+  context?: Record<string, unknown>;
+  className?: string;
+} = {}) {
   const { data: plugins = [] } = useQuery(pluginsQueryOptions);
   const entries = plugins
     .filter((plugin) => plugin.status === "enabled")
     .flatMap((plugin) =>
-      plugin.views.filter((view) => view.slot === "statusbar").map((view) => ({ plugin, view })),
+      plugin.views.filter((view) => view.slot === slot).map((view) => ({ plugin, view })),
     );
   if (!entries.length) return null;
+  const contextKey = JSON.stringify(context ?? {});
   return (
     <div
-      className="app-status-bar__plugin-items"
-      data-plugin-slot="statusbar"
+      className={
+        className ? `app-status-bar__plugin-items ${className}` : "app-status-bar__plugin-items"
+      }
+      data-plugin-slot={slot}
     >
       {entries.map(({ plugin, view }) => (
         <PluginStatusItem
-          key={`${plugin.id}:${plugin.version}:${plugin.reload_revision}:${view.id}`}
+          key={`${plugin.id}:${plugin.version}:${plugin.reload_revision}:${slot}:${view.id}:${contextKey}`}
           plugin={plugin}
           view={view}
+          slot={slot}
+          extraContext={context}
         />
       ))}
     </div>
   );
 }
 
-export function PluginStatusItem({ plugin, view }: { plugin: InstalledPlugin; view: PluginView }) {
+export function PluginStatusItem({
+  plugin,
+  view,
+  slot = "statusbar",
+  extraContext,
+}: {
+  plugin: InstalledPlugin;
+  view: PluginView;
+  slot?: StatusBarSlot;
+  extraContext?: Record<string, unknown>;
+}) {
+  const queryClient = useQueryClient();
   const { i18n } = useTranslation();
   const { appearance } = useThemeContext();
-  const context = { language: i18n.language, theme: appearance === "dark" ? "dark" : "light" };
+  const theme = appearance === "dark" ? "dark" : "light";
+  const contextKey = JSON.stringify(extraContext ?? {});
+  const context = useMemo(
+    () => ({
+      ...(JSON.parse(contextKey) as Record<string, unknown>),
+      language: i18n.language,
+      theme,
+    }),
+    [contextKey, i18n.language, theme],
+  );
   const { data, refetch } = useQuery({
     queryKey: [
       "plugin-status",
+      slot,
       plugin.id,
       plugin.version,
       plugin.reload_revision,
       view.id,
+      contextKey,
       context.language,
       context.theme,
     ],
@@ -77,6 +114,17 @@ export function PluginStatusItem({ plugin, view }: { plugin: InstalledPlugin; vi
         }>
       ).detail;
       if (!shouldRefreshPluginView(detail, plugin.id, view.id, plugin.capabilities)) return;
+      void queryClient.invalidateQueries({
+        queryKey: [
+          "plugin-status",
+          slot,
+          plugin.id,
+          plugin.version,
+          plugin.reload_revision,
+          view.id,
+        ],
+        refetchType: "none",
+      });
       clearTimeout(timer);
       timer = setTimeout(() => void refetch(), 50);
     }
@@ -85,7 +133,16 @@ export function PluginStatusItem({ plugin, view }: { plugin: InstalledPlugin; vi
       clearTimeout(timer);
       window.removeEventListener("openfic:plugin-event", invalidate);
     };
-  }, [plugin.id, plugin.capabilities, view.id, refetch]);
+  }, [
+    queryClient,
+    slot,
+    plugin.id,
+    plugin.version,
+    plugin.reload_revision,
+    plugin.capabilities,
+    view.id,
+    refetch,
+  ]);
   if (!data?.items.length) return null;
   const children = data.items.map((item, index) => {
     if (item.type === "text") return <span key={index}>{item.text}</span>;
