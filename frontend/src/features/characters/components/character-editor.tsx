@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import {
   CollaborationErrorOverlay,
   MarkdownEditor,
-  Spinner,
+  MarkdownEditorLoading,
   type EditorScrollRequest,
 } from "@/components";
 import { toast } from "@/components/toast";
@@ -79,15 +79,7 @@ interface CharacterEditorProps {
 }
 
 function CharacterEditorSpinner() {
-  return (
-    <Flex
-      align="center"
-      justify="center"
-      style={{ flex: 1, minHeight: 0, height: "100%" }}
-    >
-      <Spinner size={18} />
-    </Flex>
-  );
+  return <MarkdownEditorLoading scope="character" />;
 }
 
 export function CharacterEditor({

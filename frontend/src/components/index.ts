@@ -29,7 +29,7 @@ export { ReasoningEffortSelect } from "./reasoning-effort-select";
 export type { ReasoningEffortSelectProps } from "./reasoning-effort-select";
 export { StreamingMarkdown } from "./streaming-markdown";
 export { CircularProgress } from "./circular-progress";
-export { MarkdownEditor } from "./markdown-editor";
+export { MarkdownEditor, MarkdownEditorLoading } from "./markdown-editor";
 export type {
   EditorScrollRequest,
   MarkdownEditorController,

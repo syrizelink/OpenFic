@@ -759,8 +759,6 @@ export const EditorToolbar = memo(function EditorToolbar({
     [isAgentLocked, onLockedAction],
   );
 
-  if (!editor) return null;
-
   const headingOptions: SelectOption[] = HEADING_OPTION_DEFINITIONS.map(
     ({ value, labelKey, icon: Icon }) => ({
       value,
@@ -777,79 +775,91 @@ export const EditorToolbar = memo(function EditorToolbar({
 
   const headingValue = sourceAdapter
     ? sourceAdapter.headingValue
-    : editor.isActive("heading")
+    : editor?.isActive("heading")
       ? String(editor.getAttributes("heading").level)
       : "paragraph";
-  const activeListItemType = showMarkdownTools
-    ? editor.isActive("taskItem")
-      ? "taskItem"
-      : "listItem"
-    : "listItem";
+  const activeListItemType =
+    showMarkdownTools && editor?.isActive("taskItem") ? "taskItem" : "listItem";
   const taskItemDepth =
-    showMarkdownTools && activeListItemType === "taskItem" ? getTaskItemDepth(editor) : 0;
+    editor && showMarkdownTools && activeListItemType === "taskItem" ? getTaskItemDepth(editor) : 0;
   const canIndentListItem = sourceAdapter
     ? showMarkdownTools
-    : showMarkdownTools &&
-      (activeListItemType !== "taskItem" || taskItemDepth < MAX_TASK_ITEM_DEPTH) &&
-      editor.can().sinkListItem(activeListItemType);
+    : Boolean(
+        editor &&
+        showMarkdownTools &&
+        (activeListItemType !== "taskItem" || taskItemDepth < MAX_TASK_ITEM_DEPTH) &&
+        editor.can().sinkListItem(activeListItemType),
+      );
   const canOutdentListItem = sourceAdapter
     ? showMarkdownTools
-    : showMarkdownTools && editor.can().liftListItem(activeListItemType);
-  const effectiveCanUndo = sourceAdapter ? !isAgentLocked && sourceAdapter.canUndo : canUndo;
-  const effectiveCanRedo = sourceAdapter ? !isAgentLocked && sourceAdapter.canRedo : canRedo;
-  const isBoldActive = sourceAdapter ? sourceAdapter.activeMarks.bold : editor.isActive("bold");
+    : Boolean(editor && showMarkdownTools && editor.can().liftListItem(activeListItemType));
+  const effectiveCanUndo = sourceAdapter
+    ? !isAgentLocked && sourceAdapter.canUndo
+    : Boolean(editor) && canUndo;
+  const effectiveCanRedo = sourceAdapter
+    ? !isAgentLocked && sourceAdapter.canRedo
+    : Boolean(editor) && canRedo;
+  const isBoldActive = sourceAdapter
+    ? sourceAdapter.activeMarks.bold
+    : Boolean(editor?.isActive("bold"));
   const isItalicActive = sourceAdapter
     ? sourceAdapter.activeMarks.italic
-    : editor.isActive("italic");
+    : Boolean(editor?.isActive("italic"));
   const isStrikeActive = sourceAdapter
     ? sourceAdapter.activeMarks.strike
-    : editor.isActive("strike");
+    : Boolean(editor?.isActive("strike"));
   const isUnderlineActive = sourceAdapter
     ? sourceAdapter.activeMarks.underline
-    : editor.isActive("underline");
-  const isCodeActive = sourceAdapter ? sourceAdapter.activeMarks.code : editor.isActive("code");
+    : Boolean(editor?.isActive("underline"));
+  const isCodeActive = sourceAdapter
+    ? sourceAdapter.activeMarks.code
+    : Boolean(editor?.isActive("code"));
   const isBlockquoteActive = sourceAdapter
     ? sourceAdapter.activeMarks.blockquote
-    : editor.isActive("blockquote");
+    : Boolean(editor?.isActive("blockquote"));
   const isCodeBlockActive = sourceAdapter
     ? sourceAdapter.activeMarks.codeBlock
-    : editor.isActive("codeBlock");
-  const isLinkActive = sourceAdapter ? sourceAdapter.activeMarks.link : editor.isActive("link");
+    : Boolean(editor?.isActive("codeBlock"));
+  const isLinkActive = sourceAdapter
+    ? sourceAdapter.activeMarks.link
+    : Boolean(editor?.isActive("link"));
   const isFootnoteActive = sourceAdapter
     ? sourceAdapter.activeMarks.footnote
-    : editor.isActive("footnoteReference");
+    : Boolean(editor?.isActive("footnoteReference"));
   const isBulletListActive = sourceAdapter
     ? sourceAdapter.activeMarks.bulletList
-    : editor.isActive("bulletList");
+    : Boolean(editor?.isActive("bulletList"));
   const isOrderedListActive = sourceAdapter
     ? sourceAdapter.activeMarks.orderedList
-    : editor.isActive("orderedList");
+    : Boolean(editor?.isActive("orderedList"));
   const isTaskListActive = sourceAdapter
     ? sourceAdapter.activeMarks.taskList
-    : editor.isActive("taskList");
+    : Boolean(editor?.isActive("taskList"));
   const sourceLinkContext = sourceAdapter?.getLinkContext();
   const isLinkRemoveOnly = sourceAdapter
     ? Boolean(sourceLinkContext?.isLinkActive && !sourceLinkContext.hasSelection)
-    : editor.isActive("link") && editor.state.selection.empty;
+    : Boolean(editor && editor.isActive("link") && editor.state.selection.empty);
   const isLinkDisabled = sourceAdapter
     ? isAgentLocked
-    : isAgentLocked || (editor.state.selection.empty && !editor.isActive("link"));
-  const isCurrentParagraphIndented = showChapterTools
-    ? isParagraphIndented(
-        editor.state.doc.textBetween(
-          editor.state.selection.$from.start(),
-          editor.state.selection.$from.end(),
-        ),
-      )
-    : false;
-  const canIndentParagraph = showChapterTools && !isCurrentParagraphIndented;
-  const canOutdentParagraph = showChapterTools && isCurrentParagraphIndented;
+    : isAgentLocked || !editor || (editor.state.selection.empty && !editor.isActive("link"));
+  const isCurrentParagraphIndented =
+    editor && showChapterTools
+      ? isParagraphIndented(
+          editor.state.doc.textBetween(
+            editor.state.selection.$from.start(),
+            editor.state.selection.$from.end(),
+          ),
+        )
+      : false;
+  const canIndentParagraph = Boolean(editor) && showChapterTools && !isCurrentParagraphIndented;
+  const canOutdentParagraph = Boolean(editor) && showChapterTools && isCurrentParagraphIndented;
   const handleHeadingChange = (value: string) => {
     runEditorAction(() => {
       if (sourceAdapter) {
         sourceAdapter.setHeading(value);
         return true;
       }
+      if (!editor) return false;
 
       if (value === "paragraph") {
         return editor.chain().focus().setParagraph().run();
@@ -867,6 +877,7 @@ export const EditorToolbar = memo(function EditorToolbar({
 
   const handleParagraphIndent = () => {
     runEditorAction(() => {
+      if (!editor) return false;
       const action = getParagraphIndentAction(editor.state.selection.$from.start());
       return editor
         .chain()
@@ -878,6 +889,7 @@ export const EditorToolbar = memo(function EditorToolbar({
 
   const handleParagraphOutdent = () => {
     runEditorAction(() => {
+      if (!editor) return false;
       const { $from } = editor.state.selection;
       const paragraphStart = $from.start();
       const paragraphText = editor.state.doc.textBetween(paragraphStart, $from.end());
@@ -893,11 +905,12 @@ export const EditorToolbar = memo(function EditorToolbar({
   };
 
   const handleParagraphBreak = () => {
-    runEditorAction(() => editor.chain().focus().splitBlock().run());
+    runEditorAction(() => (editor ? editor.chain().focus().splitBlock().run() : false));
   };
 
   const handleChapterPunctuation = (symbol: string) => {
     runEditorAction(() => {
+      if (!editor) return false;
       if (symbol !== "“") {
         return editor.chain().focus().insertContent(symbol).run();
       }
@@ -931,6 +944,8 @@ export const EditorToolbar = memo(function EditorToolbar({
       return;
     }
 
+    if (!editor) return;
+
     const selection = editor.state.selection;
     const isEditorLinkActive = editor.isActive("link");
     if (selection.empty) {
@@ -959,6 +974,8 @@ export const EditorToolbar = memo(function EditorToolbar({
       setIsLinkDialogOpen(false);
       return;
     }
+
+    if (!editor) return;
 
     const pendingSelection = pendingLinkSelectionRef.current;
     if (!pendingSelection) return;
@@ -996,6 +1013,8 @@ export const EditorToolbar = memo(function EditorToolbar({
       setIsFootnoteDialogOpen(true);
       return;
     }
+
+    if (!editor) return;
 
     const { selection, doc } = editor.state;
     const maxNumber = Math.max(1, getMaxFootnoteNumberFromDoc(doc) + 1);
@@ -1055,6 +1074,8 @@ export const EditorToolbar = memo(function EditorToolbar({
       setIsFootnoteDialogOpen(false);
       return;
     }
+
+    if (!editor) return;
 
     const pendingPos = pendingFootnotePosRef.current;
     const targetFrom = pendingPos?.from ?? editor.state.selection.from;
@@ -1193,7 +1214,7 @@ export const EditorToolbar = memo(function EditorToolbar({
                         </span>
                       }
                       label={t(labelKey)}
-                      disabled={isAgentLocked}
+                      disabled={isAgentLocked || !editor}
                       onClick={() => handleChapterPunctuation(symbol)}
                     />
                   ))}
@@ -1213,7 +1234,7 @@ export const EditorToolbar = memo(function EditorToolbar({
                   <ToolbarButton
                     icon={<CornerDownLeft size={18} />}
                     label={t("editor.quickNewline")}
-                    disabled={isAgentLocked}
+                    disabled={isAgentLocked || !editor}
                     onClick={handleParagraphBreak}
                   />
                 </>
@@ -1225,7 +1246,7 @@ export const EditorToolbar = memo(function EditorToolbar({
                     value={headingValue}
                     options={headingOptions}
                     onChange={handleHeadingChange}
-                    disabled={isAgentLocked}
+                    disabled={isAgentLocked || (!sourceAdapter && !editor)}
                     variant="icon"
                     triggerAriaLabel={t("editor.heading")}
                     onContentFocusCapture={handleHeadingSelectContentFocusCapture}
@@ -1240,14 +1261,15 @@ export const EditorToolbar = memo(function EditorToolbar({
                     label={t(isBoldActive ? "editor.removeBold" : "editor.bold")}
                     disabled={
                       isAgentLocked ||
-                      (!sourceAdapter && !editor.can().chain().focus().toggleBold().run())
+                      (!sourceAdapter &&
+                        (!editor || !editor.can().chain().focus().toggleBold().run()))
                     }
                     active={isBoldActive}
                     onClick={() =>
                       runEditorAction(() =>
                         sourceAdapter
                           ? sourceAdapter.toggleBold()
-                          : editor.chain().focus().toggleBold().run(),
+                          : editor?.chain().focus().toggleBold().run(),
                       )
                     }
                   />
@@ -1256,14 +1278,15 @@ export const EditorToolbar = memo(function EditorToolbar({
                     label={t(isItalicActive ? "editor.removeItalic" : "editor.italic")}
                     disabled={
                       isAgentLocked ||
-                      (!sourceAdapter && !editor.can().chain().focus().toggleItalic().run())
+                      (!sourceAdapter &&
+                        (!editor || !editor.can().chain().focus().toggleItalic().run()))
                     }
                     active={isItalicActive}
                     onClick={() =>
                       runEditorAction(() =>
                         sourceAdapter
                           ? sourceAdapter.toggleItalic()
-                          : editor.chain().focus().toggleItalic().run(),
+                          : editor?.chain().focus().toggleItalic().run(),
                       )
                     }
                   />
@@ -1272,14 +1295,15 @@ export const EditorToolbar = memo(function EditorToolbar({
                     label={t("editor.strikethrough")}
                     disabled={
                       isAgentLocked ||
-                      (!sourceAdapter && !editor.can().chain().focus().toggleStrike().run())
+                      (!sourceAdapter &&
+                        (!editor || !editor.can().chain().focus().toggleStrike().run()))
                     }
                     active={isStrikeActive}
                     onClick={() =>
                       runEditorAction(() =>
                         sourceAdapter
                           ? sourceAdapter.toggleStrike()
-                          : editor.chain().focus().toggleStrike().run(),
+                          : editor?.chain().focus().toggleStrike().run(),
                       )
                     }
                   />
@@ -1288,14 +1312,15 @@ export const EditorToolbar = memo(function EditorToolbar({
                     label={t(isUnderlineActive ? "editor.removeUnderline" : "editor.underline")}
                     disabled={
                       isAgentLocked ||
-                      (!sourceAdapter && !editor.can().chain().focus().toggleUnderline().run())
+                      (!sourceAdapter &&
+                        (!editor || !editor.can().chain().focus().toggleUnderline().run()))
                     }
                     active={isUnderlineActive}
                     onClick={() =>
                       runEditorAction(() =>
                         sourceAdapter
                           ? sourceAdapter.toggleUnderline()
-                          : editor.chain().focus().toggleUnderline().run(),
+                          : editor?.chain().focus().toggleUnderline().run(),
                       )
                     }
                   />
@@ -1304,14 +1329,15 @@ export const EditorToolbar = memo(function EditorToolbar({
                     label={t("editor.inlineCode")}
                     disabled={
                       isAgentLocked ||
-                      (!sourceAdapter && !editor.can().chain().focus().toggleCode().run())
+                      (!sourceAdapter &&
+                        (!editor || !editor.can().chain().focus().toggleCode().run()))
                     }
                     active={isCodeActive}
                     onClick={() =>
                       runEditorAction(() =>
                         sourceAdapter
                           ? sourceAdapter.toggleCode()
-                          : editor.chain().focus().toggleCode().run(),
+                          : editor?.chain().focus().toggleCode().run(),
                       )
                     }
                   />
@@ -1319,13 +1345,16 @@ export const EditorToolbar = memo(function EditorToolbar({
                   <ToolbarButton
                     icon={<Quote size={18} />}
                     label={t("editor.quote")}
-                    disabled={isAgentLocked || (!sourceAdapter && !editor.can().toggleBlockquote())}
+                    disabled={
+                      isAgentLocked ||
+                      (!sourceAdapter && (!editor || !editor.can().toggleBlockquote()))
+                    }
                     active={isBlockquoteActive}
                     onClick={() =>
                       runEditorAction(() =>
                         sourceAdapter
                           ? sourceAdapter.toggleBlockquote()
-                          : editor.chain().focus().toggleBlockquote().run(),
+                          : editor?.chain().focus().toggleBlockquote().run(),
                       )
                     }
                   />
@@ -1334,14 +1363,15 @@ export const EditorToolbar = memo(function EditorToolbar({
                     label={t("editor.codeBlock")}
                     disabled={
                       isAgentLocked ||
-                      (!sourceAdapter && !editor.can().chain().focus().toggleCodeBlock().run())
+                      (!sourceAdapter &&
+                        (!editor || !editor.can().chain().focus().toggleCodeBlock().run()))
                     }
                     active={isCodeBlockActive}
                     onClick={() =>
                       runEditorAction(() =>
                         sourceAdapter
                           ? sourceAdapter.toggleCodeBlock()
-                          : editor.chain().focus().toggleCodeBlock().run(),
+                          : editor?.chain().focus().toggleCodeBlock().run(),
                       )
                     }
                   />
@@ -1355,7 +1385,7 @@ export const EditorToolbar = memo(function EditorToolbar({
                   <ToolbarButton
                     icon={<Superscript size={18} />}
                     label={t(isFootnoteActive ? "editor.editFootnote" : "editor.insertFootnote")}
-                    disabled={isAgentLocked}
+                    disabled={isAgentLocked || (!sourceAdapter && !editor)}
                     active={isFootnoteActive}
                     onClick={handleFootnoteClick}
                   />
@@ -1365,14 +1395,15 @@ export const EditorToolbar = memo(function EditorToolbar({
                     label={t("editor.unorderedList")}
                     disabled={
                       isAgentLocked ||
-                      (!sourceAdapter && !editor.can().chain().focus().toggleBulletList().run())
+                      (!sourceAdapter &&
+                        (!editor || !editor.can().chain().focus().toggleBulletList().run()))
                     }
                     active={isBulletListActive}
                     onClick={() =>
                       runEditorAction(() =>
                         sourceAdapter
                           ? sourceAdapter.toggleBulletList()
-                          : editor.chain().focus().toggleBulletList().run(),
+                          : editor?.chain().focus().toggleBulletList().run(),
                       )
                     }
                   />
@@ -1381,14 +1412,15 @@ export const EditorToolbar = memo(function EditorToolbar({
                     label={t("editor.orderedList")}
                     disabled={
                       isAgentLocked ||
-                      (!sourceAdapter && !editor.can().chain().focus().toggleOrderedList().run())
+                      (!sourceAdapter &&
+                        (!editor || !editor.can().chain().focus().toggleOrderedList().run()))
                     }
                     active={isOrderedListActive}
                     onClick={() =>
                       runEditorAction(() =>
                         sourceAdapter
                           ? sourceAdapter.toggleOrderedList()
-                          : editor.chain().focus().toggleOrderedList().run(),
+                          : editor?.chain().focus().toggleOrderedList().run(),
                       )
                     }
                   />
@@ -1397,14 +1429,15 @@ export const EditorToolbar = memo(function EditorToolbar({
                     label={t("editor.taskList")}
                     disabled={
                       isAgentLocked ||
-                      (!sourceAdapter && !editor.can().chain().focus().toggleTaskList().run())
+                      (!sourceAdapter &&
+                        (!editor || !editor.can().chain().focus().toggleTaskList().run()))
                     }
                     active={isTaskListActive}
                     onClick={() =>
                       runEditorAction(() =>
                         sourceAdapter
                           ? sourceAdapter.toggleTaskList()
-                          : editor.chain().focus().toggleTaskList().run(),
+                          : editor?.chain().focus().toggleTaskList().run(),
                       )
                     }
                   />
@@ -1417,7 +1450,7 @@ export const EditorToolbar = memo(function EditorToolbar({
                       runEditorAction(() =>
                         sourceAdapter
                           ? sourceAdapter.indent()
-                          : editor.chain().focus().sinkListItem(activeListItemType).run(),
+                          : editor?.chain().focus().sinkListItem(activeListItemType).run(),
                       )
                     }
                   />
@@ -1429,7 +1462,7 @@ export const EditorToolbar = memo(function EditorToolbar({
                       runEditorAction(() =>
                         sourceAdapter
                           ? sourceAdapter.outdent()
-                          : editor.chain().focus().liftListItem(activeListItemType).run(),
+                          : editor?.chain().focus().liftListItem(activeListItemType).run(),
                       )
                     }
                   />
@@ -1439,6 +1472,7 @@ export const EditorToolbar = memo(function EditorToolbar({
                 <ToolbarButton
                   icon={<Search size={18} />}
                   label={t("editor.quickFind")}
+                  disabled={!editor && !sourceAdapter}
                   onClick={onOpenFind}
                 />
               )}
@@ -1446,6 +1480,7 @@ export const EditorToolbar = memo(function EditorToolbar({
                 <ToolbarButton
                   icon={<FileSearch size={18} />}
                   label={t("editor.quickReplace")}
+                  disabled={!editor && !sourceAdapter}
                   onClick={onOpenReplace}
                 />
               )}
@@ -1479,7 +1514,7 @@ export const EditorToolbar = memo(function EditorToolbar({
                           runEditorAction(() =>
                             sourceAdapter
                               ? sourceAdapter.undo()
-                              : editor.chain().focus().undo().run(),
+                              : editor?.chain().focus().undo().run(),
                           )
                         }
                       />
@@ -1491,7 +1526,7 @@ export const EditorToolbar = memo(function EditorToolbar({
                           runEditorAction(() =>
                             sourceAdapter
                               ? sourceAdapter.redo()
-                              : editor.chain().focus().redo().run(),
+                              : editor?.chain().focus().redo().run(),
                           )
                         }
                       />

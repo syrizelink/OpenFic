@@ -1,4 +1,4 @@
-import { Box, Tooltip } from "@radix-ui/themes";
+import { Box, Flex, Tooltip } from "@radix-ui/themes";
 import { useQuery } from "@tanstack/react-query";
 import type { JSONContent } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
@@ -104,6 +104,7 @@ import {
   type HighlightedSourceToken,
 } from "./markdown-source-highlight";
 import { findTextMatches, replaceAllMatchesInText, replaceMatchAt } from "./search-and-replace";
+import { Spinner } from "./spinner";
 import { TitleInput } from "./title-input";
 
 const MARKDOWN_LOCAL_ORIGIN = "openfic-markdown-local";
@@ -687,6 +688,45 @@ function EditorLinkTooltip({ link, hint }: { link: HoveredEditorLink | null; hin
         }}
       />
     </Tooltip>
+  );
+}
+
+const NOOP = () => {};
+
+export function MarkdownEditorLoading({
+  scope,
+}: {
+  scope: Exclude<EditorStatusBarScope, "chapter">;
+}) {
+  const editorMode = useMarkdownEditorModeStore((state) => state.mode);
+  const isReadMode = editorMode === "read";
+
+  return (
+    <Box
+      className="chapter-editor-shell"
+      data-markdown-mode={editorMode}
+    >
+      {!isReadMode && (
+        <EditorToolbar
+          editor={null}
+          onSave={NOOP}
+          isSaving={false}
+          hasChanges={false}
+          isAgentLocked
+          onOpenFind={NOOP}
+          onOpenReplace={NOOP}
+          showMarkdownTools
+        />
+      )}
+      <Flex
+        align="center"
+        justify="center"
+        style={{ flex: 1, minHeight: 0 }}
+      >
+        <Spinner size={18} />
+      </Flex>
+      <EditorStatusBar scope={scope} />
+    </Box>
   );
 }
 
