@@ -1,5 +1,5 @@
 import { useThemeContext } from "@radix-ui/themes";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -67,6 +67,7 @@ export function PluginStatusItem({
   slot?: StatusBarSlot;
   extraContext?: Record<string, unknown>;
 }) {
+  const queryClient = useQueryClient();
   const { i18n } = useTranslation();
   const { appearance } = useThemeContext();
   const theme = appearance === "dark" ? "dark" : "light";
@@ -113,6 +114,17 @@ export function PluginStatusItem({
         }>
       ).detail;
       if (!shouldRefreshPluginView(detail, plugin.id, view.id, plugin.capabilities)) return;
+      void queryClient.invalidateQueries({
+        queryKey: [
+          "plugin-status",
+          slot,
+          plugin.id,
+          plugin.version,
+          plugin.reload_revision,
+          view.id,
+        ],
+        refetchType: "none",
+      });
       clearTimeout(timer);
       timer = setTimeout(() => void refetch(), 50);
     }
@@ -121,7 +133,16 @@ export function PluginStatusItem({
       clearTimeout(timer);
       window.removeEventListener("openfic:plugin-event", invalidate);
     };
-  }, [plugin.id, plugin.capabilities, view.id, refetch]);
+  }, [
+    queryClient,
+    slot,
+    plugin.id,
+    plugin.version,
+    plugin.reload_revision,
+    plugin.capabilities,
+    view.id,
+    refetch,
+  ]);
   if (!data?.items.length) return null;
   const children = data.items.map((item, index) => {
     if (item.type === "text") return <span key={index}>{item.text}</span>;
