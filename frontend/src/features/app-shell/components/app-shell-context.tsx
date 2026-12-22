@@ -15,6 +15,7 @@ interface AppShellContextValue {
   closeSettings: () => void;
   appendToAssistant: (markup: string) => void;
   getIsAssistantSidebarOpen: () => boolean;
+  getAssistantSidebarElement: () => HTMLElement | null;
   openAssistantSidebar: () => void;
   closeAssistantSidebar: () => void;
   registerAssistantSidebarHost: (registration: AssistantSidebarHostRegistration) => void;

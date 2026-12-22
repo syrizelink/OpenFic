@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Panel, Separator, usePanelRef } from "react-resizable-panels";
 
 import { useAppShell, useAssistantSidebarOpen } from "./app-shell-context";
+import { syncAssistantSidebarPosition } from "./assistant-sidebar-position";
 
 interface RightSidebarPanelProps {
   id: string;
@@ -9,9 +10,16 @@ interface RightSidebarPanelProps {
 }
 
 const COLLAPSED_WIDTH = 0;
+const TRANSITION_DURATION_MS = 240;
+const TRANSITION_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
+
+function clearSidebarSyncStyle(sidebar: HTMLElement) {
+  delete sidebar.dataset.animating;
+  sidebar.style.removeProperty("transition");
+}
 
 export function RightSidebarPanel({ id, children }: RightSidebarPanelProps) {
-  const { closeAssistantSidebar } = useAppShell();
+  const { closeAssistantSidebar, getAssistantSidebarElement } = useAppShell();
   const isAssistantSidebarOpen = useAssistantSidebarOpen();
   const panelRef = usePanelRef();
   const contentRef = useRef<HTMLDivElement>(null);
@@ -43,46 +51,129 @@ export function RightSidebarPanel({ id, children }: RightSidebarPanelProps) {
   useEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
+    const sidebar = getAssistantSidebarElement();
+    const host = contentRef.current?.querySelector<HTMLElement>(
+      ".app-layout-assistant-sidebar-host",
+    );
     const panelElement = contentRef.current?.closest<HTMLElement>("[data-panel]");
+    const groupElement = panelElement?.parentElement;
+
+    const syncHostPosition = () => {
+      if (sidebar && host) syncAssistantSidebarPosition(sidebar, host);
+    };
+
     const resizePanel = () => {
       if (isAssistantSidebarOpen) {
         if (panel.isCollapsed()) panel.resize(expandedWidthRef.current);
       } else panel.collapse();
     };
+
     if (previousOpenRef.current === isAssistantSidebarOpen) {
       resizePanel();
       return;
     }
     previousOpenRef.current = isAssistantSidebarOpen;
+
     if (!isAssistantSidebarOpen && closedByDragRef.current) {
       closedByDragRef.current = false;
       isTransitioningRef.current = false;
-      if (panelElement) delete panelElement.dataset.sidebarTransitioning;
+      if (groupElement) delete groupElement.dataset.rightTransitioning;
+      if (sidebar) clearSidebarSyncStyle(sidebar);
       panel.collapse();
+      syncHostPosition();
       const frame = window.requestAnimationFrame(() => {
         if (!isAssistantSidebarOpenRef.current && !panel.isCollapsed()) panel.collapse();
+        syncHostPosition();
       });
       return () => {
         window.cancelAnimationFrame(frame);
       };
     }
+
+    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (prefersReducedMotion) {
+      isTransitioningRef.current = false;
+      if (groupElement) delete groupElement.dataset.rightTransitioning;
+      if (sidebar) clearSidebarSyncStyle(sidebar);
+      resizePanel();
+      syncHostPosition();
+      return;
+    }
+
     isTransitioningRef.current = true;
     if (panelElement) {
       panelElement.dataset.sidebarWidth = String(expandedWidthRef.current);
-      panelElement.dataset.sidebarTransitioning = "true";
     }
-    const frame = window.requestAnimationFrame(resizePanel);
-    const timeout = window.setTimeout(() => {
+    if (groupElement) {
+      groupElement.dataset.rightTransitioning = "true";
+    }
+
+    let canAnimateSidebar = false;
+    let startLeft = 0;
+    let startWidth = 0;
+    let targetLeft = 0;
+    let targetWidth = 0;
+    if (sidebar && groupElement) {
+      const groupBounds = groupElement.getBoundingClientRect();
+      const sidebarBounds = sidebar.getBoundingClientRect();
+      const rightEdge = groupBounds.right;
+      const expandedWidth = expandedWidthRef.current;
+      startLeft = sidebarBounds.width > 1 ? sidebarBounds.left : rightEdge;
+      startWidth = sidebarBounds.width > 1 ? sidebarBounds.width : 0;
+      targetLeft = isAssistantSidebarOpen ? rightEdge - expandedWidth : rightEdge;
+      targetWidth = isAssistantSidebarOpen ? expandedWidth : 0;
+      canAnimateSidebar = true;
+
+      sidebar.dataset.animating = "true";
+      sidebar.style.setProperty("--assistant-sidebar-content-width", `${expandedWidth}px`);
+      sidebar.style.transition = "none";
+      sidebar.style.left = `${startLeft}px`;
+      sidebar.style.top = `${groupBounds.top}px`;
+      sidebar.style.width = `${startWidth}px`;
+      sidebar.style.height = `${groupBounds.height}px`;
+    }
+
+    let finished = false;
+    let timeoutId: number | null = null;
+    const finishTransition = () => {
+      if (finished) return;
+      finished = true;
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      panelElement?.removeEventListener("transitionend", handleTransitionEnd);
       isTransitioningRef.current = false;
-      if (panelElement) delete panelElement.dataset.sidebarTransitioning;
-    }, 280);
+      if (groupElement) delete groupElement.dataset.rightTransitioning;
+      if (sidebar) clearSidebarSyncStyle(sidebar);
+      syncHostPosition();
+    };
+    const handleTransitionEnd = (event: TransitionEvent) => {
+      if (event.target === panelElement && event.propertyName === "flex-grow") {
+        finishTransition();
+      }
+    };
+    panelElement?.addEventListener("transitionend", handleTransitionEnd);
+
+    const frame = window.requestAnimationFrame(() => {
+      resizePanel();
+      if (canAnimateSidebar && sidebar) {
+        sidebar.style.transition = `left ${TRANSITION_DURATION_MS}ms ${TRANSITION_EASING}, width ${TRANSITION_DURATION_MS}ms ${TRANSITION_EASING}`;
+        sidebar.style.left = `${targetLeft}px`;
+        sidebar.style.width = `${targetWidth}px`;
+      }
+      timeoutId = window.setTimeout(finishTransition, TRANSITION_DURATION_MS + 60);
+    });
+
     return () => {
       window.cancelAnimationFrame(frame);
-      window.clearTimeout(timeout);
-      isTransitioningRef.current = false;
-      if (panelElement) delete panelElement.dataset.sidebarTransitioning;
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      panelElement?.removeEventListener("transitionend", handleTransitionEnd);
+      if (!finished) {
+        isTransitioningRef.current = false;
+        if (groupElement) delete groupElement.dataset.rightTransitioning;
+        if (sidebar) clearSidebarSyncStyle(sidebar);
+        syncHostPosition();
+      }
     };
-  }, [isAssistantSidebarOpen, panelRef]);
+  }, [getAssistantSidebarElement, isAssistantSidebarOpen, panelRef]);
 
   const isDisabled = !isAssistantSidebarOpen && !isDragClosing;
 

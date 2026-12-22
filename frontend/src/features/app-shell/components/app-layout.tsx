@@ -69,6 +69,7 @@ export function AppLayout({
   const isAssistantSidebarOpenRef = useRef(isAssistantSidebarOpen);
   isAssistantSidebarOpenRef.current = isAssistantSidebarOpen;
   const getIsAssistantSidebarOpen = useCallback(() => isAssistantSidebarOpenRef.current, []);
+  const getAssistantSidebarElement = useCallback(() => assistantSidebarContainerRef.current, []);
   const handleSidebarWidthChange = useCallback((width: number) => {
     layoutRootRef.current?.style.setProperty("--app-sidebar-width", `${width}px`);
   }, []);
@@ -140,13 +141,15 @@ export function AppLayout({
     let frameId: number | null = null;
     const updateBounds = () => {
       const sidebar = assistantSidebarContainerRef.current;
-      if (!sidebar) return;
+      if (!sidebar || sidebar.dataset.animating === "true") return;
       syncAssistantSidebarPosition(sidebar, host);
       if (host.getBoundingClientRect().width > 0 || frameId !== null) return;
       frameId = window.requestAnimationFrame(() => {
         frameId = null;
         const nextSidebar = assistantSidebarContainerRef.current;
-        if (nextSidebar) syncAssistantSidebarPosition(nextSidebar, host);
+        if (nextSidebar && nextSidebar.dataset.animating !== "true") {
+          syncAssistantSidebarPosition(nextSidebar, host);
+        }
       });
     };
     const resizeObserver = new ResizeObserver(updateBounds);
@@ -183,6 +186,7 @@ export function AppLayout({
       closeSettings: () => setIsSettingsOpen(false),
       appendToAssistant,
       getIsAssistantSidebarOpen,
+      getAssistantSidebarElement,
       openAssistantSidebar,
       closeAssistantSidebar,
       registerAssistantSidebarHost,
@@ -192,6 +196,7 @@ export function AppLayout({
       appendToAssistant,
       closeAssistantSidebar,
       clearAssistantSidebarHost,
+      getAssistantSidebarElement,
       getIsAssistantSidebarOpen,
       isMobile,
       isSettingsOpen,

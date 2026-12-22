@@ -4,11 +4,12 @@ import { Bot, List, MessageSquareQuote } from "lucide-react";
 import { motion } from "motion/react";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Panel, Group, Separator } from "react-resizable-panels";
+import { Panel, Group } from "react-resizable-panels";
 import { useParams } from "react-router";
 import { useShallow } from "zustand/react/shallow";
 
 import { PanelLayoutLoading, toast, type EditorScrollRequest } from "@/components";
+import { EditorLeftSidebarSeparator } from "@/components/editor-left-sidebar-separator";
 import {
   EditorSidebarControlsContext,
   useEditorSidebarControls,
@@ -773,9 +774,9 @@ export function WritingPage() {
               </EditorSidebarPanelContent>
             </Panel>
 
-            <Separator
+            <EditorLeftSidebarSeparator
+              controls={editorSidebarControls}
               className="resize-handle writing-page-separator"
-              disabled={!editorSidebarControls.isLeftOpen}
             />
 
             <Panel
