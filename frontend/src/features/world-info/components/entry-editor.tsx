@@ -5,7 +5,7 @@
  * 注意：父组件应使用 key={entry.id} 来确保 entry 变化时组件重新挂载。
  */
 
-import { Box, Flex } from "@radix-ui/themes";
+import { Box } from "@radix-ui/themes";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Editor } from "@tiptap/react";
 import { useMemo, useCallback, useDeferredValue, useRef, useEffect, useState } from "react";
@@ -14,7 +14,7 @@ import { useTranslation } from "react-i18next";
 import {
   CollaborationErrorOverlay,
   MarkdownEditor,
-  Spinner,
+  MarkdownEditorLoading,
   type EditorScrollRequest,
 } from "@/components";
 import { toast } from "@/components/toast";
@@ -138,15 +138,7 @@ function useResolvedScrollRequest(
 }
 
 function EntryEditorLoading() {
-  return (
-    <Flex
-      align="center"
-      justify="center"
-      style={{ flex: 1, minHeight: 0, height: "100%" }}
-    >
-      <Spinner size={18} />
-    </Flex>
-  );
+  return <MarkdownEditorLoading scope="world-info" />;
 }
 
 export function EntryEditor(props: EntryEditorProps) {

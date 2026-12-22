@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import {
   CollaborationErrorOverlay,
   MarkdownEditor,
-  Spinner,
+  MarkdownEditorLoading,
   type EditorScrollRequest,
   type MarkdownEditorController,
   type MarkdownEditorSelection,
@@ -663,15 +663,7 @@ function NoteEditorContent({
 }
 
 function NoteEditorLoading() {
-  return (
-    <Flex
-      align="center"
-      justify="center"
-      style={{ flex: 1, minHeight: 0, height: "100%" }}
-    >
-      <Spinner size={18} />
-    </Flex>
-  );
+  return <MarkdownEditorLoading scope="note" />;
 }
 
 export function NoteEditor(props: NoteEditorProps) {

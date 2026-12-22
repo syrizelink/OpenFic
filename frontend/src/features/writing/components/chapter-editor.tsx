@@ -1337,9 +1337,21 @@ function ChapterEditorContent({
   );
 }
 
+const NOOP = () => {};
+
 function ChapterEditorLoading() {
   return (
     <Box className="chapter-editor-shell">
+      <EditorToolbar
+        editor={null}
+        onSave={NOOP}
+        isSaving={false}
+        hasChanges={false}
+        isAgentLocked
+        onOpenFind={NOOP}
+        onOpenReplace={NOOP}
+        showChapterTools
+      />
       <Flex
         align="center"
         justify="center"
@@ -1554,8 +1566,6 @@ function CollaborativeChapterEditor(
   return <ConnectedChapterEditor {...props} />;
 }
 
-const NOOP = () => {};
-
 function ChapterEditorConnectingPreview({
   chapter,
   scrollTop,
@@ -1639,6 +1649,8 @@ function ChapterEditorConnectingPreview({
         isSaving={false}
         hasChanges={false}
         isAgentLocked
+        onOpenFind={NOOP}
+        onOpenReplace={NOOP}
         showChapterTools
       />
 
