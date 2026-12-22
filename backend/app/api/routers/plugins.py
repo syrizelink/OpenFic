@@ -531,7 +531,7 @@ async def declarative_view(
 
     plugin = manager.get(plugin_id)
     view = next((v for v in plugin.manifest.views if v.id == view_id), None)
-    if view is None or (operation == "status" and view.slot != "statusbar") or (
+    if view is None or (operation == "status" and view.slot not in {"statusbar", "editor.statusbar"}) or (
         operation != "status" and view.renderer != "declarative"
     ):
         raise PluginError("Declarative view is unavailable", 404)

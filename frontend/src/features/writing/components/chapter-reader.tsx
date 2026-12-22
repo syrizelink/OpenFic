@@ -194,6 +194,7 @@ const ChapterReaderItem = memo(function ChapterReaderItem({
 });
 
 interface ChapterReaderStatusBarProps {
+  projectId: string;
   chapters: ChapterListItem[];
   chapterIndexById: Map<string, number>;
   fallbackChapterId: string;
@@ -202,6 +203,7 @@ interface ChapterReaderStatusBarProps {
 }
 
 const ChapterReaderStatusBar = memo(function ChapterReaderStatusBar({
+  projectId,
   chapters,
   chapterIndexById,
   fallbackChapterId,
@@ -212,10 +214,15 @@ const ChapterReaderStatusBar = memo(function ChapterReaderStatusBar({
   const currentChapterId = useWritingStore((s) => s.currentChapterId) ?? fallbackChapterId;
   const activeChapterIndex = chapterIndexById.get(currentChapterId) ?? 0;
   const activeChapterMeta = chapters[activeChapterIndex];
+  const pluginContext = useMemo(
+    () => ({ projectId, chapterId: currentChapterId, kind: "chapter" as const }),
+    [projectId, currentChapterId],
+  );
 
   return (
     <EditorStatusBar
       scope="chapter"
+      pluginContext={pluginContext}
       count={hideWordCount ? undefined : (activeChapterMeta?.wordCount ?? 0)}
       chapterMode="read"
       onChapterModeChange={(mode) => {
@@ -640,6 +647,7 @@ export function ChapterReader({
       </div>
 
       <ChapterReaderStatusBar
+        projectId={projectId}
         chapters={chapters}
         chapterIndexById={chapterIndexById}
         fallbackChapterId={initialChapterId}

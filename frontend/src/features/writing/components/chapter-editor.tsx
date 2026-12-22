@@ -1211,6 +1211,11 @@ function ChapterEditorContent({
     ],
   );
 
+  const statusBarPluginContext = useMemo(
+    () => ({ projectId: chapter.projectId, chapterId: chapter.id, kind: "chapter" as const }),
+    [chapter.projectId, chapter.id],
+  );
+
   return (
     <Box
       ref={shellRef}
@@ -1305,6 +1310,7 @@ function ChapterEditorContent({
 
         <EditorStatusBar
           scope="chapter"
+          pluginContext={statusBarPluginContext}
           count={wordCount}
           chapterMode={onEnterReadMode ? "edit" : undefined}
           chapterModeLoading={isEnteringReadMode}
@@ -1620,6 +1626,10 @@ function ChapterEditorConnectingPreview({
   );
 
   const pendingLabel = t("writing.collaborationPending");
+  const statusBarPluginContext = useMemo(
+    () => ({ projectId: chapter.projectId, chapterId: chapter.id, kind: "chapter" as const }),
+    [chapter.projectId, chapter.id],
+  );
 
   return (
     <Box className="chapter-editor-shell">
@@ -1662,6 +1672,7 @@ function ChapterEditorConnectingPreview({
 
       <EditorStatusBar
         scope="chapter"
+        pluginContext={statusBarPluginContext}
         count={chapter.wordCount}
         chapterMode={onEnterReadMode ? "edit" : undefined}
         chapterModeLoading={isEnteringReadMode}

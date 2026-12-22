@@ -60,6 +60,20 @@
   height: 100%;
 }
 
+.editor-status-bar__section {
+  flex: 0 0 auto;
+}
+
+.editor-status-bar__plugin-items {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--gray-11);
+  font-size: var(--font-size-xs);
+  line-height: 1;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .editor-status-bar__item:not([data-button]) {
   padding: 0 8px;
 }

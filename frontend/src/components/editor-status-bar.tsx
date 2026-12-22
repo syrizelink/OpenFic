@@ -7,6 +7,7 @@ import {
   useAppShell,
   useAssistantSidebarOpen,
 } from "@/features/app-shell/components/app-shell-context";
+import { PluginStatusItems } from "@/features/plugins/plugin-status-items";
 import type { MarkdownEditorMode } from "@/stores";
 
 import { useEditorSidebarControlsContext, useLeftSidebarOpen } from "./editor-sidebar-controls";
@@ -17,6 +18,15 @@ export type EditorStatusBarScope = "chapter" | "note" | "world-info" | "characte
 export type EditorSaveStatus = "saving" | "saved" | "unsaved";
 export type ChapterEditorMode = "edit" | "read";
 
+export interface EditorStatusBarPluginContext {
+  projectId?: string | null;
+  chapterId?: string;
+  noteId?: string;
+  characterId?: string;
+  entryId?: string;
+  kind: EditorStatusBarScope;
+}
+
 interface EditorStatusBlock {
   id: string;
   side: "left" | "right";
@@ -26,6 +36,7 @@ interface EditorStatusBlock {
 
 interface EditorStatusBarProps {
   scope?: EditorStatusBarScope;
+  pluginContext?: EditorStatusBarPluginContext;
   count?: number;
   countLabel?: string;
   saveStatus?: EditorSaveStatus;
@@ -81,6 +92,7 @@ const RightSidebarToggleButton = memo(function RightSidebarToggleButton() {
 
 export const EditorStatusBar = memo(function EditorStatusBar({
   scope,
+  pluginContext,
   count,
   countLabel,
   saveStatus,
@@ -277,6 +289,37 @@ export const EditorStatusBar = memo(function EditorStatusBar({
       : []),
   ];
 
+  const renderSection = (side: "left" | "right") => (
+    <Flex
+      align="center"
+      className="editor-status-bar__section"
+      data-side={side}
+    >
+      {blocks
+        .filter(
+          (block) =>
+            block.side === side &&
+            (!block.scopes || (scope !== undefined && block.scopes.includes(scope))),
+        )
+        .map((block) => (
+          <span
+            key={block.id}
+            className="editor-status-bar__item"
+            data-button={
+              block.id === "left-sidebar" ||
+              block.id === "right-sidebar" ||
+              block.id === "chapter-mode" ||
+              block.id === "markdown-mode" ||
+              undefined
+            }
+            data-slot={block.id}
+          >
+            {block.content}
+          </span>
+        ))}
+    </Flex>
+  );
+
   return (
     <Flex
       className="editor-status-bar"
@@ -284,37 +327,15 @@ export const EditorStatusBar = memo(function EditorStatusBar({
       align="center"
       data-scope={scope}
     >
-      {(["left", "right"] as const).map((side) => (
-        <Flex
-          key={side}
-          align="center"
-          className="editor-status-bar__section"
-          data-side={side}
-        >
-          {blocks
-            .filter(
-              (block) =>
-                block.side === side &&
-                (!block.scopes || (scope !== undefined && block.scopes.includes(scope))),
-            )
-            .map((block) => (
-              <span
-                key={block.id}
-                className="editor-status-bar__item"
-                data-button={
-                  block.id === "left-sidebar" ||
-                  block.id === "right-sidebar" ||
-                  block.id === "chapter-mode" ||
-                  block.id === "markdown-mode" ||
-                  undefined
-                }
-                data-slot={block.id}
-              >
-                {block.content}
-              </span>
-            ))}
-        </Flex>
-      ))}
+      {renderSection("left")}
+      {pluginContext && (
+        <PluginStatusItems
+          slot="editor.statusbar"
+          context={pluginContext as unknown as Record<string, unknown>}
+          className="editor-status-bar__plugin-items"
+        />
+      )}
+      {renderSection("right")}
     </Flex>
   );
 });
