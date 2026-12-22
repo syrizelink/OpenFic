@@ -35,6 +35,7 @@ export function PluginStatusItems({
       plugin.views.filter((view) => view.slot === slot).map((view) => ({ plugin, view })),
     );
   if (!entries.length) return null;
+  const contextKey = JSON.stringify(context ?? {});
   return (
     <div
       className={
@@ -44,7 +45,7 @@ export function PluginStatusItems({
     >
       {entries.map(({ plugin, view }) => (
         <PluginStatusItem
-          key={`${plugin.id}:${plugin.version}:${plugin.reload_revision}:${slot}:${view.id}`}
+          key={`${plugin.id}:${plugin.version}:${plugin.reload_revision}:${slot}:${view.id}:${contextKey}`}
           plugin={plugin}
           view={view}
           slot={slot}
