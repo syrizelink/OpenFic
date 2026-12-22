@@ -1,7 +1,7 @@
 import { Box, Flex, IconButton, Tooltip } from "@radix-ui/themes";
 import { PanelLeft } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import type { KeyboardEvent, PointerEvent } from "react";
+import type { KeyboardEvent, PointerEvent, RefObject } from "react";
 
 import "./sidebar-brand.css";
 
@@ -15,6 +15,7 @@ import {
 interface SidebarBrandProps {
   isExpanded: boolean;
   isHovered: boolean;
+  brandButtonRef?: RefObject<HTMLDivElement | null>;
   expandLabel: string;
   projectsLabel: string;
   collapseLabel: string;
@@ -28,6 +29,7 @@ interface SidebarBrandProps {
 export function SidebarBrand({
   isExpanded,
   isHovered,
+  brandButtonRef,
   expandLabel,
   projectsLabel,
   collapseLabel,
@@ -52,6 +54,7 @@ export function SidebarBrand({
       style={{ height: SIDEBAR_ITEM_HEIGHT, flexShrink: 0 }}
     >
       <div
+        ref={brandButtonRef}
         className="sidebar-brand-button"
         data-expanded={isExpanded ? "true" : "false"}
         data-hovered={!isExpanded && isHovered ? "true" : undefined}

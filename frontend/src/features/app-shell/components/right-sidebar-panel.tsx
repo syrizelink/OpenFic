@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Panel, Separator, usePanelRef } from "react-resizable-panels";
 
 import { useAppShell, useAssistantSidebarOpen } from "./app-shell-context";
@@ -29,7 +29,33 @@ export function RightSidebarPanel({ id, children }: RightSidebarPanelProps) {
   isAssistantSidebarOpenRef.current = isAssistantSidebarOpen;
   const isTransitioningRef = useRef(false);
   const closedByDragRef = useRef(false);
+  const isPointerDraggingRef = useRef(false);
+  const pointerCleanupRef = useRef<(() => void) | null>(null);
   const [isDragClosing, setIsDragClosing] = useState(false);
+
+  useEffect(
+    () => () => {
+      pointerCleanupRef.current?.();
+      pointerCleanupRef.current = null;
+    },
+    [],
+  );
+
+  const handleSeparatorPointerDown = useCallback(() => {
+    pointerCleanupRef.current?.();
+    isPointerDraggingRef.current = true;
+    const endPointerDrag = () => {
+      isPointerDraggingRef.current = false;
+      pointerCleanupRef.current?.();
+      pointerCleanupRef.current = null;
+    };
+    window.addEventListener("pointerup", endPointerDrag, { once: true });
+    window.addEventListener("pointercancel", endPointerDrag, { once: true });
+    pointerCleanupRef.current = () => {
+      window.removeEventListener("pointerup", endPointerDrag);
+      window.removeEventListener("pointercancel", endPointerDrag);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isDragClosing) return;
@@ -182,6 +208,7 @@ export function RightSidebarPanel({ id, children }: RightSidebarPanelProps) {
       <Separator
         className="resize-handle right-sidebar-separator"
         disabled={isDisabled}
+        onPointerDown={handleSeparatorPointerDown}
       />
       <Panel
         id={id}
@@ -206,7 +233,9 @@ export function RightSidebarPanel({ id, children }: RightSidebarPanelProps) {
           if (size.inPixels > COLLAPSED_WIDTH + 1) expandedWidthRef.current = size.inPixels;
           else if (previous && previous.inPixels > COLLAPSED_WIDTH + 1) {
             closedByDragRef.current = true;
-            setIsDragClosing(true);
+            if (isPointerDraggingRef.current) {
+              setIsDragClosing(true);
+            }
             closeAssistantSidebar();
           }
         }}

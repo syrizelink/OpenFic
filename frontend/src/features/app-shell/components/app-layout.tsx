@@ -63,6 +63,8 @@ export function AppLayout({
     return window.innerWidth >= 768;
   });
   const layoutRootRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const isDesktopSidebarExpandedRef = useRef(false);
   const assistantSidebarRef = useRef<AssistantSidebarHandle | null>(null);
   const assistantSidebarContainerRef = useRef<HTMLDivElement | null>(null);
   const assistantSidebarProjectIdRef = useRef<string | null>(null);
@@ -73,6 +75,33 @@ export function AppLayout({
   const handleSidebarWidthChange = useCallback((width: number) => {
     layoutRootRef.current?.style.setProperty("--app-sidebar-width", `${width}px`);
   }, []);
+  const isAssistantSidebarVisible = Boolean(assistantSidebarHost?.isActive);
+  const syncBackgroundInert = useCallback(
+    (desktopExpanded: boolean, assistantVisible: boolean, assistantOpen: boolean) => {
+      if (contentRef.current) {
+        contentRef.current.inert = desktopExpanded;
+      }
+      if (assistantSidebarContainerRef.current) {
+        assistantSidebarContainerRef.current.inert =
+          desktopExpanded || !assistantVisible || !assistantOpen;
+      }
+    },
+    [],
+  );
+  const handleDesktopExpandedChange = useCallback(
+    (expanded: boolean) => {
+      isDesktopSidebarExpandedRef.current = expanded;
+      syncBackgroundInert(expanded, isAssistantSidebarVisible, isAssistantSidebarOpenRef.current);
+    },
+    [isAssistantSidebarVisible, syncBackgroundInert],
+  );
+  useLayoutEffect(() => {
+    syncBackgroundInert(
+      isDesktopSidebarExpandedRef.current,
+      isAssistantSidebarVisible,
+      isAssistantSidebarOpen,
+    );
+  }, [isAssistantSidebarOpen, isAssistantSidebarVisible, syncBackgroundInert]);
 
   useEffect(() => {
     try {
@@ -206,8 +235,6 @@ export function AppLayout({
     ],
   );
 
-  const isAssistantSidebarVisible = Boolean(assistantSidebarHost?.isActive);
-
   return (
     <AppShellContext.Provider value={contextValue}>
       <AssistantSidebarVisibilityContext.Provider value={isAssistantSidebarOpen}>
@@ -223,9 +250,13 @@ export function AppLayout({
               themeMode={themeMode}
               onToggleTheme={onToggleTheme}
               onSidebarWidthChange={handleSidebarWidthChange}
+              onDesktopExpandedChange={handleDesktopExpandedChange}
             />
 
-            <div className="app-layout-content">
+            <div
+              ref={contentRef}
+              className="app-layout-content"
+            >
               <Outlet />
             </div>
             {assistantSidebarHost ? (

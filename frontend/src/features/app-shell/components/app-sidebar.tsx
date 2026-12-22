@@ -40,6 +40,7 @@ interface AppSidebarProps {
   themeMode: ThemeMode;
   onToggleTheme: () => void;
   onSidebarWidthChange: (width: number) => void;
+  onDesktopExpandedChange?: (expanded: boolean) => void;
 }
 
 export const AppSidebar = memo(function AppSidebar({
@@ -47,6 +48,7 @@ export const AppSidebar = memo(function AppSidebar({
   themeMode,
   onToggleTheme,
   onSidebarWidthChange,
+  onDesktopExpandedChange,
 }: AppSidebarProps) {
   const { t, i18n } = useTranslation();
   const location = useLocation();
@@ -68,6 +70,8 @@ export const AppSidebar = memo(function AppSidebar({
   const [isExpanded, setIsExpanded] = useState(false);
   const [isLogoHovered, setIsLogoHovered] = useState(false);
   const [shouldAnimateTheme, setShouldAnimateTheme] = useState(false);
+  const brandButtonRef = useRef<HTMLDivElement | null>(null);
+  const restoreFocusOnCollapseRef = useRef(false);
   const logoPointerInsideRef = useRef(false);
   const prevAppearanceRef = useRef(appearance);
   const prevThemeModeRef = useRef(themeMode);
@@ -87,10 +91,28 @@ export const AppSidebar = memo(function AppSidebar({
     prevPathnameRef.current = location.pathname;
   }, [closeSidebar, isExpanded, isMobile, isSidebarOpen, location.pathname]);
 
+  useLayoutEffect(() => {
+    onDesktopExpandedChange?.(!isMobile && isExpanded);
+  }, [isExpanded, isMobile, onDesktopExpandedChange]);
+
+  useLayoutEffect(
+    () => () => {
+      onDesktopExpandedChange?.(false);
+    },
+    [onDesktopExpandedChange],
+  );
+
+  useEffect(() => {
+    if (isMobile || isExpanded || !restoreFocusOnCollapseRef.current) return;
+    restoreFocusOnCollapseRef.current = false;
+    brandButtonRef.current?.focus();
+  }, [isExpanded, isMobile]);
+
   useEffect(() => {
     if (isMobile || !isExpanded) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        restoreFocusOnCollapseRef.current = true;
         setIsExpanded(false);
       }
     };
@@ -224,7 +246,10 @@ export const AppSidebar = memo(function AppSidebar({
 
     logoPointerInsideRef.current = false;
     setIsLogoHovered(false);
-    setIsExpanded((prev) => !prev);
+    setIsExpanded((prev) => {
+      if (prev) restoreFocusOnCollapseRef.current = true;
+      return !prev;
+    });
   }, [closeSidebar, isMobile]);
 
   const handleLogoPointerEnter = useCallback(() => {
@@ -257,6 +282,18 @@ export const AppSidebar = memo(function AppSidebar({
     [isExpanded, isLogoHovered],
   );
 
+  const handleBackdropClick = useCallback(() => {
+    if (isMobile) {
+      closeSidebar();
+      return;
+    }
+
+    logoPointerInsideRef.current = false;
+    setIsLogoHovered(false);
+    restoreFocusOnCollapseRef.current = true;
+    setIsExpanded(false);
+  }, [closeSidebar, isMobile]);
+
   const handleDismiss = useCallback(() => {
     if (isMobile) {
       closeSidebar();
@@ -265,11 +302,15 @@ export const AppSidebar = memo(function AppSidebar({
 
     logoPointerInsideRef.current = false;
     setIsLogoHovered(false);
+    restoreFocusOnCollapseRef.current = false;
     setIsExpanded(false);
   }, [closeSidebar, isMobile]);
 
   const navigateToProjects = useCallback(() => {
-    if (!isMobile) setIsExpanded(false);
+    if (!isMobile) {
+      restoreFocusOnCollapseRef.current = false;
+      setIsExpanded(false);
+    }
     navigate("/");
   }, [isMobile, navigate]);
 
@@ -277,6 +318,7 @@ export const AppSidebar = memo(function AppSidebar({
     if (isMobile) {
       closeSidebar();
     } else {
+      restoreFocusOnCollapseRef.current = false;
       setIsExpanded(false);
     }
     openSettings();
@@ -303,7 +345,7 @@ export const AppSidebar = memo(function AppSidebar({
         className="app-sidebar-backdrop"
         data-open={isOverlayOpen ? "true" : "false"}
         aria-hidden="true"
-        onClick={handleDismiss}
+        onClick={handleBackdropClick}
       />
 
       <div
@@ -321,6 +363,7 @@ export const AppSidebar = memo(function AppSidebar({
           <SidebarBrand
             isExpanded={isMobile || isExpanded}
             isHovered={isLogoHovered}
+            brandButtonRef={brandButtonRef}
             expandLabel={t("topbar.expand")}
             projectsLabel={t("topbar.projects")}
             collapseLabel={t("topbar.collapse")}
