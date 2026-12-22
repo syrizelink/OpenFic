@@ -2,7 +2,6 @@ import { Flex } from "@radix-ui/themes";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { ChartNoAxesCombined, Globe, LibraryBig, UserRound, Workflow } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
 import {
   memo,
   useCallback,
@@ -30,11 +29,7 @@ import type { RecentProject } from "@/lib/recent-projects";
 import type { ThemeMode } from "@/lib/theme";
 
 import { useAppShell } from "./app-shell-context";
-import {
-  SIDEBAR_COLLAPSED_WIDTH,
-  SIDEBAR_EXPANDED_WIDTH,
-  type AppSidebarNavItem,
-} from "./app-sidebar.constants";
+import { SIDEBAR_COLLAPSED_WIDTH, type AppSidebarNavItem } from "./app-sidebar.constants";
 import { SidebarActions } from "./sidebar-actions";
 import { SidebarBrand } from "./sidebar-brand";
 import { SidebarDivider } from "./sidebar-nav";
@@ -79,23 +74,29 @@ export const AppSidebar = memo(function AppSidebar({
   const prevPathnameRef = useRef(location.pathname);
   const lastOpenedProjectIdRef = useRef<string | null>(null);
 
-  const sidebarWidth = isMobile
-    ? SIDEBAR_EXPANDED_WIDTH
-    : isExpanded
-      ? SIDEBAR_EXPANDED_WIDTH
-      : SIDEBAR_COLLAPSED_WIDTH;
-
   useLayoutEffect(() => {
-    onSidebarWidthChange(isMobile ? 0 : sidebarWidth);
-  }, [isMobile, onSidebarWidthChange, sidebarWidth]);
+    onSidebarWidthChange(isMobile ? 0 : SIDEBAR_COLLAPSED_WIDTH);
+  }, [isMobile, onSidebarWidthChange]);
 
   useEffect(() => {
-    if (isMobile && isSidebarOpen && prevPathnameRef.current !== location.pathname) {
-      closeSidebar();
+    if (prevPathnameRef.current !== location.pathname) {
+      if (isMobile && isSidebarOpen) closeSidebar();
+      if (!isMobile && isExpanded) setIsExpanded(false);
     }
 
     prevPathnameRef.current = location.pathname;
-  }, [closeSidebar, isMobile, isSidebarOpen, location.pathname]);
+  }, [closeSidebar, isExpanded, isMobile, isSidebarOpen, location.pathname]);
+
+  useEffect(() => {
+    if (isMobile || !isExpanded) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsExpanded(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isExpanded, isMobile]);
 
   useEffect(() => {
     if (
@@ -256,13 +257,27 @@ export const AppSidebar = memo(function AppSidebar({
     [isExpanded, isLogoHovered],
   );
 
+  const handleDismiss = useCallback(() => {
+    if (isMobile) {
+      closeSidebar();
+      return;
+    }
+
+    logoPointerInsideRef.current = false;
+    setIsLogoHovered(false);
+    setIsExpanded(false);
+  }, [closeSidebar, isMobile]);
+
   const navigateToProjects = useCallback(() => {
+    if (!isMobile) setIsExpanded(false);
     navigate("/");
-  }, [navigate]);
+  }, [isMobile, navigate]);
 
   const handleOpenSettings = useCallback(() => {
     if (isMobile) {
       closeSidebar();
+    } else {
+      setIsExpanded(false);
     }
     openSettings();
   }, [closeSidebar, isMobile, openSettings]);
@@ -279,35 +294,23 @@ export const AppSidebar = memo(function AppSidebar({
     [queryClient],
   );
 
+  const isOverlayOpen = isMobile ? isSidebarOpen : isExpanded;
+
   return (
     <>
-      <AnimatePresence initial={false}>
-        {isMobile && isSidebarOpen && (
-          <motion.div
-            {...mobileSidebarBackdropSwipeHandlers}
-            key="mobile-sidebar-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-            style={{
-              position: "fixed",
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: "var(--app-status-bar-height)",
-              background: "rgba(0, 0, 0, 0.36)",
-              zIndex: 99,
-            }}
-            onClick={closeSidebar}
-          />
-        )}
-      </AnimatePresence>
+      <div
+        {...(isMobile ? mobileSidebarBackdropSwipeHandlers : undefined)}
+        className="app-sidebar-backdrop"
+        data-open={isOverlayOpen ? "true" : "false"}
+        aria-hidden="true"
+        onClick={handleDismiss}
+      />
 
       <div
         {...mobileSidebarSwipeHandlers}
         className={isMobile ? "app-sidebar mobile-sidebar-sheet" : "app-sidebar"}
         data-mobile={isMobile ? "true" : "false"}
+        data-expanded={!isMobile && isExpanded ? "true" : "false"}
         data-open={isMobile ? String(isSidebarOpen) : undefined}
       >
         <Flex
@@ -340,7 +343,7 @@ export const AppSidebar = memo(function AppSidebar({
               closeLabel: t("common.close"),
               onRemove: handleRemoveRecentProject,
             }}
-            onNavigate={closeSidebar}
+            onNavigate={handleDismiss}
           />
 
           <SidebarActions
@@ -369,6 +372,13 @@ export const AppSidebar = memo(function AppSidebar({
           />
         </Flex>
       </div>
+      {!isMobile && (
+        <div
+          className="app-sidebar-border"
+          data-expanded={isExpanded ? "true" : "false"}
+          aria-hidden="true"
+        />
+      )}
     </>
   );
 });

@@ -10,9 +10,7 @@
   border-radius: 8px;
   background-color: transparent;
   overflow: hidden;
-  transition:
-    width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.15s ease;
+  transition: transform 0.15s ease;
 }
 
 .sidebar-brand-button[data-expanded="true"] {

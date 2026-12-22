@@ -92,7 +92,7 @@ export function SidebarNavItem({
           aria-label={label}
           aria-current={active ? "page" : undefined}
           className="app-sidebar-nav-link"
-          style={{ display: "block", width: "100%" }}
+          style={{ display: "block", width: isExpanded ? "100%" : SIDEBAR_ITEM_HEIGHT }}
           onClick={onNavigate}
         >
           {content}
