@@ -38,6 +38,7 @@ export interface SidebarTab {
   entityId?: string;
   taskId?: string | null;
   title: string;
+  customTitle?: boolean;
 }
 
 interface RightSidebarTabsProps {

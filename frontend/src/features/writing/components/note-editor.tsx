@@ -276,6 +276,7 @@ function NoteEditorContent({
 
     const draftToSave = latestDraftRef.current;
     const draftUpdatedAt = latestDraftUpdatedAtRef.current;
+    const titleChanged = draftToSave.title !== lastSavedDraftRef.current.title;
     const contentLimit = getEditorContentLimit(draftToSave.content);
     if (!contentLimit.isWithinLimit) {
       persistWorkingCopy(draftToSave, baseUpdatedAtRef.current, draftUpdatedAt);
@@ -302,7 +303,9 @@ function NoteEditorContent({
       };
       baseUpdatedAtRef.current = updatedNote.updatedAt;
       void clearWorkingCopy(draftToSave, draftUpdatedAt);
-      updateTabTitle(`note:${updatedNote.id}`, latestDraftRef.current.title);
+      updateTabTitle(`note:${updatedNote.id}`, latestDraftRef.current.title, {
+        preserveCustomTitle: !titleChanged,
+      });
       onNoteUpdate?.(updatedNote);
       const isDirty = !areWritingWorkingCopyDraftsEqual(
         latestDraftRef.current,
@@ -356,7 +359,7 @@ function NoteEditorContent({
       titleRef.current = note.title;
       queueMicrotask(() => {
         setTitle(draft.title);
-        updateTabTitle(`note:${note.id}`, note.title);
+        updateTabTitle(`note:${note.id}`, note.title, { preserveCustomTitle: true });
         onNoteUpdate?.(note);
       });
     }
@@ -380,7 +383,7 @@ function NoteEditorContent({
       lastSavedDraftRef.current = { ...lastSavedDraftRef.current, title: note.title };
       baseUpdatedAtRef.current = note.updatedAt;
       setTitle(note.title);
-      updateTabTitle(`note:${note.id}`, note.title);
+      updateTabTitle(`note:${note.id}`, note.title, { preserveCustomTitle: true });
     }
   }, [isCollaborative, note.id, note.title, note.updatedAt, updateTabTitle]);
 

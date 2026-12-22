@@ -27,14 +27,23 @@ interface TabsActions {
     type?: "chapter" | "note",
     options?: { activate?: boolean; customTitle?: boolean },
   ) => void;
-  openSingleTab: (refId: string, title: string, type?: "chapter" | "note") => void;
+  openSingleTab: (
+    refId: string,
+    title: string,
+    type?: "chapter" | "note",
+    options?: { customTitle?: boolean },
+  ) => void;
   replaceActiveChapterTab: (chapterId: string, title: string, scrollTop: number) => boolean;
   closeTab: (tabId: string) => void;
   closeOtherTabs: (tabId: string) => void;
   closeAllTabs: () => void;
   setActiveTab: (tabId: string | null) => void;
   toggleLock: (tabId: string) => void;
-  updateTabTitle: (tabId: string, title: string) => void;
+  updateTabTitle: (
+    tabId: string,
+    title: string,
+    options?: { preserveCustomTitle?: boolean },
+  ) => void;
   updateTabScrollPosition: (tabId: string, scrollTop: number) => void;
   syncTabsWithChapters: (chapters: { id: string; title: string }[]) => void;
   syncTabs: (items: { id: string; title: string }[], type: "chapter" | "note") => void;
@@ -190,7 +199,7 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
     persistTabs(currentProjectId, newTabs, nextActiveId);
   },
 
-  openSingleTab: (refId, title, type = "chapter") => {
+  openSingleTab: (refId, title, type = "chapter", options) => {
     const { currentProjectId } = get();
     const newTab: EditorTab = {
       id: `${type}:${refId}`,
@@ -199,6 +208,7 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
       title,
       isLocked: false,
       scrollTop: 0,
+      ...(options?.customTitle ? { customTitle: true } : {}),
     };
 
     set({
@@ -217,7 +227,9 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
     const existingTab = tabs.find((t) => t.id === targetTabId);
     if (existingTab) {
       const newTabs = tabs.map((t) =>
-        t.id === targetTabId ? { ...t, title, scrollTop: nextScrollTop } : t,
+        t.id === targetTabId
+          ? { ...t, title: t.customTitle ? t.title : title, scrollTop: nextScrollTop }
+          : t,
       );
       set({ tabs: newTabs, activeTabId: targetTabId });
       persistTabs(currentProjectId, newTabs, targetTabId);
@@ -322,9 +334,15 @@ export const useTabsStore = create<TabsStore>()((set, get) => ({
     persistTabs(currentProjectId, newTabs, activeTabId);
   },
 
-  updateTabTitle: (tabId, title) => {
+  updateTabTitle: (tabId, title, options) => {
     const { tabs, activeTabId, currentProjectId } = get();
-    const newTabs = tabs.map((t) => (t.id === tabId ? { ...t, title } : t));
+    const newTabs = tabs.map((t) => {
+      if (t.id !== tabId) return t;
+      if (options?.preserveCustomTitle && t.customTitle) return t;
+      const nextTab = { ...t, title };
+      delete nextTab.customTitle;
+      return nextTab;
+    });
     set({ tabs: newTabs });
     persistTabs(currentProjectId, newTabs, activeTabId);
   },

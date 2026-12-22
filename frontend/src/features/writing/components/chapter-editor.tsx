@@ -922,7 +922,7 @@ function ChapterEditorContent({
       titleRef.current = nextTitle;
       queueMicrotask(() => {
         setTitle(nextTitle);
-        updateTabTitle(chapter.id, nextTitle);
+        updateTabTitle(chapter.id, nextTitle, { preserveCustomTitle: true });
       });
     }
 
@@ -987,7 +987,7 @@ function ChapterEditorContent({
       lastSavedDraftRef.current = { ...lastSavedDraftRef.current, title: chapter.title };
       baseUpdatedAtRef.current = chapter.updatedAt;
       setTitle(chapter.title);
-      updateTabTitle(chapter.id, chapter.title);
+      updateTabTitle(chapter.id, chapter.title, { preserveCustomTitle: true });
     }
   }, [isCollaborative, chapter.title, chapter.updatedAt, chapter.id, updateTabTitle]);
 

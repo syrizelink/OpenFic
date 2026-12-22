@@ -395,7 +395,9 @@ export function WritingPage() {
 
     const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
     if (activeTab.refId) {
-      openSingleTab(activeTab.refId, activeTab.title, activeTab.type);
+      openSingleTab(activeTab.refId, activeTab.title, activeTab.type, {
+        customTitle: activeTab.customTitle,
+      });
     } else {
       closeAllTabs();
     }

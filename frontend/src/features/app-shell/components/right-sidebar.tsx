@@ -142,7 +142,15 @@ export const RightSidebar = memo(
       .filter((tab) => {
         if (tab.kind !== "agent" || !tab.taskId || agentStates[tab.id]) return false;
         const index = unloadedTaskIds.indexOf(tab.taskId);
-        return index < 0 || unloadedTaskQueries[index].isPending;
+        if (index < 0) return true;
+        const query = unloadedTaskQueries[index];
+        if (query.isPending) return true;
+        if (query.isError) {
+          const status = (query.error as { response?: { status?: number } } | null)?.response
+            ?.status;
+          return status !== 404;
+        }
+        return false;
       })
       .map((tab) => tab.id);
     const runningTabIdsRef = useRef<string[]>([]);
@@ -351,7 +359,9 @@ export const RightSidebar = memo(
     }, []);
     const handleTitleChange = useCallback((id: string, title: string) => {
       setTabs((current) =>
-        current.map((tab) => (tab.id === id && tab.title !== title ? { ...tab, title } : tab)),
+        current.map((tab) =>
+          tab.id === id && !tab.customTitle && tab.title !== title ? { ...tab, title } : tab,
+        ),
       );
     }, []);
     const handleAppend = useCallback(
@@ -597,7 +607,12 @@ export const RightSidebar = memo(
           const shouldActivate = activate !== false;
           if (kind === "agent") {
             const id = `agent:${crypto.randomUUID()}`;
-            const tab: SidebarTab = { id, kind: "agent", title: title ?? "" };
+            const tab: SidebarTab = {
+              id,
+              kind: "agent",
+              title: title ?? "",
+              ...(title !== undefined ? { customTitle: true } : {}),
+            };
             const next = [...tabsRef.current, tab];
             tabsRef.current = next;
             setTabs((current) =>
@@ -614,11 +629,23 @@ export const RightSidebar = memo(
           const tabId = `${kind}:${entityId}`;
           const existing = tabsRef.current.find((tab) => tab.id === tabId);
           if (existing) {
+            const updatedExisting =
+              title !== undefined ? { ...existing, title, customTitle: true } : existing;
+            if (title !== undefined) {
+              tabsRef.current = tabsRef.current.map((tab) =>
+                tab.id === tabId ? updatedExisting : tab,
+              );
+              setTabs((current) =>
+                current.map((tab) =>
+                  tab.id === tabId ? { ...tab, title, customTitle: true } : tab,
+                ),
+              );
+            }
             if (shouldActivate) {
               pluginTabCallbacksRef.current.activateTab(tabId);
               pluginTabCallbacksRef.current.openAssistantSidebar();
             }
-            return toInfo(existing, activeIdRef.current);
+            return toInfo(updatedExisting, activeIdRef.current);
           }
           const matchedTitle = await resolveEntityTitle(kind, entityId);
           if (!active) {
@@ -629,17 +656,32 @@ export const RightSidebar = memo(
           }
           const latestExisting = tabsRef.current.find((tab) => tab.id === tabId);
           if (latestExisting) {
+            const updatedExisting =
+              title !== undefined
+                ? { ...latestExisting, title, customTitle: true }
+                : latestExisting;
+            if (title !== undefined) {
+              tabsRef.current = tabsRef.current.map((tab) =>
+                tab.id === tabId ? updatedExisting : tab,
+              );
+              setTabs((current) =>
+                current.map((tab) =>
+                  tab.id === tabId ? { ...tab, title, customTitle: true } : tab,
+                ),
+              );
+            }
             if (shouldActivate) {
               pluginTabCallbacksRef.current.activateTab(tabId);
               pluginTabCallbacksRef.current.openAssistantSidebar();
             }
-            return toInfo(latestExisting, activeIdRef.current);
+            return toInfo(updatedExisting, activeIdRef.current);
           }
           const tab: SidebarTab = {
             id: tabId,
             kind,
             entityId,
             title: title ?? matchedTitle,
+            ...(title !== undefined ? { customTitle: true } : {}),
           };
           const next = [...tabsRef.current, tab];
           tabsRef.current = next;

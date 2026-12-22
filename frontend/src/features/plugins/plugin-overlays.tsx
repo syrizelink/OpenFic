@@ -84,7 +84,10 @@ function OverlayOwner({ plugin }: { plugin: InstalledPlugin }) {
       }
       if (target.presentation === "popover" && !anchor)
         throw new Error("Popover requires an anchor");
-      setActive({ view: target, anchor, context });
+      const viewContext = { ...context };
+      delete viewContext.tabScope;
+      delete viewContext.enforceNullProject;
+      setActive({ view: target, anchor, context: viewContext });
     },
     [plugin, close],
   );
