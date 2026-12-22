@@ -15,7 +15,6 @@ export function EditorSidebarPanelContent({
     <div
       ref={controls.contentRef}
       className="editor-sidebar-panel-content"
-      style={{ width: controls.isLeftTransitioning ? controls.leftWidth : undefined }}
     >
       {children}
     </div>

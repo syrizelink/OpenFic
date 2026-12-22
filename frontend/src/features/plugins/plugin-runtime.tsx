@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { memo, useEffect } from "react";
 
 import { toast } from "@/components";
 import { apiClient, fetchChapter, fetchNote } from "@/lib/api-client";
@@ -85,7 +85,7 @@ interface PluginEvent {
   pluginId?: string;
 }
 
-export function PluginRuntime() {
+export const PluginRuntime = memo(function PluginRuntime() {
   const queryClient = useQueryClient();
   const { data: plugins = [] } = useQuery(pluginsQueryOptions);
   const editorReads = plugins.some(
@@ -257,4 +257,4 @@ export function PluginRuntime() {
     };
   }, [queryClient]);
   return <SelectionMenu />;
-}
+});

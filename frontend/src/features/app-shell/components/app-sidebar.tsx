@@ -1,9 +1,17 @@
-import { Box, Flex } from "@radix-ui/themes";
+import { Flex } from "@radix-ui/themes";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { ChartNoAxesCombined, Globe, LibraryBig, UserRound, Workflow } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams } from "react-router";
 
@@ -21,26 +29,27 @@ import type { RecentProject } from "@/lib/recent-projects";
 import type { ThemeMode } from "@/lib/theme";
 
 import { useAppShell } from "./app-shell-context";
-import {
-  SIDEBAR_COLLAPSED_WIDTH,
-  SIDEBAR_EXPANDED_WIDTH,
-  type AppSidebarNavItem,
-} from "./app-sidebar.constants";
+import { SIDEBAR_COLLAPSED_WIDTH, type AppSidebarNavItem } from "./app-sidebar.constants";
 import { SidebarActions } from "./sidebar-actions";
 import { SidebarBrand } from "./sidebar-brand";
 import { SidebarDivider } from "./sidebar-nav";
 import { SidebarNavigation } from "./sidebar-navigation";
 
-const MotionBox = motion.create(Box);
-const MotionFlex = motion.create(Flex);
-
 interface AppSidebarProps {
   appearance: "light" | "dark";
   themeMode: ThemeMode;
   onToggleTheme: () => void;
+  onSidebarWidthChange: (width: number) => void;
+  onDesktopExpandedChange?: (expanded: boolean) => void;
 }
 
-export function AppSidebar({ appearance, themeMode, onToggleTheme }: AppSidebarProps) {
+export const AppSidebar = memo(function AppSidebar({
+  appearance,
+  themeMode,
+  onToggleTheme,
+  onSidebarWidthChange,
+  onDesktopExpandedChange,
+}: AppSidebarProps) {
   const { t, i18n } = useTranslation();
   const location = useLocation();
   const navigate = useNavigate();
@@ -61,32 +70,56 @@ export function AppSidebar({ appearance, themeMode, onToggleTheme }: AppSidebarP
   const [isExpanded, setIsExpanded] = useState(false);
   const [isLogoHovered, setIsLogoHovered] = useState(false);
   const [shouldAnimateTheme, setShouldAnimateTheme] = useState(false);
+  const brandButtonRef = useRef<HTMLDivElement | null>(null);
+  const restoreFocusOnCollapseRef = useRef(false);
   const logoPointerInsideRef = useRef(false);
   const prevAppearanceRef = useRef(appearance);
   const prevThemeModeRef = useRef(themeMode);
   const prevPathnameRef = useRef(location.pathname);
   const lastOpenedProjectIdRef = useRef<string | null>(null);
 
-  const sidebarWidth = isMobile
-    ? SIDEBAR_EXPANDED_WIDTH
-    : isExpanded
-      ? SIDEBAR_EXPANDED_WIDTH
-      : SIDEBAR_COLLAPSED_WIDTH;
+  useLayoutEffect(() => {
+    onSidebarWidthChange(isMobile ? 0 : SIDEBAR_COLLAPSED_WIDTH);
+  }, [isMobile, onSidebarWidthChange]);
 
   useEffect(() => {
-    document.documentElement.style.setProperty(
-      "--app-sidebar-width",
-      `${isMobile ? 0 : sidebarWidth}px`,
-    );
-  }, [isMobile, sidebarWidth]);
-
-  useEffect(() => {
-    if (isMobile && isSidebarOpen && prevPathnameRef.current !== location.pathname) {
-      closeSidebar();
+    if (prevPathnameRef.current !== location.pathname) {
+      if (isMobile && isSidebarOpen) closeSidebar();
+      if (!isMobile && isExpanded) setIsExpanded(false);
     }
 
     prevPathnameRef.current = location.pathname;
-  }, [closeSidebar, isMobile, isSidebarOpen, location.pathname]);
+  }, [closeSidebar, isExpanded, isMobile, isSidebarOpen, location.pathname]);
+
+  useLayoutEffect(() => {
+    onDesktopExpandedChange?.(!isMobile && isExpanded);
+  }, [isExpanded, isMobile, onDesktopExpandedChange]);
+
+  useLayoutEffect(
+    () => () => {
+      onDesktopExpandedChange?.(false);
+    },
+    [onDesktopExpandedChange],
+  );
+
+  useEffect(() => {
+    if (isMobile || isExpanded || !restoreFocusOnCollapseRef.current) return;
+    restoreFocusOnCollapseRef.current = false;
+    brandButtonRef.current?.focus();
+  }, [isExpanded, isMobile]);
+
+  useEffect(() => {
+    if (isMobile || !isExpanded) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if (event.key === "Escape") {
+        restoreFocusOnCollapseRef.current = true;
+        setIsExpanded(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isExpanded, isMobile]);
 
   useEffect(() => {
     if (
@@ -214,7 +247,10 @@ export function AppSidebar({ appearance, themeMode, onToggleTheme }: AppSidebarP
 
     logoPointerInsideRef.current = false;
     setIsLogoHovered(false);
-    setIsExpanded((prev) => !prev);
+    setIsExpanded((prev) => {
+      if (prev) restoreFocusOnCollapseRef.current = true;
+      return !prev;
+    });
   }, [closeSidebar, isMobile]);
 
   const handleLogoPointerEnter = useCallback(() => {
@@ -247,13 +283,44 @@ export function AppSidebar({ appearance, themeMode, onToggleTheme }: AppSidebarP
     [isExpanded, isLogoHovered],
   );
 
+  const handleBackdropClick = useCallback(() => {
+    if (isMobile) {
+      closeSidebar();
+      return;
+    }
+
+    logoPointerInsideRef.current = false;
+    setIsLogoHovered(false);
+    restoreFocusOnCollapseRef.current = true;
+    setIsExpanded(false);
+  }, [closeSidebar, isMobile]);
+
+  const handleDismiss = useCallback(() => {
+    if (isMobile) {
+      closeSidebar();
+      return;
+    }
+
+    logoPointerInsideRef.current = false;
+    setIsLogoHovered(false);
+    restoreFocusOnCollapseRef.current = false;
+    setIsExpanded(false);
+  }, [closeSidebar, isMobile]);
+
   const navigateToProjects = useCallback(() => {
+    if (!isMobile) {
+      restoreFocusOnCollapseRef.current = false;
+      setIsExpanded(false);
+    }
     navigate("/");
-  }, [navigate]);
+  }, [isMobile, navigate]);
 
   const handleOpenSettings = useCallback(() => {
     if (isMobile) {
       closeSidebar();
+    } else {
+      restoreFocusOnCollapseRef.current = false;
+      setIsExpanded(false);
     }
     openSettings();
   }, [closeSidebar, isMobile, openSettings]);
@@ -270,125 +337,92 @@ export function AppSidebar({ appearance, themeMode, onToggleTheme }: AppSidebarP
     [queryClient],
   );
 
+  const isOverlayOpen = isMobile ? isSidebarOpen : isExpanded;
+
   return (
     <>
-      <AnimatePresence initial={false}>
-        {isMobile && isSidebarOpen && (
-          <motion.div
-            {...mobileSidebarBackdropSwipeHandlers}
-            key="mobile-sidebar-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-            style={{
-              position: "fixed",
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: "var(--app-status-bar-height)",
-              background: "rgba(0, 0, 0, 0.36)",
-              zIndex: 99,
-            }}
-            onClick={closeSidebar}
-          />
-        )}
-      </AnimatePresence>
+      <div
+        {...(isMobile ? mobileSidebarBackdropSwipeHandlers : undefined)}
+        className="app-sidebar-backdrop"
+        data-open={isOverlayOpen ? "true" : "false"}
+        aria-hidden="true"
+        onClick={handleBackdropClick}
+      />
 
-      <AnimatePresence initial={false}>
-        <MotionBox
-          {...mobileSidebarSwipeHandlers}
-          className={isMobile ? "mobile-sidebar-sheet" : undefined}
-          data-open={isMobile ? String(isSidebarOpen) : undefined}
-          position="fixed"
-          top="0"
-          left="0"
-          bottom="var(--app-status-bar-height)"
-          initial={false}
-          animate={!isMobile ? { width: sidebarWidth } : undefined}
-          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-          style={{
-            width: isMobile ? SIDEBAR_EXPANDED_WIDTH : undefined,
-            borderRight: "1px solid var(--gray-a5)",
-            background: "color-mix(in srgb, var(--color-background) 92%, transparent)",
-            backdropFilter: "blur(12px)",
-            zIndex: 100,
-            overflow: "hidden",
-            boxShadow: isMobile && isSidebarOpen ? "var(--shadow-5)" : undefined,
-            clipPath: isMobile ? "inset(0 -64px 0 0)" : undefined,
-          }}
+      <div
+        {...mobileSidebarSwipeHandlers}
+        className={isMobile ? "app-sidebar mobile-sidebar-sheet" : "app-sidebar"}
+        data-mobile={isMobile ? "true" : "false"}
+        data-expanded={!isMobile && isExpanded ? "true" : "false"}
+        data-open={isMobile ? String(isSidebarOpen) : undefined}
+      >
+        <Flex
+          direction="column"
+          height="100%"
+          p="3"
         >
-          <Flex
-            direction="column"
-            height="100%"
-            p="3"
-          >
-            <SidebarBrand
-              isExpanded={isMobile || isExpanded}
-              isHovered={isLogoHovered}
-              expandLabel={t("topbar.expand")}
-              projectsLabel={t("topbar.projects")}
-              collapseLabel={t("topbar.collapse")}
-              onToggleExpanded={toggleExpanded}
-              onNavigateHome={navigateToProjects}
-              onPointerEnter={handleLogoPointerEnter}
-              onPointerLeave={handleLogoPointerLeave}
-              onPointerMove={handleLogoPointerMove}
-            />
+          <SidebarBrand
+            isExpanded={isMobile || isExpanded}
+            isHovered={isLogoHovered}
+            brandButtonRef={brandButtonRef}
+            expandLabel={t("topbar.expand")}
+            projectsLabel={t("topbar.projects")}
+            collapseLabel={t("topbar.collapse")}
+            onToggleExpanded={toggleExpanded}
+            onNavigateHome={navigateToProjects}
+            onPointerEnter={handleLogoPointerEnter}
+            onPointerLeave={handleLogoPointerLeave}
+            onPointerMove={handleLogoPointerMove}
+          />
 
-            <SidebarDivider isExpanded={isMobile || isExpanded} />
+          <SidebarDivider isExpanded={isMobile || isExpanded} />
 
-            <SidebarNavigation
-              items={navItems}
-              isExpanded={isMobile || isExpanded}
-              recentProjects={{
-                projects: recentProjects,
-                currentProjectId: projectId,
-                ariaLabel: t("topbar.recentProjects"),
-                closeLabel: t("common.close"),
-                onRemove: handleRemoveRecentProject,
-              }}
-              onNavigate={closeSidebar}
-            />
+          <SidebarNavigation
+            items={navItems}
+            isExpanded={isMobile || isExpanded}
+            recentProjects={{
+              projects: recentProjects,
+              currentProjectId: projectId,
+              ariaLabel: t("topbar.recentProjects"),
+              closeLabel: t("common.close"),
+              onRemove: handleRemoveRecentProject,
+            }}
+            onNavigate={handleDismiss}
+          />
 
-            <MotionFlex
-              layout
-              flexShrink="0"
-              direction={isMobile || isExpanded ? "row" : "column"}
-              align="center"
-              justify={isMobile || isExpanded ? "end" : "center"}
-              gap="1"
-              width="100%"
-              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-            >
-              <SidebarActions
-                appearance={appearance}
-                themeMode={themeMode}
-                isExpanded={isMobile || isExpanded}
-                shouldAnimateTheme={shouldAnimateTheme}
-                languageLabel={t("topbar.language")}
-                settingsLabel={t("topbar.settings")}
-                toggleThemeLabel={t("topbar.toggleTheme")}
-                themeTooltip={
-                  themeMode === "system"
-                    ? t("topbar.toggleLightMode")
-                    : themeMode === "light"
-                      ? t("topbar.toggleDarkMode")
-                      : t("topbar.toggleSystemMode")
-                }
-                languages={supportedLanguages.map((lang) => ({
-                  code: lang.code,
-                  name: lang.name,
-                }))}
-                currentLanguage={i18n.language}
-                onLanguageChange={handleLanguageChange}
-                onToggleTheme={handleThemeToggle}
-                onOpenSettings={handleOpenSettings}
-              />
-            </MotionFlex>
-          </Flex>
-        </MotionBox>
-      </AnimatePresence>
+          <SidebarActions
+            appearance={appearance}
+            themeMode={themeMode}
+            isExpanded={isMobile || isExpanded}
+            shouldAnimateTheme={shouldAnimateTheme}
+            languageLabel={t("topbar.language")}
+            settingsLabel={t("topbar.settings")}
+            toggleThemeLabel={t("topbar.toggleTheme")}
+            themeTooltip={
+              themeMode === "system"
+                ? t("topbar.toggleLightMode")
+                : themeMode === "light"
+                  ? t("topbar.toggleDarkMode")
+                  : t("topbar.toggleSystemMode")
+            }
+            languages={supportedLanguages.map((lang) => ({
+              code: lang.code,
+              name: lang.name,
+            }))}
+            currentLanguage={i18n.language}
+            onLanguageChange={handleLanguageChange}
+            onToggleTheme={handleThemeToggle}
+            onOpenSettings={handleOpenSettings}
+          />
+        </Flex>
+      </div>
+      {!isMobile && (
+        <div
+          className="app-sidebar-border"
+          data-expanded={isExpanded ? "true" : "false"}
+          aria-hidden="true"
+        />
+      )}
     </>
   );
-}
+});

@@ -1,7 +1,7 @@
 import { Dialog, IconButton, Popover } from "@radix-ui/themes";
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { pluginsQueryOptions, type InstalledPlugin, type PluginView } from "./api";
@@ -20,7 +20,7 @@ interface ActiveOverlay {
   context: Record<string, unknown>;
 }
 
-export function PluginOverlays() {
+export const PluginOverlays = memo(function PluginOverlays() {
   const { data: plugins = [] } = useQuery(pluginsQueryOptions);
   return (
     <div
@@ -37,7 +37,7 @@ export function PluginOverlays() {
         ))}
     </div>
   );
-}
+});
 
 function OverlayOwner({ plugin }: { plugin: InstalledPlugin }) {
   const [active, setActive] = useState<ActiveOverlay | null>(null);

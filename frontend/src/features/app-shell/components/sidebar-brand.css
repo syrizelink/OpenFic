@@ -1,3 +1,30 @@
+.sidebar-brand-button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  position: relative;
+  min-width: 40px;
+  width: 40px;
+  height: 40px;
+  cursor: pointer;
+  border-radius: 8px;
+  background-color: transparent;
+  overflow: hidden;
+  transition: transform 0.15s ease;
+}
+
+.sidebar-brand-button[data-expanded="true"] {
+  width: 160px;
+}
+
+.sidebar-brand-button[data-hovered="true"] {
+  background-color: var(--theme-hover-background);
+}
+
+.sidebar-brand-button:active {
+  transform: scale(0.97);
+}
+
 .sidebar-brand-logo {
   display: block;
   width: 24px;
@@ -28,6 +55,12 @@
   box-sizing: border-box;
   left: 40px;
   height: 40px;
+  opacity: 0;
+  transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sidebar-brand-wordmark-wrapper[data-expanded="true"] {
+  opacity: 1;
 }
 
 .sidebar-brand-wordmark {

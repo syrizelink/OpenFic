@@ -40,10 +40,13 @@ export function SidebarActions({
   const tooltipSide = isExpanded ? "top" : "right";
 
   return (
-    <>
-      <motion.div
-        layout
-        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+    <div
+      className="app-sidebar-actions"
+      data-expanded={isExpanded ? "true" : "false"}
+    >
+      <div
+        className="app-sidebar-actions__item"
+        data-slot-index="0"
       >
         <DropdownMenu.Root>
           <Tooltip
@@ -78,11 +81,11 @@ export function SidebarActions({
             ))}
           </DropdownMenu.Content>
         </DropdownMenu.Root>
-      </motion.div>
+      </div>
 
-      <motion.div
-        layout
-        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+      <div
+        className="app-sidebar-actions__item"
+        data-slot-index="1"
       >
         <Tooltip
           side={tooltipSide}
@@ -127,11 +130,11 @@ export function SidebarActions({
             </motion.div>
           </IconButton>
         </Tooltip>
-      </motion.div>
+      </div>
 
-      <motion.div
-        layout
-        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+      <div
+        className="app-sidebar-actions__item"
+        data-slot-index="2"
       >
         <Tooltip
           content={settingsLabel}
@@ -152,7 +155,7 @@ export function SidebarActions({
             />
           </IconButton>
         </Tooltip>
-      </motion.div>
-    </>
+      </div>
+    </div>
   );
 }

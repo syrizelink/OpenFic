@@ -1,4 +1,5 @@
 import { SegmentedControl } from "@radix-ui/themes";
+import { memo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useWritingStore } from "../store/use-writing-store";
@@ -16,7 +17,7 @@ interface WritingSidebarProps {
   onOpenSummary?: () => void;
 }
 
-export function WritingSidebar({
+export const WritingSidebar = memo(function WritingSidebar({
   projectId,
   onChapterSelect,
   onNoteSelect,
@@ -78,4 +79,4 @@ export function WritingSidebar({
       )}
     </div>
   );
-}
+});

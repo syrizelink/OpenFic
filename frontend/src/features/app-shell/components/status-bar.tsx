@@ -1,6 +1,6 @@
 import { HoverCard, Text } from "@radix-ui/themes";
 import { Wifi, WifiHigh, WifiLow, WifiOff, WifiZero } from "lucide-react";
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useAppShell } from "@/features/app-shell/components/app-shell-context";
@@ -265,7 +265,7 @@ function IndexProgressStatusItem({
   );
 }
 
-export function StatusBar({ version }: StatusBarProps) {
+export const StatusBar = memo(function StatusBar({ version }: StatusBarProps) {
   const { data: indexStatus } = useOverallIndexStatus();
   const { data: tunnelStatus } = useTunnelStatus();
   const indexProgressState = useMemo(
@@ -325,4 +325,4 @@ export function StatusBar({ version }: StatusBarProps) {
       />
     </footer>
   );
-}
+});

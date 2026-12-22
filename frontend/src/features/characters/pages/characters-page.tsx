@@ -4,10 +4,11 @@ import { Bot, List } from "lucide-react";
 import { motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Group, Panel, Separator } from "react-resizable-panels";
+import { Group, Panel } from "react-resizable-panels";
 import { useSearchParams } from "react-router";
 
 import { PanelLayoutLoading, type EditorScrollRequest } from "@/components";
+import { EditorLeftSidebarSeparator } from "@/components/editor-left-sidebar-separator";
 import {
   EditorSidebarControlsContext,
   useEditorSidebarControls,
@@ -617,7 +618,6 @@ export function CharactersPage() {
             maxSize={400}
             groupResizeBehavior="preserve-pixel-size"
             panelRef={editorSidebarControls.panelRef}
-            data-sidebar-transitioning={editorSidebarControls.isLeftTransitioning || undefined}
             collapsible
             collapsedSize={0}
             onResize={editorSidebarControls.onLeftResize}
@@ -627,9 +627,9 @@ export function CharactersPage() {
             </EditorSidebarPanelContent>
           </Panel>
 
-          <Separator
+          <EditorLeftSidebarSeparator
+            controls={editorSidebarControls}
             className="resize-handle characters-page-separator"
-            disabled={!editorSidebarControls.isLeftOpen}
           />
 
           <Panel

@@ -1,5 +1,5 @@
 import { Dialog } from "@radix-ui/themes";
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import "./settings-dialog.css";
@@ -19,7 +19,7 @@ interface SettingsDialogProps {
   route?: SettingsDialogRoute;
 }
 
-export function SettingsDialog({
+export const SettingsDialog = memo(function SettingsDialog({
   themeMode,
   onThemeModeChange,
   onThemeSettingsChange,
@@ -80,4 +80,4 @@ export function SettingsDialog({
       </Dialog.Content>
     </Dialog.Root>
   );
-}
+});

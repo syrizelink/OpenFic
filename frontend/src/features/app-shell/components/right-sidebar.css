@@ -11,6 +11,7 @@
   flex-direction: column;
   overflow: hidden;
   background: var(--color-background);
+  contain: style;
 }
 
 .right-sidebar-toolbar {
@@ -310,6 +311,7 @@
   position: relative;
   overflow: hidden;
   background: var(--theme-sidebar-background, var(--color-background));
+  contain: style;
 }
 
 .right-sidebar-panel[data-open="false"] .right-sidebar-panel-content {
@@ -359,12 +361,14 @@
   display: none;
 }
 
-[data-group]:has(> [data-sidebar-transitioning="true"]) > [data-panel] {
+[data-group]:is([data-left-transitioning="true"], [data-right-transitioning="true"])
+  > [data-panel] {
   transition: flex-grow 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-group]:has(> [data-sidebar-transitioning="true"]) > [data-panel] {
+  [data-group]:is([data-left-transitioning="true"], [data-right-transitioning="true"])
+    > [data-panel] {
     transition: none;
   }
 }

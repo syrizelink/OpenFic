@@ -144,9 +144,22 @@ const GroupedVolumeListScroller = forwardRef<HTMLDivElement, ScrollerProps>(
         }
       };
 
+      let lastScrollable = false;
+      let lastThumbHeight = -1;
+      let lastThumbOffset = -1;
+
       const updateThumb = () => {
-        const maxScrollTop = scroller.scrollHeight - scroller.clientHeight;
-        if (scroller.clientHeight <= 0 || maxScrollTop <= 1) {
+        const clientHeight = scroller.clientHeight;
+        const scrollHeight = scroller.scrollHeight;
+        const scrollTop = scroller.scrollTop;
+        const maxScrollTop = scrollHeight - clientHeight;
+        if (clientHeight <= 0 || maxScrollTop <= 1) {
+          if (!lastScrollable && lastThumbHeight === 0 && lastThumbOffset === 0) {
+            return;
+          }
+          lastScrollable = false;
+          lastThumbHeight = 0;
+          lastThumbOffset = 0;
           thumb.classList.remove("is-scrollable", "is-visible");
           thumb.style.height = "0px";
           thumb.style.transform = "translate3d(0, 0, 0)";
@@ -155,14 +168,26 @@ const GroupedVolumeListScroller = forwardRef<HTMLDivElement, ScrollerProps>(
 
         const thumbHeight = Math.max(
           SCROLLBAR_MIN_THUMB_HEIGHT,
-          Math.round((scroller.clientHeight / scroller.scrollHeight) * scroller.clientHeight),
+          Math.round((clientHeight / scrollHeight) * clientHeight),
         );
-        const trackTravel = Math.max(1, scroller.clientHeight - thumbHeight);
-        const thumbTop = (scroller.scrollTop / maxScrollTop) * trackTravel;
+        const trackTravel = Math.max(1, clientHeight - thumbHeight);
+        const thumbTop = (scrollTop / maxScrollTop) * trackTravel;
+        const thumbOffset = scrollTop + thumbTop;
+
+        if (
+          lastScrollable &&
+          lastThumbHeight === thumbHeight &&
+          Math.abs(lastThumbOffset - thumbOffset) < 0.5
+        ) {
+          return;
+        }
+        lastScrollable = true;
+        lastThumbHeight = thumbHeight;
+        lastThumbOffset = thumbOffset;
 
         thumb.classList.add("is-scrollable");
         thumb.style.height = `${thumbHeight}px`;
-        thumb.style.transform = `translate3d(0, ${scroller.scrollTop + thumbTop}px, 0)`;
+        thumb.style.transform = `translate3d(0, ${thumbOffset}px, 0)`;
       };
 
       const scheduleThumbUpdate = () => {

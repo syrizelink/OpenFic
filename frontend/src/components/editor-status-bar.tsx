@@ -3,9 +3,13 @@ import { BookOpen, ChevronLeft, ChevronRight, Code, PenLine } from "lucide-react
 import { memo, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import {
+  useAppShell,
+  useAssistantSidebarOpen,
+} from "@/features/app-shell/components/app-shell-context";
 import type { MarkdownEditorMode } from "@/stores";
 
-import { useEditorSidebarControlsContext } from "./editor-sidebar-controls";
+import { useEditorSidebarControlsContext, useLeftSidebarOpen } from "./editor-sidebar-controls";
 import { SimpleSelect, type SelectOption } from "./select";
 import { Spinner } from "./spinner";
 
@@ -34,6 +38,47 @@ interface EditorStatusBarProps {
   onMarkdownModeChange?: (mode: MarkdownEditorMode) => void;
 }
 
+const LeftSidebarToggleButton = memo(function LeftSidebarToggleButton() {
+  const { t } = useTranslation();
+  const controls = useEditorSidebarControlsContext();
+  const isLeftOpen = useLeftSidebarOpen(controls);
+  if (!controls) return null;
+  const leftLabel = t(isLeftOpen ? "editorSidebar.collapseLeft" : "editorSidebar.expandLeft");
+
+  return (
+    <Tooltip content={leftLabel}>
+      <button
+        type="button"
+        className="editor-status-bar__button"
+        aria-label={leftLabel}
+        onClick={controls.toggleLeft}
+      >
+        {isLeftOpen ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
+      </button>
+    </Tooltip>
+  );
+});
+
+const RightSidebarToggleButton = memo(function RightSidebarToggleButton() {
+  const { t } = useTranslation();
+  const { openAssistantSidebar, closeAssistantSidebar } = useAppShell();
+  const isRightOpen = useAssistantSidebarOpen();
+  const rightLabel = t(isRightOpen ? "rightSidebar.collapse" : "rightSidebar.expand");
+
+  return (
+    <Tooltip content={rightLabel}>
+      <button
+        type="button"
+        className="editor-status-bar__button"
+        aria-label={rightLabel}
+        onClick={isRightOpen ? closeAssistantSidebar : openAssistantSidebar}
+      >
+        {isRightOpen ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
+      </button>
+    </Tooltip>
+  );
+});
+
 export const EditorStatusBar = memo(function EditorStatusBar({
   scope,
   count,
@@ -49,10 +94,6 @@ export const EditorStatusBar = memo(function EditorStatusBar({
 }: EditorStatusBarProps) {
   const { t } = useTranslation();
   const controls = useEditorSidebarControlsContext();
-  const leftLabel = t(
-    controls?.isLeftOpen ? "editorSidebar.collapseLeft" : "editorSidebar.expandLeft",
-  );
-  const rightLabel = t(controls?.isRightOpen ? "rightSidebar.collapse" : "rightSidebar.expand");
   const markdownModeOptions = useMemo<SelectOption[]>(
     () => [
       {
@@ -102,18 +143,7 @@ export const EditorStatusBar = memo(function EditorStatusBar({
           {
             id: "left-sidebar",
             side: "left" as const,
-            content: (
-              <Tooltip content={leftLabel}>
-                <button
-                  type="button"
-                  className="editor-status-bar__button"
-                  aria-label={leftLabel}
-                  onClick={controls.toggleLeft}
-                >
-                  {controls.isLeftOpen ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
-                </button>
-              </Tooltip>
-            ),
+            content: <LeftSidebarToggleButton />,
           },
         ]
       : []),
@@ -241,18 +271,7 @@ export const EditorStatusBar = memo(function EditorStatusBar({
           {
             id: "right-sidebar",
             side: "right" as const,
-            content: (
-              <Tooltip content={rightLabel}>
-                <button
-                  type="button"
-                  className="editor-status-bar__button"
-                  aria-label={rightLabel}
-                  onClick={controls.toggleRight}
-                >
-                  {controls.isRightOpen ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
-                </button>
-              </Tooltip>
-            ),
+            content: <RightSidebarToggleButton />,
           },
         ]
       : []),
