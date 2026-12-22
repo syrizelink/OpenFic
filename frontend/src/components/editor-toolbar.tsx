@@ -546,7 +546,7 @@ export const EditorToolbar = memo(function EditorToolbar({
   }, []);
 
   const updateMobileToolbarState = useCallback(() => {
-    if (!editor || typeof window === "undefined") return;
+    if (typeof window === "undefined") return;
 
     const isMobileViewport = window.matchMedia(MOBILE_VIEWPORT_QUERY).matches;
     const visualViewport = window.visualViewport;
@@ -560,7 +560,7 @@ export const EditorToolbar = memo(function EditorToolbar({
     const isKeyboardOpen = isMobileViewport && keyboardHeight >= MOBILE_KEYBOARD_HEIGHT_THRESHOLD;
 
     setMobileToolbarState({ isMobileViewport, isKeyboardOpen });
-  }, [editor]);
+  }, []);
 
   const updateUndoRedoState = useCallback(() => {
     if (!editor || hasSourceAdapter) return;
@@ -590,20 +590,16 @@ export const EditorToolbar = memo(function EditorToolbar({
   }, [editor, hasSourceAdapter, updateUndoRedoState]);
 
   useEffect(() => {
-    if (!editor || typeof window === "undefined") return;
+    if (typeof window === "undefined") return;
 
     largestViewportHeightRef.current = null;
     const mediaQuery = window.matchMedia(MOBILE_VIEWPORT_QUERY);
     const visualViewport = window.visualViewport;
-    const handleEditorFocus = () => updateMobileToolbarState();
-    const handleEditorBlur = () => updateMobileToolbarState();
     const handleOrientationChange = () => {
       largestViewportHeightRef.current = null;
       updateMobileToolbarState();
     };
 
-    editor.on("focus", handleEditorFocus);
-    editor.on("blur", handleEditorBlur);
     window.addEventListener("resize", updateMobileToolbarState);
     window.addEventListener("orientationchange", handleOrientationChange);
     mediaQuery.addEventListener("change", updateMobileToolbarState);
@@ -626,8 +622,6 @@ export const EditorToolbar = memo(function EditorToolbar({
     syncMobileKeyboardGeometry();
 
     return () => {
-      editor.off("focus", handleEditorFocus);
-      editor.off("blur", handleEditorBlur);
       window.removeEventListener("resize", updateMobileToolbarState);
       window.removeEventListener("orientationchange", handleOrientationChange);
       mediaQuery.removeEventListener("change", updateMobileToolbarState);
@@ -637,7 +631,21 @@ export const EditorToolbar = memo(function EditorToolbar({
       window.removeEventListener("scroll", scheduleMobileKeyboardGeometry);
       if (frameId !== null) window.cancelAnimationFrame(frameId);
     };
-  }, [editor, syncMobileKeyboardGeometry, updateMobileToolbarState]);
+  }, [syncMobileKeyboardGeometry, updateMobileToolbarState]);
+
+  useEffect(() => {
+    if (!editor) return;
+
+    const handleEditorFocus = () => updateMobileToolbarState();
+    const handleEditorBlur = () => updateMobileToolbarState();
+    editor.on("focus", handleEditorFocus);
+    editor.on("blur", handleEditorBlur);
+
+    return () => {
+      editor.off("focus", handleEditorFocus);
+      editor.off("blur", handleEditorBlur);
+    };
+  }, [editor, updateMobileToolbarState]);
 
   useLayoutEffect(() => {
     syncMobileKeyboardGeometry();
