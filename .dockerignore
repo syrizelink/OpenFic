@@ -26,3 +26,4 @@ backend/.env
 tmp
 docs
 *.md
+!CHANGELOG.md
