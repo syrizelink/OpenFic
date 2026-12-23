@@ -1,5 +1,5 @@
 import { app } from "electron";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   abortBackendStartup,
@@ -113,14 +113,22 @@ export function startBackendProcess(options: StartBackendOptions): BackendProces
   };
 }
 
-export function forceStopBackendProcess(handle: BackendProcessHandle | null): void {
+export function forceStopBackendProcess(
+  handle: BackendProcessHandle | null,
+  options?: { sync?: boolean },
+): void {
   if (!handle || handle.process.killed || hasBackendProcessExited(handle.process)) return;
 
   appendLog("backend", `请求停止后端进程：pid=${handle.process.pid ?? "unknown"}`);
 
   if (process.platform === "win32") {
     if (handle.process.pid === undefined) return;
-    spawn("taskkill", ["/F", "/T", "/PID", String(handle.process.pid)], {
+    const args = ["/F", "/T", "/PID", String(handle.process.pid)];
+    if (options?.sync) {
+      spawnSync("taskkill", args, { windowsHide: true, stdio: "ignore" });
+      return;
+    }
+    spawn("taskkill", args, {
       windowsHide: true,
       stdio: "ignore",
     });

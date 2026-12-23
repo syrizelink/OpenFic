@@ -31,6 +31,7 @@ function writeStartupLog(message: string): void {
 
 let mainWindow: BrowserWindow | null = null;
 let backendHandle: BackendProcessHandle | null = null;
+let pendingBackendStop: Promise<void> = Promise.resolve();
 let activeInstanceId: string | null = null;
 let isQuitting = false;
 let startupAbortController: AbortController | null = null;
@@ -39,6 +40,13 @@ writeStartupLog("process start");
 startErrorTelemetry();
 registerAppScheme();
 writeStartupLog("scheme registered");
+
+function trackBackendStop(handle: BackendProcessHandle): Promise<void> {
+  const stopPromise = stopBackendProcess(handle);
+  const settled = stopPromise.catch(() => undefined);
+  pendingBackendStop = pendingBackendStop.then(() => settled);
+  return stopPromise;
+}
 
 function setBackend(handle: BackendProcessHandle): void {
   const previousHandle = backendHandle;
@@ -51,13 +59,7 @@ function setBackend(handle: BackendProcessHandle): void {
       app.quit();
     }
   });
-  if (previousHandle && previousHandle !== handle) void stopBackendProcess(previousHandle);
-}
-
-function clearBackend(): void {
-  const previousHandle = backendHandle;
-  backendHandle = null;
-  if (previousHandle) void stopBackendProcess(previousHandle);
+  if (previousHandle && previousHandle !== handle) void trackBackendStop(previousHandle);
 }
 
 function isBackendRunning(): boolean {
@@ -67,7 +69,8 @@ function isBackendRunning(): boolean {
 async function stopActiveBackend(): Promise<void> {
   const handle = backendHandle;
   backendHandle = null;
-  if (handle) await stopBackendProcess(handle);
+  if (handle) await trackBackendStop(handle);
+  else await pendingBackendStop;
 }
 
 function setBackendBaseUrl(url: string): void {
@@ -226,7 +229,7 @@ async function activateInstance(
       message: "远程服务已响应，正在验证版本",
       progress: 0.7,
     });
-    clearBackend();
+    await stopActiveBackend();
     throwIfAborted(signal);
     setBackendBaseUrl(instance.remoteUrl);
     startupProgress.begin({
@@ -243,6 +246,9 @@ async function activateInstance(
   }
 
   try {
+    // Wait for any previous local backend to release locks (e.g. .collaboration.lock) before spawning a new one.
+    await stopActiveBackend();
+    throwIfAborted(signal);
     const maintenanceWarning = await startLocalBackend(
       instance.installDir,
       resolveDataDir(instance),
@@ -526,10 +532,10 @@ if (!gotLock) {
 
     event.preventDefault();
     isQuitting = true;
-    void stopBackendProcess(handle).finally(() => app.quit());
+    void trackBackendStop(handle).finally(() => app.quit());
   });
 
-  process.on("exit", () => forceStopBackendProcess(backendHandle));
+  process.on("exit", () => forceStopBackendProcess(backendHandle, { sync: true }));
   process.on("SIGINT", () => {
     forceStopBackendProcess(backendHandle);
     process.exit(0);
