@@ -266,6 +266,125 @@ export function getNextFootnoteLabelFromSource(source: string): string {
   return String(next);
 }
 
+function getFenceDelimiter(line: string): { char: "`" | "~"; len: number } | null {
+  let i = 0;
+  while (i < line.length && (line[i] === " " || line[i] === "\t")) i += 1;
+  const ch = line[i];
+  if (ch !== "`" && ch !== "~") return null;
+  let len = 0;
+  while (i + len < line.length && line[i + len] === ch) len += 1;
+  return len >= 3 ? { char: ch, len } : null;
+}
+
+export function extractSourceFootnotes(source: string): CollectedFootnoteItem[] {
+  if (!source || !source.includes("[^")) return [];
+
+  const refOrder: string[] = [];
+  const refCounts = new Map<string, number>();
+  const defMap = new Map<string, { text: string; defPos: number }>();
+  const defOrder: string[] = [];
+
+  const lines = source.split("\n");
+  let offset = 0;
+  let fence: { char: "`" | "~"; len: number } | null = null;
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i] ?? "";
+    const lineOffset = offset;
+    offset += line.length + 1;
+
+    const delim = getFenceDelimiter(line);
+    if (fence) {
+      if (delim && delim.char === fence.char && delim.len >= fence.len) {
+        fence = null;
+      }
+      i += 1;
+      continue;
+    }
+    if (delim) {
+      fence = delim;
+      i += 1;
+      continue;
+    }
+
+    const defMatch = /^\[\^([^\]\s]+)\]:[ \t]*(.*)$/.exec(line);
+    if (defMatch) {
+      const label = defMatch[1].trim();
+      const parts = [defMatch[2]];
+      let j = i + 1;
+      while (j < lines.length) {
+        const cont = lines[j] ?? "";
+        if (/^(?: {2,}|\t)/.test(cont)) {
+          parts.push(cont.replace(/^(?: {2,}|\t)/, ""));
+          offset += cont.length + 1;
+          j += 1;
+        } else {
+          break;
+        }
+      }
+      if (label) {
+        if (!defMap.has(label)) {
+          defOrder.push(label);
+        }
+        defMap.set(label, {
+          text: parts.join("\n").trim(),
+          defPos: lineOffset,
+        });
+      }
+      i = j;
+      continue;
+    }
+
+    const refRegex = /\[\^([^\]\s]+)\](?!:)/g;
+    let refMatch = refRegex.exec(line);
+    while (refMatch !== null) {
+      const label = refMatch[1].trim();
+      if (label) {
+        if (!refCounts.has(label)) {
+          refOrder.push(label);
+        }
+        refCounts.set(label, (refCounts.get(label) ?? 0) + 1);
+      }
+      refMatch = refRegex.exec(line);
+    }
+
+    i += 1;
+  }
+
+  const orderedLabels: string[] = [];
+  const added = new Set<string>();
+  for (const label of refOrder) {
+    if (defMap.has(label) && !added.has(label)) {
+      orderedLabels.push(label);
+      added.add(label);
+    }
+  }
+  for (const label of defOrder) {
+    if (!added.has(label)) {
+      orderedLabels.push(label);
+      added.add(label);
+    }
+  }
+
+  return orderedLabels.map((label, idx) => {
+    const def = defMap.get(label)!;
+    return {
+      label,
+      index: idx + 1,
+      text: def.text,
+      content: [],
+      refCount: refCounts.get(label) ?? 0,
+      defPos: def.defPos,
+    };
+  });
+}
+
+export function findSourceFootnoteDefinitionOffset(source: string, label: string): number | null {
+  const footnotes = extractSourceFootnotes(source);
+  return footnotes.find((item) => item.label === label)?.defPos ?? null;
+}
+
 export const FootnoteReference = Node.create({
   name: "footnoteReference",
   group: "inline",

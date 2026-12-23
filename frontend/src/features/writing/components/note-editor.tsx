@@ -512,24 +512,34 @@ function NoteEditorContent({
   }, []);
 
   useEffect(() => {
-    if (!editor) return;
     const read = () => {
       const controller = controllerRef.current;
       const mode = controller?.getMode() ?? "edit";
-      const selection = controller?.getSelection() ?? {
-        from: editor.state.selection.from,
-        to: editor.state.selection.to,
-        text: editor.state.doc.textBetween(
-          editor.state.selection.from,
-          editor.state.selection.to,
-          "\n",
-        ),
-        ...computeProseMirrorTextSelectionRange(
-          editor.state.doc,
-          editor.state.selection.from,
-          editor.state.selection.to,
-        ),
-      };
+      const selection =
+        controller?.getSelection() ??
+        (editor
+          ? {
+              from: editor.state.selection.from,
+              to: editor.state.selection.to,
+              text: editor.state.doc.textBetween(
+                editor.state.selection.from,
+                editor.state.selection.to,
+                "\n",
+              ),
+              ...computeProseMirrorTextSelectionRange(
+                editor.state.doc,
+                editor.state.selection.from,
+                editor.state.selection.to,
+              ),
+            }
+          : {
+              from: 0,
+              to: 0,
+              text: "",
+              start: { line: 1, column: 1 },
+              end: { line: 1, column: 1 },
+              characterCount: 0,
+            });
       return {
         kind: "note",
         id: note.id,
@@ -565,7 +575,7 @@ function NoteEditorContent({
           const text = String(params.text ?? "");
           if (controllerRef.current) {
             controllerRef.current.setContent(text);
-          } else if (isCollaborative) {
+          } else if (isCollaborative && editor) {
             editor.commands.setContent(text, { contentType: "markdown" });
           } else {
             handleContentChange(text);
@@ -574,7 +584,7 @@ function NoteEditorContent({
           const text = String(params.text ?? "");
           if (controllerRef.current) {
             controllerRef.current.insertText(text);
-          } else if (isCollaborative) {
+          } else if (isCollaborative && editor) {
             editor.commands.setContent(savedContentRef.current + text, {
               contentType: "markdown",
             });

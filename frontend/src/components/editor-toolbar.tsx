@@ -942,6 +942,10 @@ export const EditorToolbar = memo(function EditorToolbar({
     }
 
     if (sourceAdapter) {
+      if (sourceAdapter.toggleLinkInline) {
+        sourceAdapter.toggleLinkInline();
+        return;
+      }
       const linkContext = sourceAdapter.getLinkContext();
       if (linkContext.isLinkActive && !linkContext.hasSelection) {
         sourceAdapter.applyLink("");
@@ -1013,6 +1017,10 @@ export const EditorToolbar = memo(function EditorToolbar({
     }
 
     if (sourceAdapter) {
+      if (sourceAdapter.insertFootnoteInline) {
+        sourceAdapter.insertFootnoteInline();
+        return;
+      }
       const ctx = sourceAdapter.getFootnoteContext();
       setIsFootnoteDialogEditing(ctx.isEditing);
       setFootnoteDialogLabel(ctx.initialLabel);

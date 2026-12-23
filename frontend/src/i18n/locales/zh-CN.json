@@ -726,6 +726,17 @@
     "chapterMode": {
       "switchToRead": "切换到阅读模式",
       "switchToEdit": "切换到编辑模式"
+    },
+    "table": {
+      "insertRowAbove": "上方插入行",
+      "insertRowBelow": "下方插入行",
+      "deleteRow": "删除当前行",
+      "insertColLeft": "左侧插入列",
+      "insertColRight": "右侧插入列",
+      "deleteCol": "删除当前列",
+      "alignLeft": "左对齐",
+      "alignCenter": "居中对齐",
+      "alignRight": "右对齐"
     }
   },
   "worldInfo": {

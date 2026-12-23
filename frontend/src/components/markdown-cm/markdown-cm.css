@@ -1,0 +1,643 @@
+.cm-markdown-editor {
+  --cm-tok-text: #383a42;
+  --cm-tok-heading: #e45649;
+  --cm-tok-accent: #986801;
+  --cm-tok-emphasis: #a626a4;
+  --cm-tok-code: #50a14f;
+  --cm-tok-link: #4078f2;
+  --cm-tok-url: #a626a4;
+  --cm-tok-muted: #a0a1a7;
+  --cm-tok-comment: #a0a1a7;
+  --cm-tok-keyword: #a626a4;
+  --cm-tok-string: #50a14f;
+  --cm-tok-number: #986801;
+  --cm-tok-title: #4078f2;
+  --cm-tok-section: #e45649;
+  --cm-tok-attribute: #986801;
+  --cm-tok-type: #c18401;
+  --cm-tok-meta: #0184bc;
+
+  position: relative;
+  min-height: 400px;
+}
+
+:is(.dark, .radix-themes.dark, [data-theme="dark"]) .cm-markdown-editor {
+  --cm-tok-text: #abb2bf;
+  --cm-tok-heading: #e06c75;
+  --cm-tok-accent: #d19a66;
+  --cm-tok-emphasis: #c678dd;
+  --cm-tok-code: #98c379;
+  --cm-tok-link: #61afef;
+  --cm-tok-url: #c678dd;
+  --cm-tok-muted: #7f848e;
+  --cm-tok-comment: #7f848e;
+  --cm-tok-keyword: #c678dd;
+  --cm-tok-string: #98c379;
+  --cm-tok-number: #d19a66;
+  --cm-tok-title: #61afef;
+  --cm-tok-section: #e06c75;
+  --cm-tok-attribute: #d19a66;
+  --cm-tok-type: #e5c07b;
+  --cm-tok-meta: #56b6c2;
+}
+
+.cm-markdown-editor .cm-editor {
+  min-height: 400px;
+  outline: none;
+}
+
+/* Line numbers gutter aligned to match OpenFic's existing outer gutter layout */
+.cm-markdown-editor--line-numbers {
+  --editor-line-number-scale: 0.75;
+}
+
+@media (max-width: 767px) {
+  .cm-markdown-editor--line-numbers {
+    --editor-line-number-scale: 0.65;
+  }
+}
+
+.cm-markdown-editor--line-numbers .cm-content {
+  width: 100%;
+  min-width: 0;
+}
+
+.cm-markdown-editor--line-numbers .cm-gutters.cm-gutters-before {
+  position: absolute !important;
+  top: 0;
+  inset-inline-start: calc(
+    0rem - var(--editor-line-number-width) - var(--editor-line-number-gap)
+  ) !important;
+  width: var(--editor-line-number-width);
+  background: transparent !important;
+  border: 0 !important;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.cm-markdown-editor--line-numbers .cm-lineNumbers {
+  width: 100%;
+}
+
+.cm-markdown-editor--line-numbers .cm-lineNumbers .cm-gutterElement {
+  display: block;
+  padding: 0 !important;
+  min-width: 0 !important;
+  width: 100%;
+  color: var(--gray-a9);
+  font-family: var(--code-font-family, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: calc(var(--font-size-editor) * var(--editor-line-number-scale, 0.75));
+  line-height: calc(var(--font-size-editor) * 1.8);
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* Live Preview syntax markers — gently revealed when caret touches element */
+.cm-markdown-live .cm-md-syntax,
+.cm-markdown-live .cm-md-emphasis.cm-md-syntax {
+  display: inline;
+  color: var(--gray-a9);
+  font-weight: 400;
+  font-style: normal;
+  text-decoration: none;
+  transform: none;
+}
+
+.cm-markdown-live .cm-md-heading-mark {
+  font-family: var(--code-font-family, ui-monospace, monospace);
+  font-size: 0.78em;
+  opacity: 0.75;
+}
+
+.cm-markdown-live .cm-md-link-url {
+  font-size: 0.88em;
+  word-break: break-all;
+}
+
+.cm-markdown-live .cm-md-footnote-label {
+  color: var(--theme-link);
+}
+
+/* Headings — NO vertical margins on .cm-line (breaks CM6 HeightMap hit-testing!) */
+.cm-markdown-live .cm-md-heading {
+  font-weight: 700;
+  line-height: 1.3;
+  padding-top: 0.55em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--gray-a4);
+  margin: 0;
+}
+
+.cm-markdown-live .cm-md-heading-1 {
+  font-size: 1.6em;
+}
+
+.cm-markdown-live .cm-md-heading-2 {
+  font-size: 1.35em;
+}
+
+.cm-markdown-live .cm-md-heading-3 {
+  font-size: 1.18em;
+  font-weight: 600;
+}
+
+.cm-markdown-live .cm-md-heading-4 {
+  font-size: 1.05em;
+  font-weight: 600;
+}
+
+.cm-markdown-live .cm-md-heading-5 {
+  font-size: 0.95em;
+  font-weight: 600;
+}
+
+.cm-markdown-live .cm-md-heading-6 {
+  font-size: 0.88em;
+  font-weight: 600;
+}
+
+/* Inline marks */
+.cm-markdown-live .cm-md-strong {
+  font-weight: 700;
+}
+
+.cm-markdown-live .cm-md-emphasis,
+.cm-markdown-live .cm-md-table-widget em {
+  display: inline-block;
+  color: inherit;
+  text-indent: 0;
+  font-synthesis: style;
+  font-synthesis-style: auto;
+  font-style: italic;
+  transform: skewX(-8deg);
+  transform-origin: left bottom;
+}
+
+.cm-markdown-live .cm-md-strike {
+  text-decoration-line: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.cm-markdown-live .cm-md-underline {
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.12em;
+}
+
+.cm-markdown-live .cm-md-inline-code {
+  padding: 0.16em 0.42em;
+  border-radius: 4px;
+  background: var(--gray-a4);
+  font-family: var(--code-font-family, ui-monospace, monospace);
+  font-size: 0.88em;
+}
+
+.cm-markdown-live .cm-md-link {
+  color: var(--theme-link);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+  text-underline-offset: 0.18em;
+  cursor: text;
+}
+
+[data-link-modifier-pressed="true"] .cm-markdown-live .cm-md-link {
+  cursor: pointer;
+}
+
+[data-link-modifier-pressed="true"] .cm-markdown-live .cm-md-link:hover {
+  color: var(--theme-link-hover);
+}
+
+/* Footnote references & definitions */
+.cm-markdown-live .markdown-footnote-ref {
+  display: inline-block;
+  margin-inline: 0.1em;
+  text-indent: 0;
+  color: var(--theme-link);
+  font-size: 0.78em;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+  text-underline-offset: 0.14em;
+  vertical-align: super;
+  cursor: text;
+  user-select: none;
+}
+
+.cm-markdown-live .markdown-footnote-ref::before {
+  content: "[";
+}
+
+.cm-markdown-live .markdown-footnote-ref::after {
+  content: "]";
+}
+
+.cm-markdown-live .markdown-footnote-ref[data-footnote-occ]:not([data-footnote-occ="0"])::after {
+  content: "-" attr(data-footnote-occ) "]";
+}
+
+[data-link-modifier-pressed="true"] .cm-markdown-live .markdown-footnote-ref {
+  cursor: pointer;
+}
+
+.cm-markdown-live .cm-md-footnote-def-line {
+  font-size: 0.92em;
+  color: var(--gray-11);
+  border-top: 1px solid transparent;
+}
+
+.cm-markdown-live .cm-md-footnote-def-line .cm-md-syntax {
+  color: var(--theme-link);
+  font-family: var(--code-font-family, ui-monospace, monospace);
+  font-size: 0.88em;
+}
+
+/* Blockquotes */
+.cm-markdown-live .cm-md-blockquote {
+  padding-inline-start: 1em;
+  border-inline-start: 4px solid var(--gray-a5);
+  color: var(--gray-11);
+  font-style: oblique 10deg;
+}
+
+/* Lists & task lists — hanging indent & nesting */
+.cm-markdown-live .cm-md-list-line {
+  padding-inline-start: calc(var(--cm-list-depth, 0) * 1.5em + 1.5em);
+  text-indent: -1.5em;
+}
+
+.cm-markdown-live .cm-md-list-line > * {
+  text-indent: 0;
+}
+
+.cm-markdown-live .cm-md-bullet-widget {
+  display: inline-block;
+  width: 1.5em;
+  color: var(--gray-10);
+  text-align: center;
+  text-indent: 0;
+  user-select: none;
+}
+
+.cm-markdown-live .cm-md-list-number {
+  display: inline-block;
+  min-width: 1.5em;
+  color: var(--gray-10);
+  font-variant-numeric: tabular-nums;
+  text-indent: 0;
+}
+
+.cm-markdown-live .cm-md-task-checkbox {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1em;
+  height: 1em;
+  margin-inline-end: 0.5em;
+  vertical-align: -0.14em;
+  text-indent: 0;
+  border: 1px solid var(--gray-8);
+  border-radius: var(--radius-1);
+  background: var(--color-surface);
+  box-shadow: inset 0 0 0 1px var(--gray-a3);
+  cursor: pointer;
+  user-select: none;
+}
+
+.cm-markdown-live .cm-md-task-checkbox[data-checked="true"] {
+  border-color: var(--gray-9);
+  background: var(--gray-9);
+  box-shadow: none;
+}
+
+.cm-markdown-live .cm-md-task-checkbox[data-checked="true"]::after {
+  content: "";
+  display: block;
+  width: 0.28em;
+  height: 0.54em;
+  margin-top: -0.12em;
+  border: solid #fff;
+  border-width: 0 0.13em 0.13em 0;
+  transform: rotate(45deg);
+}
+
+.cm-markdown-live .cm-md-task-done {
+  color: var(--gray-10);
+  text-decoration-line: line-through;
+  text-decoration-thickness: 1px;
+}
+
+/* Horizontal rules — block layout & zero margin (preserves CM6 HeightMap math) */
+.cm-markdown-live .cm-md-hr-line {
+  display: block;
+  min-height: 2em;
+  height: 2em;
+  line-height: 2em;
+  padding: 0;
+  margin: 0;
+}
+
+.cm-markdown-live .cm-md-hr-widget {
+  display: inline-block;
+  width: 100%;
+  height: 1px;
+  background: var(--gray-a5);
+  vertical-align: middle;
+}
+
+/* Fenced code blocks */
+.cm-markdown-live .cm-md-codeblock-line {
+  padding-inline: 12px;
+  background: var(--gray-a2);
+  border-inline: 1px solid var(--gray-a4);
+  font-family: var(--code-font-family, ui-monospace, monospace);
+  font-size: 0.88em;
+  line-height: 1.65;
+}
+
+.cm-markdown-live .cm-md-codeblock-first {
+  padding-top: 8px;
+  border-top: 1px solid var(--gray-a4);
+  border-start-start-radius: 8px;
+  border-start-end-radius: 8px;
+}
+
+.cm-markdown-live .cm-md-codeblock-last {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--gray-a4);
+  border-end-start-radius: 8px;
+  border-end-end-radius: 8px;
+}
+
+.cm-markdown-live .cm-md-codeblock-fence-cap {
+  font-size: 0.72em;
+  line-height: 1.1;
+  min-height: 10px;
+}
+
+.cm-markdown-live .cm-md-codeblock-fence-cap.cm-md-codeblock-first {
+  padding-top: 5px;
+  padding-bottom: 2px;
+  text-align: right;
+}
+
+.cm-markdown-live .cm-md-codeblock-fence-cap.cm-md-codeblock-last {
+  padding-top: 0;
+  padding-bottom: 8px;
+}
+
+.cm-markdown-live .cm-md-codeblock-lang {
+  display: inline-block;
+  color: var(--gray-a9);
+  font-family: var(--code-font-family, ui-monospace, monospace);
+  font-size: 0.95em;
+  line-height: 1.2;
+  user-select: none;
+}
+
+.cm-markdown-live .cm-md-codeblock-cap {
+  display: inline-block;
+  width: 0;
+  height: 0;
+}
+
+/* Tables — Winc-style in-place editable widget (padding instead of margin for CM6 HeightMap!) */
+.cm-markdown-live .cm-md-table-widget-wrap {
+  position: relative;
+  padding-block: 0.5em;
+  margin: 0;
+}
+
+.cm-markdown-live .cm-md-table-toolbar {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 10;
+  display: none;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px;
+  border: 1px solid var(--gray-a5);
+  border-radius: var(--radius-3);
+  background: var(--color-panel-solid);
+  box-shadow:
+    0 4px 12px -4px var(--black-a5),
+    0 1px 2px var(--black-a3);
+  transform: translateY(-70%);
+}
+
+.cm-markdown-live .cm-md-table-widget-wrap[data-table-active="true"] .cm-md-table-toolbar {
+  display: inline-flex;
+}
+
+.cm-markdown-live .cm-md-table-toolbar__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--gray-11);
+  cursor: pointer;
+}
+
+.cm-markdown-live .cm-md-table-toolbar__btn:hover:not(:disabled) {
+  background: var(--gray-a3);
+  color: var(--gray-12);
+}
+
+.cm-markdown-live .cm-md-table-toolbar__btn[data-active="true"] {
+  background: var(--accent-a4);
+  color: var(--accent-11);
+}
+
+.cm-markdown-live .cm-md-table-toolbar__btn--danger:hover:not(:disabled) {
+  background: var(--red-a3);
+  color: var(--red-11);
+}
+
+.cm-markdown-live .cm-md-table-toolbar__btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.cm-markdown-live .cm-md-table-toolbar__sep {
+  width: 1px;
+  height: 14px;
+  margin-inline: 2px;
+  background: var(--gray-a4);
+}
+
+.cm-markdown-live .cm-md-table-widget {
+  width: 100%;
+  border-collapse: collapse;
+  border-top: 2px solid var(--gray-8);
+  border-bottom: 2px solid var(--gray-8);
+  table-layout: fixed;
+  cursor: text;
+}
+
+.cm-markdown-live .cm-md-table-widget th,
+.cm-markdown-live .cm-md-table-widget td {
+  position: relative;
+  min-height: 1.8em;
+  padding: 0.5em 0.75em;
+  border: 0;
+  vertical-align: top;
+  text-align: left;
+  word-break: break-word;
+}
+
+.cm-markdown-live .cm-md-table-widget td:hover,
+.cm-markdown-live .cm-md-table-widget th:hover {
+  background: var(--gray-a2);
+}
+
+.cm-markdown-live .cm-md-table-widget .cm-md-table-cell--active,
+.cm-markdown-live .cm-md-table-widget .cm-md-table-cell--active:hover {
+  background: var(--accent-a2);
+  box-shadow: inset 0 0 0 1.5px var(--accent-8);
+}
+
+.cm-markdown-live .cm-md-table-cell-input {
+  display: block;
+  width: 100%;
+  min-height: 1.5em;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: inherit;
+  word-break: break-word;
+}
+
+.cm-markdown-live .cm-md-table-widget thead > tr {
+  border-bottom: 1px solid var(--gray-8);
+}
+
+.cm-markdown-live .cm-md-table-widget th {
+  font-weight: 600;
+}
+
+.cm-markdown-live .cm-md-table-widget code {
+  padding: 0.12em 0.36em;
+  border-radius: 4px;
+  background: var(--gray-a4);
+  font-family: var(--code-font-family, ui-monospace, monospace);
+  font-size: 0.88em;
+}
+
+.cm-markdown-live .cm-md-table-widget a {
+  color: var(--theme-link);
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+
+/* LaTeX math (KaTeX) — zero vertical margins on .cm-line & block widgets for CM6 HeightMap! */
+.cm-markdown-live .cm-md-math-inline {
+  display: inline-block;
+  padding-inline: 0.1em;
+  text-indent: 0;
+  vertical-align: middle;
+  cursor: text;
+}
+
+.cm-markdown-live .cm-md-math-inline-raw {
+  font-family: var(--code-font-family, ui-monospace, monospace);
+  font-size: 0.9em;
+  color: var(--cm-tok-code);
+}
+
+.cm-markdown-live .cm-md-math-block-widget {
+  margin: 0;
+  padding: 0.85em 1em;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+  border-radius: 8px;
+  cursor: text;
+}
+
+.cm-markdown-live .cm-md-math-block-widget:hover {
+  background: var(--gray-a2);
+}
+
+.cm-markdown-live .cm-md-math-block-line {
+  margin: 0;
+  padding-inline: 12px;
+  background: var(--gray-a2);
+  border-inline: 1px solid var(--gray-a4);
+  font-family: var(--code-font-family, ui-monospace, monospace);
+  font-size: 0.88em;
+  line-height: 1.65;
+}
+
+.cm-markdown-live .cm-md-math-block-first {
+  padding-top: 8px;
+  border-top: 1px solid var(--gray-a4);
+  border-start-start-radius: 8px;
+  border-start-end-radius: 8px;
+}
+
+.cm-markdown-live .cm-md-math-block-last {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--gray-a4);
+  border-end-start-radius: 8px;
+  border-end-end-radius: 8px;
+}
+
+.cm-markdown-live .cm-md-math-preview {
+  margin: 0;
+  padding: 0.75em 1em;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+  border-inline: 1px solid var(--gray-a3);
+  border-bottom: 1px solid var(--gray-a3);
+  border-end-start-radius: 8px;
+  border-end-end-radius: 8px;
+  background: var(--gray-a1);
+}
+
+.cm-markdown-live .cm-md-math-block-widget .katex-display,
+.cm-markdown-live .cm-md-math-preview .katex-display {
+  margin: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.cm-markdown-live .cm-md-math-empty {
+  color: var(--gray-a8);
+  font-family: var(--code-font-family, ui-monospace, monospace);
+  font-size: 0.88em;
+}
+
+.cm-markdown-live .cm-md-math-error,
+.tiptap-editor .cm-md-math-error {
+  color: var(--red-11);
+  font-family: var(--code-font-family, ui-monospace, monospace);
+  font-size: 0.88em;
+}
+
+/* Search highlights */
+.cm-markdown-editor .search-result {
+  background-color: var(--yellow-a5);
+  border-radius: 2px;
+}
+
+.cm-markdown-editor .search-result-current {
+  background-color: var(--orange-a7);
+}

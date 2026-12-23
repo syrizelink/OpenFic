@@ -23,6 +23,7 @@ import {
   FootnoteReference,
   getHiddenFootnoteDefinitionPositions,
 } from "./markdown-footnote";
+import { MathBlock, MathInline } from "./markdown-math";
 import { SearchAndReplace } from "./search-and-replace";
 
 export type { EditorShortcutCallbacks } from "./editor-shortcuts";
@@ -466,6 +467,8 @@ export function createMarkdownEditorExtensions(options: MarkdownEditorExtensions
     MarkdownOrderedList,
     FootnoteReference,
     FootnoteDefinition,
+    MathBlock,
+    MathInline,
     TableKit,
     TaskList,
     TaskItem.configure({ nested: true }),

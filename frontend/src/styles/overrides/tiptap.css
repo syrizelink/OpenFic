@@ -980,3 +980,21 @@
 .tiptap-editor table p {
   margin-bottom: 0;
 }
+
+.tiptap-editor .markdown-math-block {
+  margin-block: 1em;
+  padding-block: 0.35em;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+}
+
+.tiptap-editor .markdown-math-block .katex-display {
+  margin: 0;
+}
+
+.tiptap-editor .markdown-math-inline {
+  display: inline-block;
+  padding-inline: 0.08em;
+  vertical-align: middle;
+}
