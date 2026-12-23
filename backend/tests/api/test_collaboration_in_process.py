@@ -588,21 +588,26 @@ async def test_windows_collaboration_lock_does_not_grow_on_repeated_starts(
     assert lock_path.read_bytes() == b"0"
 
 
-async def test_collaboration_lock_conflict_reports_path_and_reason(
+async def test_collaboration_lock_conflict_logs_path_and_keeps_error_generic(
     tmp_path, monkeypatch
 ):
     from app import settings as settings_module
 
+    logged = []
     monkeypatch.setattr(settings_module, "BACKEND_DATA_DIR", tmp_path)
+    monkeypatch.setattr(
+        service.logger,
+        "error",
+        lambda msg, *args: logged.append(msg.format(*args)),
+    )
     first = service.CollaborationHub()
     second = service.CollaborationHub()
     await first.start()
     try:
         with pytest.raises(service.ConflictError) as exc_info:
             await second.start()
-        message = str(exc_info.value)
-        assert "协同编辑只支持单个后端进程" in message
-        assert ".collaboration.lock" in message
+        assert str(exc_info.value) == "协同编辑只支持单个后端进程"
+        assert any(".collaboration.lock" in entry for entry in logged)
     finally:
         await first.stop()
 

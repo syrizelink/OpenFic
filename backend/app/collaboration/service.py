@@ -346,9 +346,12 @@ class CollaborationHub:
                 fcntl.flock(lease.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             lease.close()
-            raise ConflictError(
-                f"协同编辑只支持单个后端进程（锁文件：{lock_path}，原因：{exc}）"
-            ) from exc
+            logger.error(
+                "Failed to acquire collaboration lock file {}: {}",
+                lock_path,
+                exc,
+            )
+            raise ConflictError("协同编辑只支持单个后端进程") from exc
         self._lease = lease
         self.started = True
         self.paused = False
