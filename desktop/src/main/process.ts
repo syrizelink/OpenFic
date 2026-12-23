@@ -1,8 +1,9 @@
 import { app } from "electron";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   abortBackendStartup,
+  hasBackendProcessExited,
   requestBackendStop,
   type BackendStopHandle,
 } from "./backend-stop.js";
@@ -112,20 +113,34 @@ export function startBackendProcess(options: StartBackendOptions): BackendProces
   };
 }
 
-export function forceStopBackendProcess(handle: BackendProcessHandle | null): void {
-  if (!handle || handle.process.killed) return;
-
-  appendLog("backend", `请求停止后端进程：pid=${handle.process.pid ?? "unknown"}`);
+export function forceStopBackendProcess(
+  handle: BackendProcessHandle | null,
+  options?: { sync?: boolean },
+): void {
+  if (!handle || hasBackendProcessExited(handle.process)) return;
 
   if (process.platform === "win32") {
-    spawn("taskkill", ["/F", "/T", "/PID", String(handle.process.pid)], {
+    if (handle.process.pid === undefined) return;
+    appendLog("backend", `请求停止后端进程：pid=${handle.process.pid}`);
+    const args = ["/F", "/T", "/PID", String(handle.process.pid)];
+    if (options?.sync) {
+      spawnSync("taskkill", args, { windowsHide: true, stdio: "ignore" });
+      return;
+    }
+    spawn("taskkill", args, {
       windowsHide: true,
       stdio: "ignore",
     });
     return;
   }
 
-  handle.process.kill("SIGTERM");
+  const signal: NodeJS.Signals = handle.process.killed ? "SIGKILL" : "SIGTERM";
+  appendLog("backend", `请求停止后端进程：pid=${handle.process.pid ?? "unknown"} signal=${signal}`);
+  try {
+    handle.process.kill(signal);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
 }
 
 export function abortStartingBackendProcess(handle: BackendProcessHandle | null): void {
@@ -147,14 +162,22 @@ export function stopBackendProcess(handle: BackendProcessHandle | null): Promise
   if (handle.stopPromise) return handle.stopPromise;
 
   appendLog("backend", `请求优雅停止后端进程：pid=${handle.process.pid ?? "unknown"}`);
-  handle.stopPromise = requestBackendStop(handle, {
+  const stopPromise = requestBackendStop(handle, {
     requestGracefulShutdown: requestGracefulBackendShutdown,
     forceStop: (stopHandle) => forceStopBackendProcess(stopHandle as BackendProcessHandle),
     scheduleFallback: (callback, delayMs) => setTimeout(callback, delayMs),
     cancelFallback: (timeout) => clearTimeout(timeout as NodeJS.Timeout),
-  }).then(() => Promise.race([
-    handle.logsClosed,
-    new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
-  ]));
-  return handle.stopPromise;
+  })
+    .then(() =>
+      Promise.race([
+        handle.logsClosed,
+        new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
+      ]),
+    )
+    .catch((error: unknown) => {
+      if (handle.stopPromise === stopPromise) handle.stopPromise = undefined;
+      throw error;
+    });
+  handle.stopPromise = stopPromise;
+  return stopPromise;
 }

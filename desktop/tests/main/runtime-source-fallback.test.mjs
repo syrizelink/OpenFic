@@ -9,6 +9,9 @@ const state = globalThis.openficRuntimeSourceTest = { preference: "mirror", inst
 const mockProcess = `
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
+export function spawnSync() {
+  return { status: 0 };
+}
 export function spawn(command, args, options) {
   const child = new EventEmitter();
   child.stdout = new PassThrough(); child.stderr = new PassThrough();

@@ -328,13 +328,16 @@ class CollaborationHub:
         from app.settings import BACKEND_DATA_DIR
 
         BACKEND_DATA_DIR.mkdir(parents=True, exist_ok=True)
-        lease = (BACKEND_DATA_DIR / ".collaboration.lock").open("a+b")
+        lock_path = BACKEND_DATA_DIR / ".collaboration.lock"
+        lease = lock_path.open("a+b")
         try:
             if os.name == "nt":
                 import msvcrt
 
-                lease.write(b"0")
-                lease.flush()
+                lease.seek(0, os.SEEK_END)
+                if lease.tell() == 0:
+                    lease.write(b"0")
+                    lease.flush()
                 lease.seek(0)
                 msvcrt.locking(lease.fileno(), msvcrt.LK_NBLCK, 1)
             else:
@@ -343,6 +346,11 @@ class CollaborationHub:
                 fcntl.flock(lease.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             lease.close()
+            logger.error(
+                "Failed to acquire collaboration lock file {}: {}",
+                lock_path,
+                exc,
+            )
             raise ConflictError("协同编辑只支持单个后端进程") from exc
         self._lease = lease
         self.started = True

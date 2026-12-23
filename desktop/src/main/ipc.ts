@@ -58,6 +58,7 @@ import {
 import { cancelUpdateDownload, checkForUpdates, downloadUpdate, getUpdateState, installUpdate, openUpdateRelease } from "./updater.js";
 import { createStartupProgressTracker, getStartupProgress } from "./startup-progress.js";
 import { appendLog, exportLogs } from "./logging.js";
+import { throwIfAborted } from "./health.js";
 import { isExternalWebUrl } from "./external-links.js";
 import { captureException } from "./telemetry.js";
 import { syncWindowTrafficLightPosition } from "./windows.js";
@@ -683,6 +684,8 @@ export function registerIpc(context: IpcContext): void {
       try {
         const previousConfig = await readDesktopConfig();
         const existingInstance = findLocalInstanceByInstallDir(previousConfig, request.installDir);
+        await context.stopActiveBackend();
+        throwIfAborted(controller.signal);
         const { handle: backend, maintenanceError } = await startLocalBackendFromInstall(
           request.installDir,
           startupProgress,

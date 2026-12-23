@@ -34,6 +34,13 @@ function getAuthCookieFromSetCookie(headers: Record<string, string[]>): string |
   return null;
 }
 
+function getComparableOrigin(url: string): string {
+  const parsed = new URL(url);
+  if (parsed.protocol === "ws:") return `http://${parsed.host}`;
+  if (parsed.protocol === "wss:") return `https://${parsed.host}`;
+  return parsed.origin;
+}
+
 async function saveAuthCookie(targetSession: Electron.Session, url: string, header: string): Promise<void> {
   const parts = header.split(";").map((part) => part.trim());
   const value = parts[0].slice(parts[0].indexOf("=") + 1);
@@ -41,7 +48,7 @@ async function saveAuthCookie(targetSession: Electron.Session, url: string, head
   const maxAgeText = maxAgePart?.slice(maxAgePart.indexOf("=") + 1);
   const maxAge = maxAgeText && /^-?\d+$/.test(maxAgeText) ? Number(maxAgeText) : undefined;
   const expiresAt = maxAge !== undefined && Number.isFinite(maxAge) ? Date.now() / 1000 + maxAge : undefined;
-  const origin = new URL(url).origin;
+  const origin = getComparableOrigin(url);
 
   if (!value || (expiresAt !== undefined && expiresAt <= Date.now() / 1000)) {
     capturedAuthCookies.delete(targetSession);
@@ -64,7 +71,7 @@ async function saveAuthCookie(targetSession: Electron.Session, url: string, head
 
 function getCapturedAuthCookie(targetSession: Electron.Session, url: string): string | undefined {
   const cookie = capturedAuthCookies.get(targetSession);
-  if (!cookie || cookie.origin !== new URL(url).origin) return undefined;
+  if (!cookie || cookie.origin !== getComparableOrigin(url)) return undefined;
   if (cookie.expiresAt !== undefined && cookie.expiresAt <= Date.now() / 1000) {
     capturedAuthCookies.delete(targetSession);
     return undefined;
@@ -72,10 +79,10 @@ function getCapturedAuthCookie(targetSession: Electron.Session, url: string): st
   return `${AUTH_COOKIE_NAME}=${cookie.value}`;
 }
 
-function isBackendRequest(url: string): boolean {
+export function isBackendRequest(url: string): boolean {
   if (!runtimeConfig?.backendBaseUrl) return false;
   try {
-    return new URL(url).origin === new URL(runtimeConfig.backendBaseUrl).origin;
+    return getComparableOrigin(url) === getComparableOrigin(runtimeConfig.backendBaseUrl);
   } catch {
     return false;
   }
