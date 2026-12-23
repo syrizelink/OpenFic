@@ -1,13 +1,29 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { registerHooks } from "node:module";
 import test from "node:test";
 
-import {
+const hook = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "electron") {
+      return {
+        url: "data:text/javascript,export const app = { getPath() { return '/tmp'; } };",
+        shortCircuit: true,
+      };
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+const {
   abortBackendStartup,
   hasBackendProcessExited,
   requestBackendStop,
-} from "../../dist/main/backend-stop.js";
-import { BackendLifecycle } from "../../dist/main/backend-lifecycle.js";
+} = await import("../../dist/main/backend-stop.js");
+const { BackendLifecycle } = await import("../../dist/main/backend-lifecycle.js");
+const { forceStopBackendProcess } = await import("../../dist/main/process.js");
+hook.deregister();
 
 function createHandle(overrides = {}) {
   const processHandle = Object.assign(new EventEmitter(), {
@@ -120,4 +136,44 @@ test("BackendLifecycle retains failed stop handles and retries until the process
   assert.equal(attempts, 2);
   assert.equal(lifecycle.isRunning(), false);
   assert.deepEqual(lifecycle.getAllHandles(), []);
+});
+
+test("forceStopBackendProcess escalates from SIGTERM to SIGKILL on POSIX", async (t) => {
+  if (process.platform === "win32") {
+    t.skip("POSIX signal escalation test");
+    return;
+  }
+
+  const child = spawn(
+    process.execPath,
+    ["-e", "process.on('SIGTERM', () => console.log('ignored')); console.log('ready'); setInterval(() => {}, 1000);"],
+    { stdio: ["ignore", "pipe", "ignore"] },
+  );
+  await new Promise((resolve, reject) => {
+    child.stdout.once("data", () => resolve());
+    child.once("error", reject);
+  });
+
+  const handle = {
+    process: child,
+    baseUrl: "http://127.0.0.1:43210",
+    logPath: "/tmp/backend.log",
+    shutdownToken: "token",
+    logsClosed: Promise.resolve(),
+  };
+
+  try {
+    forceStopBackendProcess(handle);
+    assert.equal(child.killed, true);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(child.exitCode, null);
+    assert.equal(child.signalCode, null);
+
+    const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
+    forceStopBackendProcess(handle);
+    const result = await exited;
+    assert.equal(result.signal, "SIGKILL");
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }
 });

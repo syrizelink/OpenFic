@@ -117,12 +117,11 @@ export function forceStopBackendProcess(
   handle: BackendProcessHandle | null,
   options?: { sync?: boolean },
 ): void {
-  if (!handle || handle.process.killed || hasBackendProcessExited(handle.process)) return;
-
-  appendLog("backend", `请求停止后端进程：pid=${handle.process.pid ?? "unknown"}`);
+  if (!handle || hasBackendProcessExited(handle.process)) return;
 
   if (process.platform === "win32") {
     if (handle.process.pid === undefined) return;
+    appendLog("backend", `请求停止后端进程：pid=${handle.process.pid}`);
     const args = ["/F", "/T", "/PID", String(handle.process.pid)];
     if (options?.sync) {
       spawnSync("taskkill", args, { windowsHide: true, stdio: "ignore" });
@@ -135,7 +134,13 @@ export function forceStopBackendProcess(
     return;
   }
 
-  handle.process.kill("SIGTERM");
+  const signal: NodeJS.Signals = handle.process.killed ? "SIGKILL" : "SIGTERM";
+  appendLog("backend", `请求停止后端进程：pid=${handle.process.pid ?? "unknown"} signal=${signal}`);
+  try {
+    handle.process.kill(signal);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
 }
 
 export function abortStartingBackendProcess(handle: BackendProcessHandle | null): void {
