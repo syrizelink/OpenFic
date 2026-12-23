@@ -262,8 +262,7 @@ async function activateInstance(
       throw error;
     }
   } catch (error) {
-    if (backendLifecycle.active) {
-      activeInstanceId = previousInstanceId;
+    if (startupAbortController?.signal === signal) {
       setLogsDir(previousInstance?.mode === "local" ? resolveDataDir(previousInstance) : null);
     }
     throw error;
