@@ -3,6 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   abortBackendStartup,
+  hasBackendProcessExited,
   requestBackendStop,
   type BackendStopHandle,
 } from "./backend-stop.js";
@@ -113,11 +114,12 @@ export function startBackendProcess(options: StartBackendOptions): BackendProces
 }
 
 export function forceStopBackendProcess(handle: BackendProcessHandle | null): void {
-  if (!handle || handle.process.killed) return;
+  if (!handle || handle.process.killed || hasBackendProcessExited(handle.process)) return;
 
   appendLog("backend", `请求停止后端进程：pid=${handle.process.pid ?? "unknown"}`);
 
   if (process.platform === "win32") {
+    if (handle.process.pid === undefined) return;
     spawn("taskkill", ["/F", "/T", "/PID", String(handle.process.pid)], {
       windowsHide: true,
       stdio: "ignore",

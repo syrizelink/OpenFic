@@ -20,11 +20,18 @@ export interface BackendStopDependencies {
   cancelFallback: (timeout: unknown) => void;
 }
 
+export function hasBackendProcessExited(process: BackendStopHandle["process"]): boolean {
+  return (
+    (process.exitCode !== null && process.exitCode !== undefined) ||
+    (process.signalCode !== null && process.signalCode !== undefined)
+  );
+}
+
 export function abortBackendStartup(
   handle: BackendStopHandle | null,
   forceStop: (handle: BackendStopHandle) => void,
 ): void {
-  if (!handle || handle.process.killed) return;
+  if (!handle || handle.process.killed || hasBackendProcessExited(handle.process)) return;
   forceStop(handle);
 }
 
@@ -33,8 +40,7 @@ export function requestBackendStop(
   dependencies: BackendStopDependencies,
 ): Promise<void> {
   if (!handle) return Promise.resolve();
-  if (handle.process.exitCode !== null && handle.process.exitCode !== undefined) return Promise.resolve();
-  if (handle.process.signalCode !== null && handle.process.signalCode !== undefined) return Promise.resolve();
+  if (hasBackendProcessExited(handle.process)) return Promise.resolve();
 
   return new Promise((resolve, reject) => {
     let isStopped = false;
