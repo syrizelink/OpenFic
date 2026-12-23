@@ -5,6 +5,8 @@
  */
 
 export { ConfirmDialog } from "./confirm-dialog";
+export { ChangelogDialog } from "./changelog-dialog";
+export type { ChangelogDialogProps } from "./changelog-dialog";
 export { PromptChainDialog } from "./prompt-chain-dialog";
 export type { PromptChainDialogEntry } from "./prompt-chain-dialog";
 export { toast } from "./toast";

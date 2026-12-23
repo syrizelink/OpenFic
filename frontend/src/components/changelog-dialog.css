@@ -1,0 +1,167 @@
+.rt-DialogContent.changelog-dialog-content {
+  display: flex;
+  flex-direction: column;
+  width: min(620px, calc(100vw - 32px));
+  max-width: min(620px, calc(100vw - 32px));
+  max-height: min(82vh, 720px);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--gray-a5);
+  background-color: var(--color-background);
+  background-image: none;
+}
+
+.changelog-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--gray-a4);
+  background: transparent;
+}
+
+.changelog-dialog-header-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.changelog-dialog-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  color: var(--gray-12);
+}
+
+.changelog-dialog-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.changelog-dialog-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rt-Heading.changelog-dialog-title {
+  margin: 0;
+  line-height: 1.25;
+}
+
+.changelog-dialog-description {
+  margin: 0;
+  line-height: 1.35;
+  color: var(--gray-11);
+}
+
+.changelog-dialog-close {
+  flex: 0 0 auto;
+  margin-right: -4px;
+}
+
+.changelog-dialog-scroll-area {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(min(82vh, 720px) - 156px);
+}
+
+.changelog-dialog-body {
+  padding: 18px 24px 20px;
+}
+
+.changelog-dialog-markdown.streaming-markdown {
+  font-size: var(--font-size-md);
+  line-height: 1.65;
+  color: var(--gray-12);
+}
+
+.changelog-dialog-markdown.streaming-markdown h3 {
+  margin: 1.25em 0 0.55em;
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid var(--gray-a3);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  color: var(--gray-12);
+}
+
+.changelog-dialog-markdown.streaming-markdown > h3:first-child,
+.changelog-dialog-markdown.streaming-markdown > :first-child {
+  margin-top: 0;
+}
+
+.changelog-dialog-markdown.streaming-markdown ul,
+.changelog-dialog-markdown.streaming-markdown ol {
+  margin: 0.4em 0 0.9em;
+  padding-inline-start: 1.35em;
+}
+
+.changelog-dialog-markdown.streaming-markdown li {
+  margin: 0.32em 0;
+  padding-left: 0.15em;
+}
+
+.changelog-dialog-markdown.streaming-markdown [data-streamdown="link"],
+.changelog-dialog-markdown.streaming-markdown button[data-streamdown="link"],
+.changelog-dialog-markdown.streaming-markdown a {
+  color: var(--gray-10);
+  font-weight: 400;
+  text-decoration: none;
+  text-underline-offset: 2px;
+}
+
+.changelog-dialog-markdown.streaming-markdown [data-streamdown="link"]:hover,
+.changelog-dialog-markdown.streaming-markdown button[data-streamdown="link"]:hover,
+.changelog-dialog-markdown.streaming-markdown a:hover {
+  color: var(--accent-11);
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+}
+
+.changelog-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--gray-a4);
+  background: transparent;
+}
+
+.changelog-dialog-compare-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--gray-11);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.changelog-dialog-compare-link:hover {
+  color: var(--gray-12);
+}
+
+@media (max-width: 520px) {
+  .changelog-dialog-header {
+    padding: 16px 18px 14px;
+  }
+
+  .changelog-dialog-body {
+    padding: 14px 18px 16px;
+  }
+
+  .changelog-dialog-footer {
+    padding: 12px 18px;
+  }
+}

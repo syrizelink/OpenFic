@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Outlet } from "react-router";
 
+import { ChangelogDialog } from "@/components";
 import type { AssistantSidebarHandle } from "@/features/assistant";
 import { PluginOverlays } from "@/features/plugins/plugin-overlays";
 import { PluginRuntime } from "@/features/plugins/plugin-runtime";
@@ -26,6 +27,29 @@ import { RightSidebar } from "./right-sidebar";
 import { StatusBar } from "./status-bar";
 
 const ASSISTANT_SIDEBAR_OPEN_KEY = "openfic.assistant.sidebarOpen";
+const CHANGELOG_LAST_SEEN_VERSION_KEY = "openfic.changelog.lastSeenVersion";
+
+function getReleaseChangelogForVersion(version: string): ReleaseChangelogEntry | null {
+  const changelog = __OPENFIC_CHANGELOG__;
+  if (!changelog || changelog.version !== version.replace(/^v/, "")) return null;
+  return changelog;
+}
+
+function shouldShowChangelogForVersion(version: string): boolean {
+  try {
+    return window.localStorage.getItem(CHANGELOG_LAST_SEEN_VERSION_KEY) !== version;
+  } catch {
+    return false;
+  }
+}
+
+function markChangelogVersionSeen(version: string): void {
+  try {
+    window.localStorage.setItem(CHANGELOG_LAST_SEEN_VERSION_KEY, version);
+  } catch {
+    // Skip persistence when browser storage is unavailable.
+  }
+}
 
 interface AppLayoutProps {
   appearance: "light" | "dark";
@@ -50,6 +74,9 @@ export function AppLayout({
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsRoute, setSettingsRoute] = useState<SettingsDialogRoute | undefined>(undefined);
+  const releaseChangelog = useMemo(() => getReleaseChangelogForVersion(version), [version]);
+  const [isChangelogOpen, setIsChangelogOpen] = useState(false);
+  const hasCheckedChangelogRef = useRef(false);
   const [assistantSidebarHost, setAssistantSidebarHost] =
     useState<AssistantSidebarHostState | null>(null);
   const [isAssistantSidebarOpen, setIsAssistantSidebarOpen] = useState(() => {
@@ -102,6 +129,15 @@ export function AppLayout({
       isAssistantSidebarOpen,
     );
   }, [isAssistantSidebarOpen, isAssistantSidebarVisible, syncBackgroundInert]);
+
+  useEffect(() => {
+    if (hasCheckedChangelogRef.current) return;
+    hasCheckedChangelogRef.current = true;
+    if (!releaseChangelog) return;
+    if (!shouldShowChangelogForVersion(releaseChangelog.version)) return;
+    markChangelogVersionSeen(releaseChangelog.version);
+    setIsChangelogOpen(true);
+  }, [releaseChangelog]);
 
   useEffect(() => {
     try {
@@ -304,6 +340,14 @@ export function AppLayout({
             onOpenChange={setIsSettingsOpen}
             route={settingsRoute}
           />
+
+          {releaseChangelog ? (
+            <ChangelogDialog
+              changelog={releaseChangelog}
+              open={isChangelogOpen}
+              onOpenChange={setIsChangelogOpen}
+            />
+          ) : null}
         </div>
       </AssistantSidebarVisibilityContext.Provider>
     </AppShellContext.Provider>
