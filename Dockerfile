@@ -15,6 +15,7 @@ COPY packages/plugin-devtools/ /packages/plugin-devtools/
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --store-dir /pnpm/store
 COPY frontend/ ./
+COPY CHANGELOG.md /CHANGELOG.md
 COPY backend/app/plugins/ui-catalog.json /backend/app/plugins/ui-catalog.json
 RUN pnpm build
 

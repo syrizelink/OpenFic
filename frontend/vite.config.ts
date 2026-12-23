@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import react from "@vitejs/plugin-react";
@@ -10,6 +10,52 @@ const frontendVersion = (
     version: string;
   }
 ).version;
+
+interface ReleaseChangelogEntry {
+  version: string;
+  date: string | null;
+  compareUrl: string | null;
+  markdown: string;
+}
+
+function loadReleaseChangelog(targetVersion: string): ReleaseChangelogEntry | null {
+  const changelogUrl = new URL("../CHANGELOG.md", import.meta.url);
+  if (!existsSync(changelogUrl)) return null;
+
+  const content = readFileSync(changelogUrl, "utf8");
+  const normalizedTarget = targetVersion.replace(/^v/, "");
+  const lines = content.split(/\r?\n/);
+  const headingPattern =
+    /^##\s+(?:\[([^\]\s]+)\](?:\(([^)]+)\))?|([^\s(]+))(?:\s*\((\d{4}-\d{2}-\d{2})\))?\s*$/;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = headingPattern.exec(lines[i]);
+    if (!match) continue;
+
+    const headingVersion = (match[1] ?? match[3] ?? "").replace(/^v/, "");
+    if (headingVersion !== normalizedTarget) continue;
+
+    const bodyLines: string[] = [];
+    for (let j = i + 1; j < lines.length; j += 1) {
+      if (/^##\s+/.test(lines[j])) break;
+      bodyLines.push(lines[j]);
+    }
+
+    const markdown = bodyLines.join("\n").trim();
+    if (!markdown) return null;
+
+    return {
+      version: normalizedTarget,
+      date: match[4] ?? null,
+      compareUrl: match[2] ?? null,
+      markdown,
+    };
+  }
+
+  return null;
+}
+
+const currentChangelog = loadReleaseChangelog(frontendVersion);
 
 function cacheFontResponseHeaders(): Plugin {
   return {
@@ -32,6 +78,7 @@ export default defineConfig(({ mode }) => {
   return {
     define: {
       __OPENFIC_FRONTEND_VERSION__: JSON.stringify(frontendVersion),
+      __OPENFIC_CHANGELOG__: JSON.stringify(currentChangelog),
     },
     plugins: [...(react() as unknown as Plugin[]), cacheFontResponseHeaders()],
     resolve: {

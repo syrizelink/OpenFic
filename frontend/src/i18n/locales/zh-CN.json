@@ -3056,5 +3056,14 @@
     },
     "unavailable": "插件不存在或未启用，请在插件管理中检查状态。",
     "viewFailed": "插件界面未能加载，请检查插件日志或重新打开。"
+  },
+  "changelogDialog": {
+    "title": "新版本已更新",
+    "badge": "v{{version}}",
+    "releasedOn": "发布于 {{date}}",
+    "description": "当前版本已更新至 v{{version}}",
+    "compareChanges": "查看完整变更",
+    "confirm": "开始使用",
+    "close": "关闭"
   }
 }

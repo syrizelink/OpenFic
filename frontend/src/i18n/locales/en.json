@@ -3058,5 +3058,14 @@
     },
     "unavailable": "Plugin unavailable or disabled. Check its status in plugin management.",
     "viewFailed": "The plugin view failed to load. Check the logs or reopen it."
+  },
+  "changelogDialog": {
+    "title": "What's New",
+    "badge": "v{{version}}",
+    "releasedOn": "Released on {{date}}",
+    "description": "Updated to v{{version}}",
+    "compareChanges": "View full changelog",
+    "confirm": "Get started",
+    "close": "Close"
   }
 }
