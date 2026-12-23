@@ -560,3 +560,49 @@ async def test_clean_agent_created_chapter_is_not_interleaved_and_rolls_back_cle
         await session.commit()
         await service.publish_committed_updates(session)
         assert await session.get(Chapter, new_chapter_id) is None
+
+
+async def test_windows_collaboration_lock_does_not_grow_on_repeated_starts(
+    tmp_path, monkeypatch
+):
+    import sys
+    import types
+    from app import settings as settings_module
+
+    calls = []
+    fake_msvcrt = types.SimpleNamespace(
+        LK_NBLCK=2,
+        locking=lambda fd, mode, nbytes: calls.append((fd, mode, nbytes)),
+    )
+    monkeypatch.setattr(settings_module, "BACKEND_DATA_DIR", tmp_path)
+    monkeypatch.setattr(service.os, "name", "nt")
+    monkeypatch.setitem(sys.modules, "msvcrt", fake_msvcrt)
+
+    lock_path = tmp_path / ".collaboration.lock"
+    for _ in range(3):
+        hub = service.CollaborationHub()
+        await hub.start()
+        await hub.stop()
+
+    assert len(calls) == 3
+    assert lock_path.read_bytes() == b"0"
+
+
+async def test_collaboration_lock_conflict_reports_path_and_reason(
+    tmp_path, monkeypatch
+):
+    from app import settings as settings_module
+
+    monkeypatch.setattr(settings_module, "BACKEND_DATA_DIR", tmp_path)
+    first = service.CollaborationHub()
+    second = service.CollaborationHub()
+    await first.start()
+    try:
+        with pytest.raises(service.ConflictError) as exc_info:
+            await second.start()
+        message = str(exc_info.value)
+        assert "协同编辑只支持单个后端进程" in message
+        assert ".collaboration.lock" in message
+    finally:
+        await first.stop()
+
