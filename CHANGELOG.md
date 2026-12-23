@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.15.1](https://github.com/syrizelink/OpenFic/compare/v0.15.0...v0.15.1) (2026-12-23)
+
+
+### 🐛 问题修复
+
+* **desktop:** 修复桌面端协同编辑 WebSocket 认证与后端启停锁冲突的问题 ([#564](https://github.com/syrizelink/OpenFic/issues/564)) ([@syrizelink](https://github.com/syrizelink)) ([dc3993c](https://github.com/syrizelink/OpenFic/commit/dc3993c771fd469151f61479ee5a73ed5e2fe411))
+
+
+### 🔧 杂项
+
+* **frontend:** 添加新版本首次打开的更新日志弹窗 ([#566](https://github.com/syrizelink/OpenFic/issues/566)) ([@syrizelink](https://github.com/syrizelink)) ([4236069](https://github.com/syrizelink/OpenFic/commit/4236069512a8f219004172fe4af94b44ca6b8bec))
+
 ## [0.15.0](https://github.com/syrizelink/OpenFic/compare/v0.14.0...v0.15.0) (2026-12-22)
 
 
