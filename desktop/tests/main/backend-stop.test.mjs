@@ -7,6 +7,7 @@ import {
   hasBackendProcessExited,
   requestBackendStop,
 } from "../../dist/main/backend-stop.js";
+import { BackendLifecycle } from "../../dist/main/backend-lifecycle.js";
 
 function createHandle(overrides = {}) {
   const processHandle = Object.assign(new EventEmitter(), {
@@ -59,4 +60,64 @@ test("requestBackendStop resolves immediately for already exited processes", asy
     cancelFallback: () => {},
   });
   assert.equal(shutdownCalled, false);
+});
+
+test("BackendLifecycle keeps stopping handles reachable for quit handlers until exit", async () => {
+  const lifecycle = new BackendLifecycle();
+  const handle = { ...createHandle(), logPath: "/tmp/backend.log" };
+  let unexpectedExitCalled = false;
+  let resolveStop;
+  lifecycle.set(handle, {
+    stop: async () => {},
+    onUnexpectedExit: () => {
+      unexpectedExitCalled = true;
+    },
+  });
+
+  const stopTask = lifecycle.stopActive(
+    () =>
+      new Promise((resolve) => {
+        resolveStop = resolve;
+      }),
+  );
+
+  // Even while stopping, quit handlers can still find and force-stop the handle.
+  assert.equal(lifecycle.active, null);
+  assert.equal(lifecycle.isRunning(), true);
+  assert.deepEqual(lifecycle.getAllHandles(), [handle]);
+
+  handle.process.exitCode = 0;
+  handle.process.emit("exit", 0, null);
+  resolveStop();
+  await stopTask;
+
+  assert.equal(unexpectedExitCalled, false);
+  assert.equal(lifecycle.isRunning(), false);
+  assert.deepEqual(lifecycle.getAllHandles(), []);
+});
+
+test("BackendLifecycle retains failed stop handles and retries until the process exits", async () => {
+  const lifecycle = new BackendLifecycle();
+  const handle = { ...createHandle(), logPath: "/tmp/backend.log" };
+  let attempts = 0;
+  lifecycle.set(handle, {
+    stop: async () => {},
+    onUnexpectedExit: () => {},
+  });
+
+  const stop = async (target) => {
+    attempts += 1;
+    if (attempts === 1) throw new Error("backend process did not exit after force stop");
+    target.process.exitCode = 0;
+    target.process.emit("exit", 0, null);
+  };
+
+  await assert.rejects(() => lifecycle.stopActive(stop), /did not exit/);
+  assert.equal(lifecycle.isRunning(), true);
+  assert.deepEqual(lifecycle.getAllHandles(), [handle]);
+
+  await lifecycle.stopActive(stop);
+  assert.equal(attempts, 2);
+  assert.equal(lifecycle.isRunning(), false);
+  assert.deepEqual(lifecycle.getAllHandles(), []);
 });

@@ -14,6 +14,7 @@ import { registerIpc } from "./ipc.js";
 import { throwIfAborted, waitForBackend } from "./health.js";
 import { ensurePortablePython, resolveRuntimeDir } from "./runtime/python.js";
 import { ensureOpenFicRuntime, startLocalOpenFicBackend } from "./runtime/openfic.js";
+import { BackendLifecycle } from "./backend-lifecycle.js";
 import { forceStopBackendProcess, stopBackendProcess, type BackendProcessHandle } from "./process.js";
 import { resolveDataDir } from "./data-location.js";
 import { initializeUpdater } from "./updater.js";
@@ -30,8 +31,7 @@ function writeStartupLog(message: string): void {
 }
 
 let mainWindow: BrowserWindow | null = null;
-let backendHandle: BackendProcessHandle | null = null;
-let pendingBackendStop: Promise<void> = Promise.resolve();
+const backendLifecycle = new BackendLifecycle<BackendProcessHandle>();
 let activeInstanceId: string | null = null;
 let isQuitting = false;
 let startupAbortController: AbortController | null = null;
@@ -41,36 +41,30 @@ startErrorTelemetry();
 registerAppScheme();
 writeStartupLog("scheme registered");
 
-function trackBackendStop(handle: BackendProcessHandle): Promise<void> {
-  const stopPromise = stopBackendProcess(handle);
-  const settled = stopPromise.catch(() => undefined);
-  pendingBackendStop = pendingBackendStop.then(() => settled);
-  return stopPromise;
-}
-
 function setBackend(handle: BackendProcessHandle): void {
-  const previousHandle = backendHandle;
-  backendHandle = handle;
-  backendHandle.process.on("exit", () => {
-    const wasActiveHandle = backendHandle === handle;
-    if (wasActiveHandle) backendHandle = null;
-    if (!isQuitting && wasActiveHandle) {
-      dialog.showErrorBox("OpenFic 后端已退出", `后端服务异常退出。日志路径：${handle.logPath}`);
-      app.quit();
-    }
+  backendLifecycle.set(handle, {
+    stop: stopBackendProcess,
+    onUnexpectedExit: (exitedHandle) => {
+      if (!isQuitting) {
+        dialog.showErrorBox("OpenFic 后端已退出", `后端服务异常退出。日志路径：${exitedHandle.logPath}`);
+        app.quit();
+      }
+    },
   });
-  if (previousHandle && previousHandle !== handle) void trackBackendStop(previousHandle);
 }
 
 function isBackendRunning(): boolean {
-  return backendHandle !== null;
+  return backendLifecycle.isRunning();
 }
 
 async function stopActiveBackend(): Promise<void> {
-  const handle = backendHandle;
-  backendHandle = null;
-  if (handle) await trackBackendStop(handle);
-  else await pendingBackendStop;
+  await backendLifecycle.stopActive(stopBackendProcess);
+}
+
+function forceStopAllBackends(options?: { sync?: boolean }): void {
+  for (const handle of backendLifecycle.getAllHandles()) {
+    forceStopBackendProcess(handle, options);
+  }
 }
 
 function setBackendBaseUrl(url: string): void {
@@ -187,6 +181,11 @@ async function startLocalBackend(
     });
   }
 
+  // Stop the previous local backend only after runtime preparation completes so
+  // cancelling during Python/package updates leaves the existing backend running.
+  await stopActiveBackend();
+  throwIfAborted(signal);
+
   const { handle: backend, maintenanceError } = await startLocalOpenFicBackend(
     runtime.venvPythonPath,
     app.getVersion(),
@@ -246,9 +245,6 @@ async function activateInstance(
   }
 
   try {
-    // Wait for any previous local backend to release locks (e.g. .collaboration.lock) before spawning a new one.
-    await stopActiveBackend();
-    throwIfAborted(signal);
     const maintenanceWarning = await startLocalBackend(
       instance.installDir,
       resolveDataDir(instance),
@@ -352,8 +348,9 @@ async function switchInstance(instanceId: string): Promise<InitializeAppResult> 
 async function pingInstance(instance: DesktopInstance): Promise<number> {
   const startedAt = performance.now();
   if (instance.mode === "local") {
-    if (instance.id !== activeInstanceId || !backendHandle) throw new Error("本地实例尚未启动");
-    await waitForBackend(backendHandle.baseUrl, 10_000);
+    const activeBackend = backendLifecycle.active;
+    if (instance.id !== activeInstanceId || !activeBackend) throw new Error("本地实例尚未启动");
+    await waitForBackend(activeBackend.baseUrl, 10_000);
     return Math.round(performance.now() - startedAt);
   }
 
@@ -524,24 +521,28 @@ if (!gotLock) {
 
   app.on("before-quit", (event) => {
     if (isQuitting) return;
-    const handle = backendHandle;
-    if (!handle) {
+    if (backendLifecycle.getAllHandles().length === 0) {
       isQuitting = true;
       return;
     }
 
     event.preventDefault();
     isQuitting = true;
-    void trackBackendStop(handle).finally(() => app.quit());
+    void stopActiveBackend()
+      .catch(() => undefined)
+      .finally(() => {
+        forceStopAllBackends({ sync: true });
+        app.quit();
+      });
   });
 
-  process.on("exit", () => forceStopBackendProcess(backendHandle, { sync: true }));
+  process.on("exit", () => forceStopAllBackends({ sync: true }));
   process.on("SIGINT", () => {
-    forceStopBackendProcess(backendHandle);
+    forceStopAllBackends();
     process.exit(0);
   });
   process.on("SIGTERM", () => {
-    forceStopBackendProcess(backendHandle);
+    forceStopAllBackends();
     process.exit(0);
   });
 

@@ -157,14 +157,22 @@ export function stopBackendProcess(handle: BackendProcessHandle | null): Promise
   if (handle.stopPromise) return handle.stopPromise;
 
   appendLog("backend", `请求优雅停止后端进程：pid=${handle.process.pid ?? "unknown"}`);
-  handle.stopPromise = requestBackendStop(handle, {
+  const stopPromise = requestBackendStop(handle, {
     requestGracefulShutdown: requestGracefulBackendShutdown,
     forceStop: (stopHandle) => forceStopBackendProcess(stopHandle as BackendProcessHandle),
     scheduleFallback: (callback, delayMs) => setTimeout(callback, delayMs),
     cancelFallback: (timeout) => clearTimeout(timeout as NodeJS.Timeout),
-  }).then(() => Promise.race([
-    handle.logsClosed,
-    new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
-  ]));
-  return handle.stopPromise;
+  })
+    .then(() =>
+      Promise.race([
+        handle.logsClosed,
+        new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
+      ]),
+    )
+    .catch((error: unknown) => {
+      if (handle.stopPromise === stopPromise) handle.stopPromise = undefined;
+      throw error;
+    });
+  handle.stopPromise = stopPromise;
+  return stopPromise;
 }
