@@ -210,51 +210,62 @@ async function activateInstance(
   signal: AbortSignal,
 ): Promise<{ compatibilityWarning: string | null; maintenanceWarning: string | null }> {
   throwIfAborted(signal);
-  activeInstanceId = instance.id;
+  const previousInstanceId = activeInstanceId;
+  const previousInstance = config.instances.find((item) => item.id === previousInstanceId) ?? null;
   setLogsDir(instance.mode === "local" ? resolveDataDir(instance) : null);
-  if (instance.mode === "remote") {
-    if (!instance.remoteUrl) throw new Error("远程实例缺少后端地址");
-    startupProgress.begin({
-      step: "connect-remote",
-      title: "连接 OpenFic 服务",
-      message: `正在连接 ${instance.remoteUrl}`,
-      progress: 0.3,
-    });
-    const health = await waitForBackend(instance.remoteUrl, { timeoutMs: 10_000, signal });
-    throwIfAborted(signal);
-    startupProgress.begin({
-      step: "verify-remote",
-      title: "验证服务状态",
-      message: "远程服务已响应，正在验证版本",
-      progress: 0.7,
-    });
-    await stopActiveBackend();
-    throwIfAborted(signal);
-    setBackendBaseUrl(instance.remoteUrl);
-    startupProgress.begin({
-      step: "check-compatibility",
-      title: "检查版本兼容性",
-      message: "正在比较桌面端与后端版本",
-      progress: 0.85,
-    });
-    if (health.version === app.getVersion()) return { compatibilityWarning: null, maintenanceWarning: null };
-    return {
-      compatibilityWarning: `远程实例版本为 ${health.version ?? "未知"}，桌面端版本为 ${app.getVersion()}，部分功能可能不兼容。`,
-      maintenanceWarning: null,
-    };
-  }
-
   try {
-    const maintenanceWarning = await startLocalBackend(
-      instance.installDir,
-      resolveDataDir(instance),
-      startupProgress,
-      signal,
-      decryptDesktopAccessKey(instance),
-    );
-    return { compatibilityWarning: null, maintenanceWarning };
+    if (instance.mode === "remote") {
+      if (!instance.remoteUrl) throw new Error("远程实例缺少后端地址");
+      startupProgress.begin({
+        step: "connect-remote",
+        title: "连接 OpenFic 服务",
+        message: `正在连接 ${instance.remoteUrl}`,
+        progress: 0.3,
+      });
+      const health = await waitForBackend(instance.remoteUrl, { timeoutMs: 10_000, signal });
+      throwIfAborted(signal);
+      startupProgress.begin({
+        step: "verify-remote",
+        title: "验证服务状态",
+        message: "远程服务已响应，正在验证版本",
+        progress: 0.7,
+      });
+      await stopActiveBackend();
+      throwIfAborted(signal);
+      setBackendBaseUrl(instance.remoteUrl);
+      activeInstanceId = instance.id;
+      startupProgress.begin({
+        step: "check-compatibility",
+        title: "检查版本兼容性",
+        message: "正在比较桌面端与后端版本",
+        progress: 0.85,
+      });
+      if (health.version === app.getVersion()) return { compatibilityWarning: null, maintenanceWarning: null };
+      return {
+        compatibilityWarning: `远程实例版本为 ${health.version ?? "未知"}，桌面端版本为 ${app.getVersion()}，部分功能可能不兼容。`,
+        maintenanceWarning: null,
+      };
+    }
+
+    try {
+      const maintenanceWarning = await startLocalBackend(
+        instance.installDir,
+        resolveDataDir(instance),
+        startupProgress,
+        signal,
+        decryptDesktopAccessKey(instance),
+      );
+      activeInstanceId = instance.id;
+      return { compatibilityWarning: null, maintenanceWarning };
+    } catch (error) {
+      appendLog("runtime", `本地运行环境更新或启动失败：${error instanceof Error ? error.message : String(error)}`);
+      throw error;
+    }
   } catch (error) {
-    appendLog("runtime", `本地运行环境更新或启动失败：${error instanceof Error ? error.message : String(error)}`);
+    if (backendLifecycle.active) {
+      activeInstanceId = previousInstanceId;
+      setLogsDir(previousInstance?.mode === "local" ? resolveDataDir(previousInstance) : null);
+    }
     throw error;
   }
 }
