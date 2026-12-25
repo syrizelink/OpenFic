@@ -8,6 +8,22 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
+import asyncio
+
+import httpx
+from loguru import logger
+
+from app.core.errors import (
+    ProviderAuthError,
+    ProviderError,
+    ProviderTimeoutError,
+    RateLimitError,
+    ValidationError,
+)
+from app.models.clients.client_factory import ClientFactory
+from app.models.helpers.openrouter_attribution import get_openrouter_attribution_headers
+
+
 _PLURAL_RERANK_HOSTS = {
     "dashscope.aliyuncs.com",
     "dashscope-intl.aliyuncs.com",
@@ -28,22 +44,6 @@ def resolve_rerank_url(base_url: str) -> str:
     if (parsed.hostname or "").lower() in _PLURAL_RERANK_HOSTS:
         return f"{normalized}/reranks"
     return f"{normalized}/rerank"
-
-
-import asyncio
-
-import httpx
-from loguru import logger
-
-from app.core.errors import (
-    ProviderAuthError,
-    ProviderError,
-    ProviderTimeoutError,
-    RateLimitError,
-    ValidationError,
-)
-from app.models.clients.client_factory import ClientFactory
-from app.models.helpers.openrouter_attribution import get_openrouter_attribution_headers
 
 
 DEFAULT_RERANK_TIMEOUT = 60
