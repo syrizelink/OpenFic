@@ -21,6 +21,9 @@ from app.core.errors import (
 )
 from app.models.clients.client_factory import ClientFactory
 from app.models.helpers.openrouter_attribution import get_openrouter_attribution_headers
+from app.models.helpers.trustedrouter_attribution import (
+    get_trustedrouter_attribution_headers,
+)
 
 
 DEFAULT_RERANK_TIMEOUT = 60
@@ -104,6 +107,8 @@ class RerankClient:
                 }
                 if self.config.provider_type == "openrouter":
                     headers.update(get_openrouter_attribution_headers())
+                elif self.config.provider_type == "trustedrouter":
+                    headers.update(get_trustedrouter_attribution_headers())
                 headers.update(self.config.custom_headers or {})
                 response = await client.post(
                     f"{self.config.base_url.rstrip('/')}/rerank",

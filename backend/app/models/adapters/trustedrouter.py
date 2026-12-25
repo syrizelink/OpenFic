@@ -9,6 +9,9 @@ import httpx
 from loguru import logger
 
 from app.models.adapters.base import BaseAdapter
+from app.models.helpers.trustedrouter_attribution import (
+    get_trustedrouter_attribution_headers,
+)
 
 
 class TrustedRouterAdapter(BaseAdapter):
@@ -66,7 +69,11 @@ class TrustedRouterAdapter(BaseAdapter):
 
         try:
             response = await client.get(
-                url, headers=self._build_auth_header(api_key, headers)
+                url,
+                headers={
+                    **get_trustedrouter_attribution_headers(),
+                    **self._build_auth_header(api_key, headers),
+                },
             )
             response.raise_for_status()
             data = response.json().get("data", [])
