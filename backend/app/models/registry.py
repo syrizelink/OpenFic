@@ -33,6 +33,7 @@ from app.models.adapters.openai_responses_compatible import (
 from app.models.adapters.openrouter import OpenRouterAdapter
 from app.models.adapters.opper import OpperAdapter
 from app.models.adapters.requesty import RequestyAdapter
+from app.models.adapters.trustedrouter import TrustedRouterAdapter
 
 
 class AdapterRegistry:
@@ -56,6 +57,7 @@ class AdapterRegistry:
         "openrouter": OpenRouterAdapter,
         "requesty": RequestyAdapter,
         "opper": OpperAdapter,
+        "trustedrouter": TrustedRouterAdapter,
         "amazon-nova": AmazonNovaAdapter,
         "openai-compatible": OpenAICompatibleAdapter,
         "infistar": OpenAICompatibleAdapter,
