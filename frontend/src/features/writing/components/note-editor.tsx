@@ -147,7 +147,7 @@ function NoteEditorContent({
   const flushCollaboration = collaboration?.flush;
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const updateMutation = useUpdateNote(note.projectId);
+  const { mutateAsync: updateNote } = useUpdateNote(note.projectId);
   const { updateTabTitle } = useTabsStore();
   const { clearWorkingCopy, persistWorkingCopy } = workingCopy;
 
@@ -242,7 +242,7 @@ function NoteEditorContent({
       savingTitleRef.current = true;
       setIsSaving(true);
       try {
-        const updatedNote = await updateMutation.mutateAsync({
+        const updatedNote = await updateNote({
           noteId: note.id,
           data: { title: titleToSave },
         });
@@ -290,7 +290,7 @@ function NoteEditorContent({
     setIsSaving(true);
     try {
       persistWorkingCopy(draftToSave, baseUpdatedAtRef.current, draftUpdatedAt);
-      const updatedNote = await updateMutation.mutateAsync({
+      const updatedNote = await updateNote({
         noteId: note.id,
         data: {
           title: draftToSave.title,
@@ -330,7 +330,7 @@ function NoteEditorContent({
     persistWorkingCopy,
     showContentLimitToast,
     showLockedToast,
-    updateMutation,
+    updateNote,
     updateTabTitle,
   ]);
 
@@ -428,8 +428,7 @@ function NoteEditorContent({
       if (titleToSave !== baseTitle) {
         writeCollaborativeTitleDraft(note.id, { title: titleToSave, baseTitle });
         if (!savingTitleRef.current && titleToSave.trim()) {
-          void updateMutation
-            .mutateAsync({ noteId: note.id, data: { title: titleToSave } })
+          void updateNote({ noteId: note.id, data: { title: titleToSave } })
             .then((updatedNote) => {
               const latest = readCollaborativeTitleDraft(note.id);
               if (latest && latest.title === updatedNote.title) {
@@ -442,7 +441,7 @@ function NoteEditorContent({
         }
       }
     };
-  }, [isCollaborative, note.id, persistWorkingCopy, updateMutation]);
+  }, [isCollaborative, note.id, persistWorkingCopy, updateNote]);
 
   const hasUnsavedChanges = hasChanges || (collaboration?.hasPendingChanges ?? false);
   useAutoSave({
