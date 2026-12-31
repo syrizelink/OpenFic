@@ -188,6 +188,7 @@ function RootDropArea({ children }: { children: React.ReactNode }) {
         minHeight: 0,
         overflowY: "auto",
         overflowX: "hidden",
+        paddingInline: "var(--space-2)",
         boxShadow: isOver ? "inset 0 0 0 1px var(--accent-a5)" : undefined,
         borderRadius: 6,
       }}

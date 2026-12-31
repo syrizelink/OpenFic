@@ -211,7 +211,7 @@ function ChapterEditorContent({
   const lastHandledScrollSeqRef = useRef(0);
   const positionedScrollSeqRef = useRef(0);
   const skipInitialScrollRestoreRef = useRef(Boolean(scrollRequest));
-  const { updateTabTitle } = useTabsStore();
+  const updateTabTitle = useTabsStore((state) => state.updateTabTitle);
   const { clearWorkingCopy, persistWorkingCopy } = workingCopy;
 
   const { data: settings } = useQuery({
@@ -879,6 +879,7 @@ function ChapterEditorContent({
       if (titleToSave !== baseTitle) {
         writeCollaborativeTitleDraft(chapter.id, { title: titleToSave, baseTitle });
         if (!savingTitleRef.current && titleToSave.trim()) {
+          savingTitleRef.current = true;
           void updateChapter({
             chapterId: chapter.id,
             data: { title: titleToSave },
@@ -891,6 +892,9 @@ function ChapterEditorContent({
             })
             .catch(() => {
               // Keep the local title draft for recovery when reopened.
+            })
+            .finally(() => {
+              savingTitleRef.current = false;
             });
         }
       }
@@ -1216,6 +1220,18 @@ function ChapterEditorContent({
     [chapter.projectId, chapter.id],
   );
 
+  const renderToolbarActions = useCallback(
+    (
+      placement: Parameters<NonNullable<Parameters<typeof EditorToolbar>[0]["toolbarActions"]>>[0],
+    ) => (
+      <EditorPluginActions
+        placement={placement}
+        context={{ projectId: chapter.projectId, chapterId: chapter.id, kind: "chapter" }}
+      />
+    ),
+    [chapter.id, chapter.projectId],
+  );
+
   return (
     <Box
       ref={shellRef}
@@ -1235,12 +1251,7 @@ function ChapterEditorContent({
           onOpenFind={openFind}
           onOpenReplace={isCollaborationReadOnly ? undefined : openReplace}
           showChapterTools
-          toolbarActions={(placement) => (
-            <EditorPluginActions
-              placement={placement}
-              context={{ projectId: chapter.projectId, chapterId: chapter.id, kind: "chapter" }}
-            />
-          )}
+          toolbarActions={renderToolbarActions}
         />
 
         <AnimatePresence>

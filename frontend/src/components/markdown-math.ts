@@ -170,6 +170,106 @@ export function findBlockMathSpansInText(
   return spans;
 }
 
+export function findBlockMathSpansInDoc(
+  doc: { lines: number; line: (n: number) => { from: number; to: number; text: string } },
+  skippedLineNumbers?: ReadonlySet<number>,
+): BlockMathSpan[] {
+  const spans: BlockMathSpan[] = [];
+  let fence: { char: "`" | "~"; len: number } | null = null;
+  let lineNum = 1;
+
+  while (lineNum <= doc.lines) {
+    const lineObj = doc.line(lineNum);
+    const line = lineObj.text;
+
+    if (skippedLineNumbers?.has(lineNum)) {
+      lineNum += 1;
+      continue;
+    }
+
+    if (!skippedLineNumbers) {
+      const delim = getFenceDelimiter(line);
+      if (fence) {
+        if (delim && delim.char === fence.char && delim.len >= fence.len) {
+          fence = null;
+        }
+        lineNum += 1;
+        continue;
+      }
+      if (delim) {
+        fence = delim;
+        lineNum += 1;
+        continue;
+      }
+    }
+
+    // Fast skip for lines that cannot contain `$$`.
+    if (!line.includes("$$")) {
+      lineNum += 1;
+      continue;
+    }
+
+    // Single-line display math: $$ ... $$
+    const singleMatch = /^(\s*\$\$)(.+?)(\$\$\s*)$/.exec(line);
+    if (singleMatch && singleMatch[2].trim().length > 0) {
+      const innerFrom = lineObj.from + singleMatch[1].length;
+      const innerTo = innerFrom + singleMatch[2].length;
+      spans.push({
+        from: lineObj.from,
+        to: lineObj.to,
+        innerFrom,
+        innerTo,
+        latex: singleMatch[2].trim(),
+        startLine: lineNum,
+        endLine: lineNum,
+        isMultiline: false,
+      });
+      lineNum += 1;
+      continue;
+    }
+
+    // Multi-line display math: opening $$ line ... closing $$ line
+    if (/^\s*\$\$\s*$/.test(line)) {
+      let j = lineNum + 1;
+      let closed = false;
+      const bodyLines: string[] = [];
+
+      while (j <= doc.lines) {
+        if (skippedLineNumbers?.has(j)) {
+          break;
+        }
+        const nextLineObj = doc.line(j);
+        const nextLine = nextLineObj.text;
+        if (/^\s*\$\$\s*$/.test(nextLine)) {
+          const innerFrom = Math.min(lineObj.to + 1, nextLineObj.from);
+          const innerTo = Math.max(lineObj.to + 1, nextLineObj.from - 1);
+          spans.push({
+            from: lineObj.from,
+            to: nextLineObj.to,
+            innerFrom,
+            innerTo,
+            latex: bodyLines.join("\n").trim(),
+            startLine: lineNum,
+            endLine: j,
+            isMultiline: true,
+          });
+          lineNum = j + 1;
+          closed = true;
+          break;
+        }
+        bodyLines.push(nextLine);
+        j += 1;
+      }
+
+      if (closed) continue;
+    }
+
+    lineNum += 1;
+  }
+
+  return spans;
+}
+
 function isEscaped(text: string, index: number): boolean {
   let backslashes = 0;
   let i = index - 1;

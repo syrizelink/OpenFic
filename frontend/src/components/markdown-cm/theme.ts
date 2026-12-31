@@ -74,20 +74,18 @@ export const baseEditorTheme = EditorView.theme({
     backgroundColor: "transparent",
     color: "var(--gray-12)",
     fontSize: "var(--font-size-editor)",
-    lineHeight: "1.8",
     minHeight: "400px",
   },
   "&.cm-focused": {
     outline: "none",
   },
-  ".cm-scroller": {
+  "& > .cm-scroller": {
     position: "relative",
     fontFamily: "inherit",
-    lineHeight: "1.8",
     overflow: "visible",
     minHeight: "400px",
   },
-  ".cm-content": {
+  "& > .cm-scroller > .cm-content": {
     minHeight: "400px",
     padding: "0",
     caretColor: "var(--gray-12)",
@@ -126,20 +124,24 @@ export const baseEditorTheme = EditorView.theme({
 export const livePreviewTheme = EditorView.theme({
   "&": {
     fontFamily: "inherit",
+    lineHeight: "1.8",
   },
-  ".cm-scroller": {
+  "& > .cm-scroller": {
     fontFamily: "inherit",
+    lineHeight: "1.8",
   },
 });
 
 export const sourceModeTheme = EditorView.theme({
   "&": {
     fontFamily: "var(--code-font-family, ui-monospace, monospace)",
+    lineHeight: "1.8",
   },
-  ".cm-scroller": {
+  "& > .cm-scroller": {
     fontFamily: "var(--code-font-family, ui-monospace, monospace)",
+    lineHeight: "1.8",
   },
-  ".cm-content": {
+  "& > .cm-scroller > .cm-content": {
     fontFamily: "var(--code-font-family, ui-monospace, monospace)",
   },
 });

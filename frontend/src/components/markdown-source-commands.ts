@@ -439,6 +439,7 @@ export function inspectSourceSelection(
   text: string,
   selectionStart: number,
   selectionEnd: number,
+  options?: { isCodeBlock?: boolean },
 ): SourceSelectionState {
   const { lineStart, lineEnd } = getSelectedLineRange(text, selectionStart, selectionEnd);
   const lines = text.slice(lineStart, lineEnd).split("\n");
@@ -454,7 +455,10 @@ export function inspectSourceSelection(
     !taskList && checkLines.every((line) => /^\s*[-*+]\s+(?!\[[ xX]\])/.test(line));
   const orderedList = checkLines.every((line) => /^\s*\d+\.\s+/.test(line));
   const blockquote = checkLines.every((line) => /^\s*>\s?/.test(line));
-  const codeBlock = findEnclosingFencedCodeBlock(text, selectionStart, selectionEnd) !== null;
+  const codeBlock =
+    options?.isCodeBlock !== undefined
+      ? options.isCodeBlock
+      : findEnclosingFencedCodeBlock(text, selectionStart, selectionEnd) !== null;
 
   const bold = isWrappedWith(text, selectionStart, selectionEnd, "**");
   const italic = isWrappedWith(text, selectionStart, selectionEnd, "*");

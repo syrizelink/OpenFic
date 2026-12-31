@@ -1,38 +1,432 @@
 import { syntaxTree } from "@codemirror/language";
-import { StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
+import {
+  RangeSet,
+  RangeSetBuilder,
+  StateField,
+  type EditorState,
+  type Extension,
+  type Range,
+} from "@codemirror/state";
 import {
   Decoration,
   EditorView,
+  GutterMarker,
   ViewPlugin,
   WidgetType,
+  gutterLineClass,
+  lineNumberWidgetMarker,
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
 
 import {
-  findBlockMathSpansInText,
+  findBlockMathSpansInDoc,
   findInlineMathSpansOnLine,
   renderLatexIntoElement,
+  type BlockMathSpan,
 } from "../markdown-math";
+import {
+  CodeBlockFooterWidget,
+  CodeBlockHeaderWidget,
+  codeBlockWrapField,
+  liveCodeBlockGuard,
+  parseClosedFencedCodeAt,
+  type ParsedFencedCodeBlock,
+} from "./codeblock-widget";
+import {
+  BlockMathWidget,
+  MathBlockFooterPreviewWidget,
+  MathBlockHeaderWidget,
+  appendLatexSyntaxDecorations,
+  createLiveMathBlockGuard,
+} from "./mathblock-widget";
 import { isValidMarkdownTable } from "./table-utils";
 import { TableWidget } from "./table-widget";
 
-function collectFencedCodeLineNumbers(state: EditorState): Set<number> {
-  const lines = new Set<number>();
+class SimpleLineGutterMarker extends GutterMarker {
+  readonly elementClass: string;
+
+  constructor(elementClass: string) {
+    super();
+    this.elementClass = elementClass;
+  }
+
+  eq(other: SimpleLineGutterMarker): boolean {
+    return this.elementClass === other.elementClass;
+  }
+}
+
+const HEADING_GUTTER_MARKERS = new Map<string, SimpleLineGutterMarker>();
+function getHeadingGutterMarker(
+  level: number,
+  topVariant: "first" | "after-blank" | "after-block",
+): SimpleLineGutterMarker {
+  const key = `${level}:${topVariant}`;
+  let marker = HEADING_GUTTER_MARKERS.get(key);
+  if (!marker) {
+    marker = new SimpleLineGutterMarker(
+      `cm-md-gutter-heading cm-md-gutter-heading-${level} cm-md-gutter-heading-${topVariant}`,
+    );
+    HEADING_GUTTER_MARKERS.set(key, marker);
+  }
+  return marker;
+}
+
+const LIST_GUTTER_MARKER = new SimpleLineGutterMarker("cm-md-gutter-list");
+const CODE_LINE_GUTTER_MARKER = new SimpleLineGutterMarker("cm-md-gutter-code");
+const COLLAPSED_BLANK_GUTTER_MARKER = new SimpleLineGutterMarker("cm-md-gutter-collapsed-blank");
+const HR_GUTTER_MARKER = new SimpleLineGutterMarker("cm-md-gutter-hr");
+const HR_BEFORE_TIGHT_GUTTER_MARKER = new SimpleLineGutterMarker(
+  "cm-md-gutter-hr cm-md-gutter-hr-before-tight",
+);
+const HR_AFTER_TIGHT_GUTTER_MARKER = new SimpleLineGutterMarker(
+  "cm-md-gutter-hr cm-md-gutter-hr-after-tight",
+);
+const HR_BOTH_TIGHT_GUTTER_MARKER = new SimpleLineGutterMarker(
+  "cm-md-gutter-hr cm-md-gutter-hr-before-tight cm-md-gutter-hr-after-tight",
+);
+
+function isBlankLine(doc: EditorState["doc"], lineNumber: number): boolean {
+  return doc.line(lineNumber).text.trim().length === 0;
+}
+
+function isCollapsedSeparatorBlankLineInDoc(
+  doc: EditorState["doc"],
+  lineNumber: number,
+  codeLines: ReadonlySet<number>,
+  mathBlockLines: ReadonlySet<number>,
+): boolean {
+  if (lineNumber <= 1 || lineNumber >= doc.lines) return false;
+  if (codeLines.has(lineNumber) || mathBlockLines.has(lineNumber)) return false;
+  if (!isBlankLine(doc, lineNumber)) return false;
+  // 1. Leading separator immediately after a non-blank line (Winc blank.rs).
+  if (!isBlankLine(doc, lineNumber - 1)) return true;
+  // 2. Trailing separator immediately before a non-blank line when preceded by
+  //    at least one visible empty paragraph (3+ consecutive blank lines), so an
+  //    empty paragraph keeps identical bottom spacing before and after typing.
+  return lineNumber >= 3 && isBlankLine(doc, lineNumber - 2) && !isBlankLine(doc, lineNumber + 1);
+}
+
+function getHeadingTopVariant(
+  _doc: EditorState["doc"],
+  lineNumber: number,
+  _codeLines: ReadonlySet<number>,
+  _mathBlockLines: ReadonlySet<number>,
+): "first" | "after-blank" | "after-block" {
+  return lineNumber === 1 ? "first" : "after-block";
+}
+
+function getNextVisibleLineNumber(
+  doc: EditorState["doc"],
+  lineNumber: number,
+  codeLines: ReadonlySet<number>,
+  mathBlockLines: ReadonlySet<number>,
+): number | null {
+  if (lineNumber >= doc.lines) return null;
+  const next = lineNumber + 1;
+  if (isCollapsedSeparatorBlankLineInDoc(doc, next, codeLines, mathBlockLines)) {
+    return next < doc.lines ? next + 1 : null;
+  }
+  return next;
+}
+
+function isHeadingOrHrLine(doc: EditorState["doc"], lineNumber: number): boolean {
+  const text = doc.line(lineNumber).text;
+  return /^\s{0,3}#{1,6}(\s|$)/.test(text) || /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(text);
+}
+
+function needsTightBlockEndGap(
+  doc: EditorState["doc"],
+  lineNumber: number,
+  codeLines: ReadonlySet<number>,
+  mathBlockLines: ReadonlySet<number>,
+): boolean {
+  const nextVisible = getNextVisibleLineNumber(doc, lineNumber, codeLines, mathBlockLines);
+  if (nextVisible === null) return false;
+  return !isHeadingOrHrLine(doc, nextVisible);
+}
+
+function isHrBeforeTight(
+  doc: EditorState["doc"],
+  lineNumber: number,
+  codeLines: ReadonlySet<number>,
+  mathBlockLines: ReadonlySet<number>,
+): boolean {
+  if (lineNumber <= 1) return false;
+  const prev = lineNumber - 1;
+  if (isCollapsedSeparatorBlankLineInDoc(doc, prev, codeLines, mathBlockLines)) {
+    return prev > 1;
+  }
+  return true;
+}
+
+function isHrAfterTight(
+  doc: EditorState["doc"],
+  lineNumber: number,
+  codeLines: ReadonlySet<number>,
+  mathBlockLines: ReadonlySet<number>,
+): boolean {
+  return getNextVisibleLineNumber(doc, lineNumber, codeLines, mathBlockLines) !== null;
+}
+
+interface LivePreviewStructure {
+  tables: Array<{ from: number; to: number; raw: string }>;
+  fencedCodes: ParsedFencedCodeBlock[];
+  codeLines: Set<number>;
+  mathBlocks: BlockMathSpan[];
+  mathBlockLines: Set<number>;
+  headingGutters: RangeSet<GutterMarker>;
+}
+
+function computeLivePreviewStructure(state: EditorState): LivePreviewStructure {
   const doc = state.doc;
+  const tables: Array<{ from: number; to: number; raw: string }> = [];
+  const fencedCodes: ParsedFencedCodeBlock[] = [];
+  const codeLines = new Set<number>();
+  const gutterMarkersByLine = new Map<number, { from: number; marker: GutterMarker }>();
+
   syntaxTree(state).iterate({
     enter(node) {
-      if (node.name !== "FencedCode") return undefined;
-      const startLine = doc.lineAt(node.from).number;
-      const endLine = doc.lineAt(node.to).number;
-      for (let ln = startLine; ln <= endLine; ln += 1) {
-        lines.add(ln);
+      if (node.name === "Table") {
+        const raw = doc.sliceString(node.from, node.to);
+        if (isValidMarkdownTable(raw)) {
+          tables.push({ from: node.from, to: node.to, raw });
+        }
+        return false;
       }
-      return false;
+
+      if (node.name === "FencedCode") {
+        const startLine = doc.lineAt(node.from).number;
+        const endLine = doc.lineAt(node.to).number;
+        for (let ln = startLine; ln <= endLine; ln += 1) {
+          codeLines.add(ln);
+          const line = doc.line(ln);
+          gutterMarkersByLine.set(ln, { from: line.from, marker: CODE_LINE_GUTTER_MARKER });
+        }
+        const cb = parseClosedFencedCodeAt(doc, node.from, node.to);
+        if (cb) {
+          fencedCodes.push(cb);
+        }
+        return false;
+      }
+
+      if (node.name.startsWith("ATXHeading")) {
+        const level = Number.parseInt(node.name.slice("ATXHeading".length), 10);
+        if (level >= 1 && level <= 6) {
+          const line = doc.lineAt(node.from);
+          const topVariant =
+            line.number === 1
+              ? "first"
+              : isBlankLine(doc, line.number - 1)
+                ? "after-blank"
+                : "after-block";
+          gutterMarkersByLine.set(line.number, {
+            from: line.from,
+            marker: getHeadingGutterMarker(level, topVariant),
+          });
+        }
+        return false;
+      }
+
+      if (node.name === "ListMark") {
+        const line = doc.lineAt(node.from);
+        if (!gutterMarkersByLine.has(line.number)) {
+          gutterMarkersByLine.set(line.number, { from: line.from, marker: LIST_GUTTER_MARKER });
+        }
+        return false;
+      }
+
+      if (node.name === "HorizontalRule") {
+        const line = doc.lineAt(node.from);
+        const beforeTight = line.number > 1 && !isBlankLine(doc, line.number - 1);
+        const afterTight = line.number < doc.lines && !isBlankLine(doc, line.number + 1);
+        const marker =
+          beforeTight && afterTight
+            ? HR_BOTH_TIGHT_GUTTER_MARKER
+            : beforeTight
+              ? HR_BEFORE_TIGHT_GUTTER_MARKER
+              : afterTight
+                ? HR_AFTER_TIGHT_GUTTER_MARKER
+                : HR_GUTTER_MARKER;
+        gutterMarkersByLine.set(line.number, { from: line.from, marker });
+        return false;
+      }
+
+      return undefined;
     },
   });
-  return lines;
+
+  const mathBlocks = findBlockMathSpansInDoc(doc, codeLines);
+  const mathBlockLines = new Set<number>();
+  for (const block of mathBlocks) {
+    for (let ln = block.startLine; ln <= block.endLine; ln += 1) {
+      mathBlockLines.add(ln);
+      if (block.isMultiline && ln > block.startLine && ln < block.endLine) {
+        const line = doc.line(ln);
+        gutterMarkersByLine.set(ln, { from: line.from, marker: CODE_LINE_GUTTER_MARKER });
+      }
+    }
+  }
+
+  // Re-evaluate heading/hr gutter top variants after codeLines & mathBlockLines are complete,
+  // and collapse single separator blank lines between blocks (Winc blank.rs).
+  const headingLines: Array<{ ln: number; level: number }> = [];
+  const hrLines: number[] = [];
+  syntaxTree(state).iterate({
+    enter(node) {
+      if (node.name.startsWith("ATXHeading")) {
+        const level = Number.parseInt(node.name.slice("ATXHeading".length), 10);
+        if (level >= 1 && level <= 6) {
+          headingLines.push({ ln: doc.lineAt(node.from).number, level });
+        }
+        return false;
+      }
+      if (node.name === "HorizontalRule") {
+        hrLines.push(doc.lineAt(node.from).number);
+        return false;
+      }
+      return undefined;
+    },
+  });
+  for (const { ln, level } of headingLines) {
+    const line = doc.line(ln);
+    const topVariant = getHeadingTopVariant(doc, ln, codeLines, mathBlockLines);
+    gutterMarkersByLine.set(ln, {
+      from: line.from,
+      marker: getHeadingGutterMarker(level, topVariant),
+    });
+  }
+  for (const ln of hrLines) {
+    const line = doc.line(ln);
+    const beforeTight = isHrBeforeTight(doc, ln, codeLines, mathBlockLines);
+    const afterTight = isHrAfterTight(doc, ln, codeLines, mathBlockLines);
+    const marker =
+      beforeTight && afterTight
+        ? HR_BOTH_TIGHT_GUTTER_MARKER
+        : beforeTight
+          ? HR_BEFORE_TIGHT_GUTTER_MARKER
+          : afterTight
+            ? HR_AFTER_TIGHT_GUTTER_MARKER
+            : HR_GUTTER_MARKER;
+    gutterMarkersByLine.set(ln, { from: line.from, marker });
+  }
+  for (let ln = 2; ln < doc.lines; ln += 1) {
+    if (
+      !gutterMarkersByLine.has(ln) &&
+      isCollapsedSeparatorBlankLineInDoc(doc, ln, codeLines, mathBlockLines)
+    ) {
+      gutterMarkersByLine.set(ln, {
+        from: doc.line(ln).from,
+        marker: COLLAPSED_BLANK_GUTTER_MARKER,
+      });
+    }
+  }
+
+  const headingGutterBuilder = new RangeSetBuilder<GutterMarker>();
+  const sortedEntries = Array.from(gutterMarkersByLine.values()).sort((a, b) => a.from - b.from);
+  for (const entry of sortedEntries) {
+    headingGutterBuilder.add(entry.from, entry.from, entry.marker);
+  }
+
+  return {
+    tables,
+    fencedCodes,
+    codeLines,
+    mathBlocks,
+    mathBlockLines,
+    headingGutters: headingGutterBuilder.finish(),
+  };
 }
+
+function getActiveEmptyCaretLine(state: EditorState): number | null {
+  if (state.selection.ranges.length !== 1 || !state.selection.main.empty) return null;
+  const line = state.doc.lineAt(state.selection.main.head);
+  if (line.text.trim().length !== 0 || state.selection.main.head !== line.from) return null;
+  return line.number;
+}
+
+function getTrailingCollapsedLineForActiveEmpty(
+  doc: EditorState["doc"],
+  activeEmptyLine: number | null,
+  codeLines: ReadonlySet<number>,
+  mathBlockLines: ReadonlySet<number>,
+): number | null {
+  if (activeEmptyLine === null || activeEmptyLine <= 1 || activeEmptyLine + 2 > doc.lines) {
+    return null;
+  }
+  const trailingLine = activeEmptyLine + 1;
+  if (codeLines.has(trailingLine) || mathBlockLines.has(trailingLine)) return null;
+  if (!isBlankLine(doc, trailingLine)) return null;
+  if (isBlankLine(doc, trailingLine + 1)) return null;
+  if (
+    isCollapsedSeparatorBlankLineInDoc(doc, trailingLine, codeLines, mathBlockLines) ||
+    !isCollapsedSeparatorBlankLineInDoc(doc, activeEmptyLine, codeLines, mathBlockLines)
+  ) {
+    return null;
+  }
+  return trailingLine;
+}
+
+interface ActiveTrailingBlankState {
+  trailingLine: number | null;
+  gutters: RangeSet<GutterMarker>;
+}
+
+function computeActiveTrailingBlankState(state: EditorState): ActiveTrailingBlankState {
+  const structure = state.field(livePreviewStructureField);
+  const activeEmptyLine = getActiveEmptyCaretLine(state);
+  const trailingLine = getTrailingCollapsedLineForActiveEmpty(
+    state.doc,
+    activeEmptyLine,
+    structure.codeLines,
+    structure.mathBlockLines,
+  );
+  if (trailingLine === null) {
+    return { trailingLine: null, gutters: RangeSet.empty };
+  }
+  const builder = new RangeSetBuilder<GutterMarker>();
+  const pos = state.doc.line(trailingLine).from;
+  builder.add(pos, pos, COLLAPSED_BLANK_GUTTER_MARKER);
+  return { trailingLine, gutters: builder.finish() };
+}
+
+const activeTrailingBlankGutterField = StateField.define<ActiveTrailingBlankState>({
+  create(state) {
+    return computeActiveTrailingBlankState(state);
+  },
+  update(prev, tr) {
+    if (!tr.docChanged && !tr.selection) return prev;
+    const structure = tr.state.field(livePreviewStructureField);
+    const nextTrailing = getTrailingCollapsedLineForActiveEmpty(
+      tr.state.doc,
+      getActiveEmptyCaretLine(tr.state),
+      structure.codeLines,
+      structure.mathBlockLines,
+    );
+    if (
+      !tr.docChanged &&
+      nextTrailing === prev.trailingLine &&
+      syntaxTree(tr.startState) === syntaxTree(tr.state)
+    ) {
+      return prev;
+    }
+    return computeActiveTrailingBlankState(tr.state);
+  },
+  provide: (field) => gutterLineClass.from(field, (s) => s.gutters),
+});
+
+const livePreviewStructureField = StateField.define<LivePreviewStructure>({
+  create(state) {
+    return computeLivePreviewStructure(state);
+  },
+  update(prev, tr) {
+    if (!tr.docChanged && syntaxTree(tr.startState) === syntaxTree(tr.state)) {
+      return prev;
+    }
+    return computeLivePreviewStructure(tr.state);
+  },
+  provide: (field) => gutterLineClass.from(field, (s) => s.headingGutters),
+});
 
 function selectionTouchesRange(state: EditorState, from: number, to: number): boolean {
   for (const r of state.selection.ranges) {
@@ -42,10 +436,21 @@ function selectionTouchesRange(state: EditorState, from: number, to: number): bo
 }
 
 class BulletWidget extends WidgetType {
+  readonly level: number;
+
+  constructor(level = 0) {
+    super();
+    this.level = level;
+  }
+
+  eq(other: BulletWidget): boolean {
+    return this.level === other.level;
+  }
+
   toDOM(): HTMLElement {
     const span = document.createElement("span");
     span.className = "cm-md-bullet-widget";
-    span.textContent = "•";
+    span.setAttribute("data-bullet-level", String(this.level));
     span.setAttribute("aria-hidden", "true");
     return span;
   }
@@ -60,33 +465,6 @@ class HorizontalRuleWidget extends WidgetType {
     const span = document.createElement("span");
     span.className = "cm-md-hr-widget";
     span.setAttribute("aria-hidden", "true");
-    return span;
-  }
-
-  ignoreEvent(): boolean {
-    return false;
-  }
-}
-
-class CodeFenceWidget extends WidgetType {
-  readonly lang: string;
-
-  constructor(lang: string) {
-    super();
-    this.lang = lang;
-  }
-
-  eq(other: CodeFenceWidget): boolean {
-    return this.lang === other.lang;
-  }
-
-  toDOM(): HTMLElement {
-    const span = document.createElement("span");
-    span.className = this.lang ? "cm-md-codeblock-lang" : "cm-md-codeblock-cap";
-    span.setAttribute("aria-hidden", "true");
-    if (this.lang) {
-      span.textContent = this.lang;
-    }
     return span;
   }
 
@@ -189,122 +567,82 @@ class InlineMathWidget extends WidgetType {
   }
 }
 
-class BlockMathWidget extends WidgetType {
-  readonly latex: string;
-  readonly innerFrom: number;
-
-  constructor(latex: string, innerFrom: number) {
-    super();
-    this.latex = latex;
-    this.innerFrom = innerFrom;
-  }
-
-  get estimatedHeight(): number {
-    return 64;
-  }
-
-  eq(other: BlockMathWidget): boolean {
-    return this.latex === other.latex && this.innerFrom === other.innerFrom;
-  }
-
-  toDOM(view: EditorView): HTMLElement {
-    const div = document.createElement("div");
-    div.className = "cm-md-math-block-widget";
-    renderLatexIntoElement(div, this.latex, true);
-    div.addEventListener("mousedown", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      view.dispatch({
-        selection: { anchor: this.innerFrom },
-        scrollIntoView: true,
-      });
-      view.focus();
-    });
-    return div;
-  }
-
-  ignoreEvent(): boolean {
-    return true;
-  }
-}
-
-class BlockMathPreviewWidget extends WidgetType {
-  readonly latex: string;
-
-  constructor(latex: string) {
-    super();
-    this.latex = latex;
-  }
-
-  get estimatedHeight(): number {
-    return 56;
-  }
-
-  eq(other: BlockMathPreviewWidget): boolean {
-    return this.latex === other.latex;
-  }
-
-  toDOM(): HTMLElement {
-    const wrap = document.createElement("div");
-    wrap.className = "cm-md-math-preview";
-    const inner = document.createElement("div");
-    inner.className = "cm-md-math-preview__content";
-    renderLatexIntoElement(inner, this.latex, true);
-    wrap.appendChild(inner);
-    return wrap;
-  }
-
-  updateDOM(dom: HTMLElement): boolean {
-    const inner = dom.querySelector<HTMLElement>(".cm-md-math-preview__content");
-    if (!inner) return false;
-    renderLatexIntoElement(inner, this.latex, true);
-    return true;
-  }
-
-  ignoreEvent(): boolean {
-    return true;
-  }
-}
-
-function buildBlockDecorations(state: EditorState): DecorationSet {
-  const ranges: Range<Decoration>[] = [];
+function computeTouchedMathKey(state: EditorState, mathBlocks: readonly BlockMathSpan[]): string {
+  if (mathBlocks.length === 0) return "";
   const doc = state.doc;
-
-  syntaxTree(state).iterate({
-    enter(node) {
-      if (node.name !== "Table") return undefined;
-      const raw = doc.sliceString(node.from, node.to);
-      if (!isValidMarkdownTable(raw)) {
-        return false;
-      }
-      ranges.push(
-        Decoration.replace({
-          widget: new TableWidget(raw, node.from, node.to),
-          block: true,
-        }).range(node.from, node.to),
-      );
-      return false;
-    },
-  });
-
-  const codeLines = collectFencedCodeLineNumbers(state);
-  const mathBlocks = findBlockMathSpansInText(doc.toString(), codeLines);
-  for (const block of mathBlocks) {
+  let key = "";
+  for (let i = 0; i < mathBlocks.length; i += 1) {
+    const block = mathBlocks[i];
     const startLineFrom = doc.line(block.startLine).from;
     const endLineTo = doc.line(block.endLine).to;
     if (selectionTouchesRange(state, startLineFrom, endLineTo)) {
-      // Winc `raw_with_preview`: keep raw source lines editable and render live preview below.
-      ranges.push(
-        Decoration.widget({
-          widget: new BlockMathPreviewWidget(block.latex),
-          block: true,
-          side: 1,
-        }).range(block.to),
-      );
+      key = key ? `${key},${i}` : String(i);
+    }
+  }
+  return key;
+}
+
+function buildBlockDecorationsFromStructure(
+  state: EditorState,
+  structure: LivePreviewStructure,
+): DecorationSet {
+  const ranges: Range<Decoration>[] = [];
+  const doc = state.doc;
+
+  for (const table of structure.tables) {
+    ranges.push(
+      Decoration.replace({
+        widget: new TableWidget(table.raw, table.from, table.to),
+        block: true,
+      }).range(table.from, table.to),
+    );
+  }
+
+  for (const cb of structure.fencedCodes) {
+    ranges.push(
+      Decoration.replace({
+        widget: new CodeBlockHeaderWidget(cb.hasBody),
+        block: true,
+      }).range(cb.openLineFrom, cb.openLineTo),
+    );
+    ranges.push(
+      Decoration.replace({
+        widget: new CodeBlockFooterWidget(cb.hasBody),
+        block: true,
+      }).range(cb.closeLineFrom, cb.closeLineTo),
+    );
+  }
+
+  for (const block of structure.mathBlocks) {
+    const startLine = doc.line(block.startLine);
+    const endLine = doc.line(block.endLine);
+    if (selectionTouchesRange(state, startLine.from, endLine.to)) {
+      if (block.isMultiline) {
+        ranges.push(
+          Decoration.replace({
+            widget: new MathBlockHeaderWidget(),
+            block: true,
+          }).range(startLine.from, startLine.to),
+        );
+        ranges.push(
+          Decoration.replace({
+            widget: new MathBlockFooterPreviewWidget(block.latex, true),
+            block: true,
+          }).range(endLine.from, endLine.to),
+        );
+      } else {
+        ranges.push(
+          Decoration.widget({
+            widget: new MathBlockFooterPreviewWidget(block.latex, false),
+            block: true,
+            side: 1,
+          }).range(block.to),
+        );
+      }
     } else {
       ranges.push(
         Decoration.replace({
-          widget: new BlockMathWidget(block.latex, block.innerFrom),
+          widget: new BlockMathWidget(block.latex),
           block: true,
         }).range(block.from, block.to),
       );
@@ -314,17 +652,41 @@ function buildBlockDecorations(state: EditorState): DecorationSet {
   return ranges.length > 0 ? Decoration.set(ranges, true) : Decoration.none;
 }
 
-const livePreviewBlockField = StateField.define<DecorationSet>({
+interface LivePreviewBlockState {
+  decorations: DecorationSet;
+  structure: LivePreviewStructure;
+  touchedMathKey: string;
+  readOnly: boolean;
+}
+
+const livePreviewBlockField = StateField.define<LivePreviewBlockState>({
   create(state) {
-    return buildBlockDecorations(state);
+    const structure = state.field(livePreviewStructureField);
+    return {
+      decorations: buildBlockDecorationsFromStructure(state, structure),
+      structure,
+      touchedMathKey: computeTouchedMathKey(state, structure.mathBlocks),
+      readOnly: state.readOnly,
+    };
   },
-  update(decorations, tr) {
-    if (!tr.docChanged && !tr.selection && syntaxTree(tr.startState) === syntaxTree(tr.state)) {
-      return decorations;
+  update(prev, tr) {
+    const structure = tr.state.field(livePreviewStructureField);
+    const touchedMathKey = computeTouchedMathKey(tr.state, structure.mathBlocks);
+    if (
+      structure === prev.structure &&
+      touchedMathKey === prev.touchedMathKey &&
+      tr.state.readOnly === prev.readOnly
+    ) {
+      return prev;
     }
-    return buildBlockDecorations(tr.state);
+    return {
+      decorations: buildBlockDecorationsFromStructure(tr.state, structure),
+      structure,
+      touchedMathKey,
+      readOnly: tr.state.readOnly,
+    };
   },
-  provide: (field) => EditorView.decorations.from(field),
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
 
 const syntaxMark = Decoration.mark({ class: "cm-md-syntax" });
@@ -337,30 +699,26 @@ const inlineCodeMark = Decoration.mark({ class: "cm-md-inline-code" });
 const linkUrlMark = Decoration.mark({ class: "cm-md-syntax cm-md-link-url" });
 const footnoteLabelMark = Decoration.mark({ class: "cm-md-footnote-label" });
 const footnoteDefLine = Decoration.line({ class: "cm-md-footnote-def-line" });
+const footnoteDefEndLine = Decoration.line({ class: "cm-md-footnote-def-line cm-md-footnote-end" });
 const blockquoteLine = Decoration.line({ class: "cm-md-blockquote" });
+const blockEndLine = Decoration.line({ class: "cm-md-block-end" });
+const hrBeforeTightLine = Decoration.line({ class: "cm-md-hr-before-tight" });
+const hrAfterTightLine = Decoration.line({ class: "cm-md-hr-after-tight" });
+const collapsedBlankLine = Decoration.line({ class: "cm-md-collapsed-blank" });
 const listNumberMark = Decoration.mark({ class: "cm-md-list-number" });
 const taskDoneMark = Decoration.mark({ class: "cm-md-task-done" });
 const hrLine = Decoration.line({ class: "cm-md-hr-line" });
 const mathInlineRawMark = Decoration.mark({ class: "cm-md-math-inline-raw" });
 const mathBlockLine = Decoration.line({ class: "cm-md-math-block-line" });
-const mathBlockFirstLine = Decoration.line({
-  class: "cm-md-math-block-line cm-md-math-block-first",
-});
-const mathBlockLastLine = Decoration.line({
-  class: "cm-md-math-block-line cm-md-math-block-last",
-});
 const mathBlockSingleLine = Decoration.line({
-  class: "cm-md-math-block-line cm-md-math-block-first cm-md-math-block-last",
+  class: "cm-md-math-block-line cm-md-math-block-single",
 });
 const codeBlockLine = Decoration.line({ class: "cm-md-codeblock-line" });
+const codeBlockNoWrapLine = Decoration.line({
+  class: "cm-md-codeblock-line cm-md-codeblock-nowrap",
+});
 const codeBlockFirstLine = Decoration.line({ class: "cm-md-codeblock-line cm-md-codeblock-first" });
 const codeBlockLastLine = Decoration.line({ class: "cm-md-codeblock-line cm-md-codeblock-last" });
-const codeBlockFirstFenceCap = Decoration.line({
-  class: "cm-md-codeblock-line cm-md-codeblock-first cm-md-codeblock-fence-cap",
-});
-const codeBlockLastFenceCap = Decoration.line({
-  class: "cm-md-codeblock-line cm-md-codeblock-last cm-md-codeblock-fence-cap",
-});
 const replaceHidden = Decoration.replace({});
 
 function computeIndentDepth(leadingWhitespace: string): number {
@@ -424,13 +782,50 @@ function parseLinkParts(raw: string, base: number) {
 function buildInlineDecorations(view: EditorView): DecorationSet {
   const { state } = view;
   const doc = state.doc;
+  const structure = state.field(livePreviewStructureField);
   const decos: Range<Decoration>[] = [];
   const handledTaskListMarks = new Set<number>();
-  const codeBlockLines = new Set<number>();
   const inlineCodeRanges: Array<{ from: number; to: number }> = [];
   const fnOccCounts = new Map<string, number>();
 
   const tree = syntaxTree(state);
+  const unwrappedCodeBlocks = state.field(codeBlockWrapField, false);
+
+  // Style touched block math lines ONCE (outside the visibleRanges loop).
+  const viewportFrom = view.viewport.from;
+  const viewportTo = view.viewport.to;
+  for (const block of structure.mathBlocks) {
+    if (block.to < viewportFrom || block.from > viewportTo) continue;
+    const startLineFrom = doc.line(block.startLine).from;
+    const endLineTo = doc.line(block.endLine).to;
+    if (!selectionTouchesRange(state, startLineFrom, endLineTo)) continue;
+
+    if (!block.isMultiline) {
+      const line = doc.line(block.startLine);
+      decos.push(mathBlockSingleLine.range(line.from));
+      if (block.innerFrom > block.from) {
+        decos.push(replaceHidden.range(block.from, block.innerFrom));
+      }
+      if (block.innerTo > block.innerFrom) {
+        appendLatexSyntaxDecorations(
+          doc.sliceString(block.innerFrom, block.innerTo),
+          block.innerFrom,
+          decos,
+        );
+      }
+      if (block.to > block.innerTo) {
+        decos.push(replaceHidden.range(block.innerTo, block.to));
+      }
+    } else if (block.endLine >= block.startLine + 2) {
+      for (let ln = block.startLine + 1; ln <= block.endLine - 1; ln += 1) {
+        const line = doc.line(ln);
+        decos.push(mathBlockLine.range(line.from));
+        if (line.to >= viewportFrom && line.from <= viewportTo) {
+          appendLatexSyntaxDecorations(line.text, line.from, decos);
+        }
+      }
+    }
+  }
 
   for (const visibleRange of view.visibleRanges) {
     tree.iterate({
@@ -443,41 +838,33 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
         if (name === "FencedCode") {
           const startLine = doc.lineAt(from);
           const endLine = doc.lineAt(to);
+
+          const cb = parseClosedFencedCodeAt(doc, from, to);
+          if (cb) {
+            if (cb.hasBody) {
+              const lineDeco = unwrappedCodeBlocks?.has(cb.openLineFrom)
+                ? codeBlockNoWrapLine
+                : codeBlockLine;
+              for (let ln = cb.firstBodyLine; ln <= cb.lastBodyLine; ln += 1) {
+                const line = doc.line(ln);
+                decos.push(lineDeco.range(line.from));
+              }
+            }
+            return false;
+          }
+
+          // Fallback for unclosed / malformed fenced code blocks so source stays editable.
           for (let ln = startLine.number; ln <= endLine.number; ln += 1) {
-            codeBlockLines.add(ln);
             const line = doc.line(ln);
             const isFirst = ln === startLine.number;
             const isLast = ln === endLine.number;
-            const isClosingFence = !isFirst && isLast && /^\s*(?:`{3,}|~{3,})\s*$/.test(line.text);
-            const isFenceLine = isFirst || isClosingFence;
-            const lineActive = selectionTouchesRange(state, line.from, line.to);
-
-            if (isFenceLine && !lineActive) {
-              decos.push(
-                (isFirst ? codeBlockFirstFenceCap : codeBlockLastFenceCap).range(line.from),
-              );
-              if (line.to > line.from) {
-                if (isFirst) {
-                  const langMatch = /^\s*(?:`{3,}|~{3,})\s*([^\s`~]*)/.exec(line.text);
-                  const lang = langMatch?.[1] ?? "";
-                  decos.push(
-                    Decoration.replace({
-                      widget: new CodeFenceWidget(lang),
-                    }).range(line.from, line.to),
-                  );
-                } else {
-                  decos.push(replaceHidden.range(line.from, line.to));
-                }
-              }
-            } else {
-              decos.push(
-                (isFirst ? codeBlockFirstLine : isLast ? codeBlockLastLine : codeBlockLine).range(
-                  line.from,
-                ),
-              );
-              if (isFenceLine && line.to > line.from) {
-                decos.push(syntaxMark.range(line.from, line.to));
-              }
+            decos.push(
+              (isFirst ? codeBlockFirstLine : isLast ? codeBlockLastLine : codeBlockLine).range(
+                line.from,
+              ),
+            );
+            if (isFirst && line.to > line.from) {
+              decos.push(syntaxMark.range(line.from, line.to));
             }
           }
           return false;
@@ -492,14 +879,47 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
           return undefined;
         }
 
+        // Top-level Paragraphs — add Winc block-bottom gap when followed tightly by another block.
+        if (name === "Paragraph" && node.node.parent?.name === "Document") {
+          const endLine = doc.lineAt(to);
+          if (
+            needsTightBlockEndGap(
+              doc,
+              endLine.number,
+              structure.codeLines,
+              structure.mathBlockLines,
+            ) &&
+            !structure.codeLines.has(endLine.number) &&
+            !structure.mathBlockLines.has(endLine.number)
+          ) {
+            decos.push(blockEndLine.range(endLine.from));
+          }
+          return undefined;
+        }
+
         // ATX Headings (# .. ######)
         if (name.startsWith("ATXHeading")) {
           const level = Number.parseInt(name.slice("ATXHeading".length), 10);
           if (level >= 1 && level <= 6) {
             const line = doc.lineAt(from);
+            const topVariant = getHeadingTopVariant(
+              doc,
+              line.number,
+              structure.codeLines,
+              structure.mathBlockLines,
+            );
+            const topClass = `cm-md-heading-${topVariant}`;
+            const bottomClass = needsTightBlockEndGap(
+              doc,
+              line.number,
+              structure.codeLines,
+              structure.mathBlockLines,
+            )
+              ? "cm-md-heading-before-block"
+              : "cm-md-heading-before-blank";
             decos.push(
               Decoration.line({
-                class: `cm-md-heading cm-md-heading-${level}`,
+                class: `cm-md-heading cm-md-heading-${level} ${topClass} ${bottomClass}`,
               }).range(line.from),
             );
             const headerMark = node.node.getChild("HeaderMark");
@@ -521,6 +941,12 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
         if (name === "HorizontalRule") {
           const line = doc.lineAt(from);
           decos.push(hrLine.range(line.from));
+          if (isHrBeforeTight(doc, line.number, structure.codeLines, structure.mathBlockLines)) {
+            decos.push(hrBeforeTightLine.range(line.from));
+          }
+          if (isHrAfterTight(doc, line.number, structure.codeLines, structure.mathBlockLines)) {
+            decos.push(hrAfterTightLine.range(line.from));
+          }
           const active = selectionTouchesRange(state, line.from, line.to);
           if (active) {
             if (line.to > line.from) {
@@ -544,6 +970,17 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
             const line = doc.line(ln);
             decos.push(blockquoteLine.range(line.from));
           }
+          if (
+            node.node.parent?.name === "Document" &&
+            needsTightBlockEndGap(
+              doc,
+              endLine.number,
+              structure.codeLines,
+              structure.mathBlockLines,
+            )
+          ) {
+            decos.push(blockEndLine.range(endLine.from));
+          }
           return undefined;
         }
 
@@ -555,6 +992,25 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
             decos.push((active ? syntaxMark : replaceHidden).range(from, markEnd));
           }
           return false;
+        }
+
+        // Top-level list bottom spacing when followed tightly by a non-list block.
+        if (
+          (name === "BulletList" || name === "OrderedList") &&
+          node.node.parent?.name === "Document"
+        ) {
+          const endLine = doc.lineAt(to);
+          if (
+            needsTightBlockEndGap(
+              doc,
+              endLine.number,
+              structure.codeLines,
+              structure.mathBlockLines,
+            )
+          ) {
+            decos.push(blockEndLine.range(endLine.from));
+          }
+          return undefined;
         }
 
         // Task list items
@@ -603,6 +1059,11 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
           if (/^\s*[-*+]\s+\[[ xX]\]/.test(line.text)) return false;
           const text = doc.sliceString(from, to);
           if (text === "-" || text === "*" || text === "+") {
+            let bulletNesting = 0;
+            for (let anc = node.node.parent; anc; anc = anc.parent) {
+              if (anc.name === "BulletList") bulletNesting += 1;
+            }
+            const bulletLevel = Math.max(0, Math.min(2, bulletNesting - 1));
             const bulletMatch = /^(\s*)([-*+])(\s+)/.exec(line.text);
             if (bulletMatch) {
               const depth = computeIndentDepth(bulletMatch[1]);
@@ -619,7 +1080,7 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
               } else {
                 decos.push(
                   Decoration.replace({
-                    widget: new BulletWidget(),
+                    widget: new BulletWidget(bulletLevel),
                   }).range(line.from, markWithSpaceTo),
                 );
               }
@@ -630,7 +1091,7 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
               } else {
                 decos.push(
                   Decoration.replace({
-                    widget: new BulletWidget(),
+                    widget: new BulletWidget(bulletLevel),
                   }).range(from, to),
                 );
               }
@@ -776,62 +1237,67 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
       },
     });
 
-    // Style touched block math lines and mark their `$$` delimiters.
-    const docCodeLines = collectFencedCodeLineNumbers(state);
-    const mathBlocks = findBlockMathSpansInText(doc.toString(), docCodeLines);
-    const mathBlockLines = new Set<number>();
-    for (const block of mathBlocks) {
-      for (let ln = block.startLine; ln <= block.endLine; ln += 1) {
-        mathBlockLines.add(ln);
-      }
-      if (block.to < visibleRange.from || block.from > visibleRange.to) continue;
-      const startLineFrom = doc.line(block.startLine).from;
-      const endLineTo = doc.line(block.endLine).to;
-      if (!selectionTouchesRange(state, startLineFrom, endLineTo)) continue;
-
-      if (!block.isMultiline) {
-        const line = doc.line(block.startLine);
-        decos.push(mathBlockSingleLine.range(line.from));
-        const openIdx = line.text.indexOf("$$");
-        if (openIdx !== -1) {
-          decos.push(syntaxMark.range(line.from + openIdx, line.from + openIdx + 2));
-        }
-        const closeIdx = line.text.lastIndexOf("$$");
-        if (closeIdx > openIdx + 1) {
-          decos.push(syntaxMark.range(line.from + closeIdx, line.from + closeIdx + 2));
-        }
-      } else {
-        for (let ln = block.startLine; ln <= block.endLine; ln += 1) {
-          const line = doc.line(ln);
-          const isFirst = ln === block.startLine;
-          const isLast = ln === block.endLine;
-          decos.push(
-            (isFirst ? mathBlockFirstLine : isLast ? mathBlockLastLine : mathBlockLine).range(
-              line.from,
-            ),
-          );
-          if ((isFirst || isLast) && line.to > line.from) {
-            decos.push(syntaxMark.range(line.from, line.to));
-          }
-        }
-      }
-    }
-
     // Lightweight line scan for `<u>...</u>`, inline math `$...$`, and footnotes outside code/math blocks.
     const startLineNum = doc.lineAt(visibleRange.from).number;
     const endLineNum = doc.lineAt(visibleRange.to).number;
     const isInsideInlineCode = (absPos: number) =>
       inlineCodeRanges.some((r) => absPos >= r.from && absPos < r.to);
 
+    const activeEmptyLine = getActiveEmptyCaretLine(state);
+    const trailingCollapsedForActive = getTrailingCollapsedLineForActiveEmpty(
+      doc,
+      activeEmptyLine,
+      structure.codeLines,
+      structure.mathBlockLines,
+    );
+
     for (let ln = startLineNum; ln <= endLineNum; ln += 1) {
-      if (codeBlockLines.has(ln) || mathBlockLines.has(ln)) continue;
+      if (structure.codeLines.has(ln) || structure.mathBlockLines.has(ln)) continue;
+      if (ln === trailingCollapsedForActive) {
+        decos.push(collapsedBlankLine.range(doc.line(ln).from));
+        continue;
+      }
+      if (
+        isCollapsedSeparatorBlankLineInDoc(doc, ln, structure.codeLines, structure.mathBlockLines)
+      ) {
+        if (ln !== activeEmptyLine) {
+          decos.push(collapsedBlankLine.range(doc.line(ln).from));
+          continue;
+        }
+      }
       const line = doc.line(ln);
       const text = line.text;
+
+      // Visible empty paragraph — mirror non-empty paragraph bottom gap to prevent vertical jump.
+      // Only add block-end gap when separated by a blank line or followed by a block starter;
+      // if immediately followed by plain text (`A\n\n\nC`), typing merges into a soft break.
+      if (text.trim().length === 0) {
+        const nextLineIsBlank = ln < doc.lines && isBlankLine(doc, ln + 1);
+        const nextLineIsBlockStarter =
+          ln < doc.lines &&
+          (/^\s*(?:[-*+]\s|\d+[.)]\s|>|```|~~~|\$\$|\|)/.test(doc.line(ln + 1).text) ||
+            structure.codeLines.has(ln + 1) ||
+            structure.mathBlockLines.has(ln + 1));
+        if (
+          (nextLineIsBlank || nextLineIsBlockStarter) &&
+          needsTightBlockEndGap(doc, ln, structure.codeLines, structure.mathBlockLines)
+        ) {
+          decos.push(blockEndLine.range(line.from));
+        }
+        continue;
+      }
 
       // Footnote definitions (`[^label]: ...`)
       const fnDefMatch = /^(\[\^[^\]\s]+\]:)/.exec(text);
       if (fnDefMatch) {
-        decos.push(footnoteDefLine.range(line.from));
+        const nextVisible = getNextVisibleLineNumber(
+          doc,
+          ln,
+          structure.codeLines,
+          structure.mathBlockLines,
+        );
+        const isTightAfter = nextVisible !== null;
+        decos.push((isTightAfter ? footnoteDefEndLine : footnoteDefLine).range(line.from));
         decos.push(syntaxMark.range(line.from, line.from + fnDefMatch[1].length));
       }
 
@@ -845,6 +1311,11 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
             decos.push(syntaxMark.range(span.from, span.from + 1));
             if (span.to - 1 > span.from + 1) {
               decos.push(mathInlineRawMark.range(span.from + 1, span.to - 1));
+              appendLatexSyntaxDecorations(
+                text.slice(span.from - line.from + 1, span.to - line.from - 1),
+                span.from + 1,
+                decos,
+              );
             }
             decos.push(syntaxMark.range(span.to - 1, span.to));
           } else {
@@ -911,6 +1382,8 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
   return decos.length > 0 ? Decoration.set(decos, true) : Decoration.none;
 }
 
+const PLAIN_LINE_MARKDOWN_RE = /[*_~`[$<#>-]|^\s*\d+[.)]\s/;
+
 const livePreviewInlinePlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
@@ -920,11 +1393,47 @@ const livePreviewInlinePlugin = ViewPlugin.fromClass(
     }
 
     update(update: ViewUpdate) {
+      const treeChanged = syntaxTree(update.startState) !== syntaxTree(update.state);
+      const wrapChanged =
+        update.startState.field(codeBlockWrapField, false) !==
+        update.state.field(codeBlockWrapField, false);
+      if (
+        !update.docChanged &&
+        !update.viewportChanged &&
+        !treeChanged &&
+        !wrapChanged &&
+        update.selectionSet
+      ) {
+        const prevRanges = update.startState.selection.ranges;
+        const nextRanges = update.state.selection.ranges;
+        if (
+          prevRanges.length === 1 &&
+          nextRanges.length === 1 &&
+          prevRanges[0].empty &&
+          nextRanges[0].empty
+        ) {
+          const doc = update.state.doc;
+          const prevLine = doc.lineAt(prevRanges[0].head);
+          const nextLine = doc.lineAt(nextRanges[0].head);
+          if (prevLine.number === nextLine.number) {
+            const structure = update.state.field(livePreviewStructureField);
+            if (
+              !structure.codeLines.has(nextLine.number) &&
+              !structure.mathBlockLines.has(nextLine.number) &&
+              !PLAIN_LINE_MARKDOWN_RE.test(nextLine.text)
+            ) {
+              return;
+            }
+          }
+        }
+      }
+
       if (
         update.docChanged ||
         update.selectionSet ||
         update.viewportChanged ||
-        syntaxTree(update.startState) !== syntaxTree(update.state)
+        treeChanged ||
+        wrapChanged
       ) {
         this.decorations = buildInlineDecorations(update.view);
       }
@@ -935,6 +1444,177 @@ const livePreviewInlinePlugin = ViewPlugin.fromClass(
   },
 );
 
+export function isLivePreviewState(state: EditorState): boolean {
+  return state.field(livePreviewBlockField, false) !== undefined;
+}
+
+export function getLivePreviewMathBlocks(state: EditorState): readonly BlockMathSpan[] {
+  return state.field(livePreviewStructureField, false)?.mathBlocks ?? [];
+}
+
+export function isLivePreviewCollapsedBlankLine(state: EditorState, lineNumber: number): boolean {
+  const structure = state.field(livePreviewStructureField, false);
+  if (!structure) return false;
+  if (state.field(activeTrailingBlankGutterField, false)?.trailingLine === lineNumber) {
+    return true;
+  }
+  return isCollapsedSeparatorBlankLineInDoc(
+    state.doc,
+    lineNumber,
+    structure.codeLines,
+    structure.mathBlockLines,
+  );
+}
+
+const tableGutterCleanups = new WeakMap<Node, () => void>();
+
+class TableLineNumberMarker extends GutterMarker {
+  readonly startLine: number;
+  readonly rowCount: number;
+  readonly tableFrom: number;
+  readonly elementClass = "cm-md-gutter-table";
+
+  constructor(startLine: number, rowCount: number, tableFrom: number) {
+    super();
+    this.startLine = startLine;
+    this.rowCount = rowCount;
+    this.tableFrom = tableFrom;
+  }
+
+  eq(other: TableLineNumberMarker): boolean {
+    return (
+      this.startLine === other.startLine &&
+      this.rowCount === other.rowCount &&
+      this.tableFrom === other.tableFrom
+    );
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const container = document.createElement("div");
+    container.className = "cm-md-gutter-table-lines";
+
+    const rowEls: HTMLSpanElement[] = [];
+    for (let rowIdx = 0; rowIdx < this.rowCount; rowIdx += 1) {
+      const span = document.createElement("span");
+      span.className = "cm-md-gutter-table-row";
+      const lineNum = rowIdx === 0 ? this.startLine : this.startLine + 1 + rowIdx;
+      span.textContent = String(lineNum);
+      rowEls.push(span);
+      container.appendChild(span);
+    }
+
+    let observer: ResizeObserver | null = null;
+    let rafId: number | null = null;
+    let disposed = false;
+
+    const findWrap = () =>
+      view.dom.querySelector<HTMLElement>(
+        `.cm-md-table-widget-wrap[data-table-from="${this.tableFrom}"]`,
+      );
+
+    const alignRows = () => {
+      if (disposed) return;
+      const wrap = findWrap();
+      if (!wrap) return;
+      const table = wrap.querySelector("table");
+      if (!table) return;
+
+      const wrapRect = wrap.getBoundingClientRect();
+      if (wrapRect.height === 0) return;
+
+      const trs = table.querySelectorAll<HTMLTableRowElement>("thead > tr, tbody > tr");
+      for (let i = 0; i < rowEls.length; i += 1) {
+        const span = rowEls[i];
+        const tr = trs[i];
+        if (!tr) {
+          span.style.display = "none";
+          continue;
+        }
+        const trRect = tr.getBoundingClientRect();
+        span.style.display = "";
+        span.style.top = `${trRect.top - wrapRect.top}px`;
+        span.style.height = `${trRect.height}px`;
+      }
+
+      if (!observer && typeof ResizeObserver !== "undefined") {
+        observer = new ResizeObserver(() => {
+          if (rafId !== null) window.cancelAnimationFrame(rafId);
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            alignRows();
+          });
+        });
+        observer.observe(table);
+      }
+    };
+
+    alignRows();
+    if (!observer) {
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        alignRows();
+      });
+    }
+
+    tableGutterCleanups.set(container, () => {
+      disposed = true;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      observer?.disconnect();
+      observer = null;
+    });
+
+    return container;
+  }
+
+  destroy(dom: Node): void {
+    tableGutterCleanups.get(dom)?.();
+    tableGutterCleanups.delete(dom);
+  }
+}
+
+class BlockWidgetLineNumberMarker extends GutterMarker {
+  readonly lineNumber: string;
+  readonly elementClass: string;
+
+  constructor(lineNumber: string, elementClass: string) {
+    super();
+    this.lineNumber = lineNumber;
+    this.elementClass = elementClass;
+  }
+
+  eq(other: BlockWidgetLineNumberMarker): boolean {
+    return this.lineNumber === other.lineNumber && this.elementClass === other.elementClass;
+  }
+
+  toDOM(): Node {
+    return document.createTextNode(this.lineNumber);
+  }
+}
+
+const blockWidgetLineNumberExtension = lineNumberWidgetMarker.of((view, widget, block) => {
+  if (widget instanceof TableWidget) {
+    const startLine = view.state.doc.lineAt(block.from).number;
+    return new TableLineNumberMarker(startLine, widget.rowCount, widget.from);
+  }
+  if (widget instanceof BlockMathWidget) {
+    const lineNum = view.state.doc.lineAt(block.from).number;
+    return new BlockWidgetLineNumberMarker(String(lineNum), "cm-md-gutter-math");
+  }
+  return null;
+});
+
 export function createLivePreviewExtension(): Extension {
-  return [livePreviewBlockField, livePreviewInlinePlugin];
+  return [
+    codeBlockWrapField,
+    livePreviewStructureField,
+    activeTrailingBlankGutterField,
+    livePreviewBlockField,
+    livePreviewInlinePlugin,
+    blockWidgetLineNumberExtension,
+    liveCodeBlockGuard,
+    createLiveMathBlockGuard(getLivePreviewMathBlocks),
+  ];
 }

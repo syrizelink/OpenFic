@@ -1,9 +1,25 @@
-import { redo, undo } from "@codemirror/commands";
-import { WidgetType, type EditorView } from "@codemirror/view";
-
-import i18n from "@/i18n";
+import { defaultKeymap, redo, undo } from "@codemirror/commands";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { syntaxTree } from "@codemirror/language";
+import { EditorState, type Range } from "@codemirror/state";
+import {
+  Decoration,
+  EditorView,
+  ViewPlugin,
+  WidgetType,
+  keymap,
+  type DecorationSet,
+  type KeyBinding,
+  type ViewUpdate,
+} from "@codemirror/view";
 
 import { findInlineMathSpansOnLine, renderLatexIntoElement } from "../markdown-math";
+import {
+  toggleSourceInlineWrap,
+  toggleSourceLinkInline,
+  type SourceTextEditResult,
+} from "../markdown-source-commands";
+import { appendLatexSyntaxDecorations } from "./mathblock-widget";
 import {
   buildCellReplacement,
   deleteTableColumn,
@@ -32,23 +48,12 @@ interface PendingTableRestore {
 
 let pendingRestore: PendingTableRestore | null = null;
 
-function createSvgIcon(paths: readonly string[]): SVGSVGElement {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("width", "14");
-  svg.setAttribute("height", "14");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  for (const d of paths) {
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", d);
-    svg.appendChild(path);
-  }
-  return svg;
+function cellMarkdownToEditorDoc(raw: string): string {
+  return raw.replace(/<br\s*\/?>/gi, "\n");
+}
+
+function editorDocToCellMarkdown(doc: string): string {
+  return doc.replace(/\r\n?/g, "\n").replace(/\n/g, "<br>");
 }
 
 function appendInlineMarkdownSegment(parent: HTMLElement, text: string): void {
@@ -133,38 +138,381 @@ function appendInlineMarkdown(parent: HTMLElement, text: string): void {
   }
 }
 
-function autoResizeTextarea(textarea: HTMLTextAreaElement): void {
-  textarea.style.height = "auto";
-  textarea.style.height = `${textarea.scrollHeight}px`;
+class CellInlineMathWidget extends WidgetType {
+  readonly latex: string;
+
+  constructor(latex: string) {
+    super();
+    this.latex = latex;
+  }
+
+  eq(other: CellInlineMathWidget): boolean {
+    return this.latex === other.latex;
+  }
+
+  toDOM(): HTMLElement {
+    const span = document.createElement("span");
+    span.className = "cm-md-math-inline";
+    renderLatexIntoElement(span, this.latex, false);
+    return span;
+  }
+
+  ignoreEvent(): boolean {
+    return false;
+  }
 }
 
-function isCaretOnFirstLine(textarea: HTMLTextAreaElement): boolean {
-  const pos = textarea.selectionStart ?? 0;
-  return !textarea.value.slice(0, pos).includes("\n");
+const cellSyntaxMark = Decoration.mark({ class: "cm-md-syntax" });
+const cellStrongMark = Decoration.mark({ class: "cm-md-strong" });
+const cellEmphasisMark = Decoration.mark({ class: "cm-md-emphasis" });
+const cellStrikeMark = Decoration.mark({ class: "cm-md-strike" });
+const cellUnderlineMark = Decoration.mark({ class: "cm-md-underline" });
+const cellInlineCodeMark = Decoration.mark({ class: "cm-md-inline-code" });
+const cellLinkUrlMark = Decoration.mark({ class: "cm-md-syntax cm-md-link-url" });
+const cellMathRawMark = Decoration.mark({ class: "cm-md-math-inline-raw" });
+const cellHideMark = Decoration.replace({});
+
+function cellSelectionTouchesRange(state: EditorState, from: number, to: number): boolean {
+  for (const r of state.selection.ranges) {
+    if (r.from <= to && r.to >= from) return true;
+  }
+  return false;
 }
 
-function isCaretOnLastLine(textarea: HTMLTextAreaElement): boolean {
-  const pos = textarea.selectionEnd ?? textarea.value.length;
-  return !textarea.value.slice(pos).includes("\n");
+function parseCellLinkParts(raw: string, base: number) {
+  if (!raw.startsWith("[")) return null;
+  let depth = 1;
+  let closeBracket = 1;
+  while (closeBracket < raw.length && depth > 0) {
+    const ch = raw.charCodeAt(closeBracket);
+    if (ch === 92) {
+      closeBracket += 2;
+      continue;
+    }
+    if (ch === 91) depth += 1;
+    else if (ch === 93) depth -= 1;
+    if (depth > 0) closeBracket += 1;
+  }
+  if (depth !== 0 || closeBracket >= raw.length) return null;
+  if (raw.charCodeAt(closeBracket + 1) !== 40) return null;
+
+  let closeParen = closeBracket + 2;
+  let parenDepth = 1;
+  while (closeParen < raw.length && parenDepth > 0) {
+    const ch = raw.charCodeAt(closeParen);
+    if (ch === 92) {
+      closeParen += 2;
+      continue;
+    }
+    if (ch === 40) parenDepth += 1;
+    else if (ch === 41) parenDepth -= 1;
+    if (parenDepth > 0) closeParen += 1;
+  }
+  if (parenDepth !== 0) return null;
+
+  const destRaw = raw.slice(closeBracket + 2, closeParen).trim();
+  const hrefMatch = /^<([^>]+)>|^(\S+)/.exec(destRaw);
+  const href = hrefMatch ? (hrefMatch[1] ?? hrefMatch[2] ?? "") : destRaw;
+
+  return {
+    openBracketFrom: base,
+    openBracketTo: base + 1,
+    labelFrom: base + 1,
+    labelTo: base + closeBracket,
+    closeBracketAndOpenParenFrom: base + closeBracket,
+    closeBracketAndOpenParenTo: base + closeBracket + 2,
+    urlFrom: base + closeBracket + 2,
+    urlTo: base + closeParen,
+    closeParenFrom: base + closeParen,
+    closeParenTo: base + closeParen + 1,
+    href,
+  };
 }
 
-interface ToolbarButtonRefs {
-  rowAbove: HTMLButtonElement;
-  rowBelow: HTMLButtonElement;
-  colLeft: HTMLButtonElement;
-  colRight: HTMLButtonElement;
-  alignLeft: HTMLButtonElement;
-  alignCenter: HTMLButtonElement;
-  alignRight: HTMLButtonElement;
-  deleteRow: HTMLButtonElement;
-  deleteCol: HTMLButtonElement;
+function buildCellLiveDecorations(view: EditorView): DecorationSet {
+  const { state } = view;
+  const doc = state.doc;
+  const decos: Range<Decoration>[] = [];
+  const inlineCodeRanges: Array<{ from: number; to: number }> = [];
+
+  syntaxTree(state).iterate({
+    enter(node) {
+      const { name, from, to } = node;
+      if (name === "StrongEmphasis") {
+        const touching = cellSelectionTouchesRange(state, from, to);
+        const marks = node.node.getChildren("EmphasisMark");
+        const innerFrom = marks[0] ? marks[0].to : from;
+        const innerTo = marks[marks.length - 1] ? marks[marks.length - 1].from : to;
+        if (innerTo > innerFrom && doc.lineAt(innerFrom).number === doc.lineAt(innerTo).number) {
+          decos.push(cellStrongMark.range(innerFrom, innerTo));
+        }
+        for (const mark of marks) {
+          if (mark.to > mark.from && doc.lineAt(mark.from).number === doc.lineAt(mark.to).number) {
+            decos.push((touching ? cellSyntaxMark : cellHideMark).range(mark.from, mark.to));
+          }
+        }
+        return undefined;
+      }
+
+      if (name === "Emphasis") {
+        const touching = cellSelectionTouchesRange(state, from, to);
+        const marks = node.node.getChildren("EmphasisMark");
+        const innerFrom = marks[0] ? marks[0].to : from;
+        const innerTo = marks[marks.length - 1] ? marks[marks.length - 1].from : to;
+        if (innerTo > innerFrom && doc.lineAt(innerFrom).number === doc.lineAt(innerTo).number) {
+          decos.push(cellEmphasisMark.range(innerFrom, innerTo));
+        }
+        for (const mark of marks) {
+          if (mark.to > mark.from && doc.lineAt(mark.from).number === doc.lineAt(mark.to).number) {
+            decos.push((touching ? cellSyntaxMark : cellHideMark).range(mark.from, mark.to));
+          }
+        }
+        return undefined;
+      }
+
+      if (name === "Strikethrough") {
+        const touching = cellSelectionTouchesRange(state, from, to);
+        const marks = node.node.getChildren("StrikethroughMark");
+        const innerFrom = marks[0] ? marks[0].to : from;
+        const innerTo = marks[marks.length - 1] ? marks[marks.length - 1].from : to;
+        if (innerTo > innerFrom && doc.lineAt(innerFrom).number === doc.lineAt(innerTo).number) {
+          decos.push(cellStrikeMark.range(innerFrom, innerTo));
+        }
+        for (const mark of marks) {
+          if (mark.to > mark.from && doc.lineAt(mark.from).number === doc.lineAt(mark.to).number) {
+            decos.push((touching ? cellSyntaxMark : cellHideMark).range(mark.from, mark.to));
+          }
+        }
+        return undefined;
+      }
+
+      if (name === "InlineCode") {
+        inlineCodeRanges.push({ from, to });
+        const touching = cellSelectionTouchesRange(state, from, to);
+        const marks = node.node.getChildren("CodeMark");
+        const innerFrom = marks[0] ? marks[0].to : from;
+        const innerTo = marks[marks.length - 1] ? marks[marks.length - 1].from : to;
+        if (innerTo > innerFrom && doc.lineAt(innerFrom).number === doc.lineAt(innerTo).number) {
+          decos.push(cellInlineCodeMark.range(innerFrom, innerTo));
+        }
+        for (const mark of marks) {
+          if (mark.to > mark.from && doc.lineAt(mark.from).number === doc.lineAt(mark.to).number) {
+            decos.push((touching ? cellSyntaxMark : cellHideMark).range(mark.from, mark.to));
+          }
+        }
+        return false;
+      }
+
+      if (name === "Link") {
+        if (doc.lineAt(from).number !== doc.lineAt(to).number) return undefined;
+        if (from > 0 && doc.sliceString(from - 1, from) === "!") return false;
+        const parts = parseCellLinkParts(doc.sliceString(from, to), from);
+        if (!parts) return undefined;
+        const touching = cellSelectionTouchesRange(state, from, to);
+        if (parts.labelTo > parts.labelFrom) {
+          decos.push(
+            Decoration.mark({
+              class: "cm-md-link",
+              attributes: { "data-md-href": parts.href },
+            }).range(parts.labelFrom, parts.labelTo),
+          );
+        }
+        if (touching) {
+          decos.push(cellSyntaxMark.range(parts.openBracketFrom, parts.openBracketTo));
+          decos.push(
+            cellSyntaxMark.range(
+              parts.closeBracketAndOpenParenFrom,
+              parts.closeBracketAndOpenParenTo,
+            ),
+          );
+          if (parts.urlTo > parts.urlFrom) {
+            decos.push(cellLinkUrlMark.range(parts.urlFrom, parts.urlTo));
+          }
+          decos.push(cellSyntaxMark.range(parts.closeParenFrom, parts.closeParenTo));
+        } else {
+          decos.push(cellHideMark.range(parts.openBracketFrom, parts.openBracketTo));
+          decos.push(cellHideMark.range(parts.closeBracketAndOpenParenFrom, parts.closeParenTo));
+        }
+        return undefined;
+      }
+
+      return undefined;
+    },
+  });
+
+  const isInsideInlineCode = (absPos: number) =>
+    inlineCodeRanges.some((r) => absPos >= r.from && absPos < r.to);
+
+  for (let ln = 1; ln <= doc.lines; ln += 1) {
+    const line = doc.line(ln);
+    const text = line.text;
+
+    if (text.includes("$")) {
+      const spans = findInlineMathSpansOnLine(text, line.from);
+      for (const span of spans) {
+        if (isInsideInlineCode(span.from)) continue;
+        if (cellSelectionTouchesRange(state, span.from, span.to)) {
+          decos.push(cellSyntaxMark.range(span.from, span.from + 1));
+          if (span.to - 1 > span.from + 1) {
+            decos.push(cellMathRawMark.range(span.from + 1, span.to - 1));
+            appendLatexSyntaxDecorations(
+              text.slice(span.from - line.from + 1, span.to - line.from - 1),
+              span.from + 1,
+              decos,
+            );
+          }
+          decos.push(cellSyntaxMark.range(span.to - 1, span.to));
+        } else {
+          decos.push(
+            Decoration.replace({
+              widget: new CellInlineMathWidget(span.latex),
+            }).range(span.from, span.to),
+          );
+        }
+      }
+    }
+
+    if (text.includes("<u>")) {
+      const underlineRegex = /<u>([^<\n]*)<\/u>/g;
+      let uMatch = underlineRegex.exec(text);
+      while (uMatch !== null) {
+        const uFrom = line.from + uMatch.index;
+        const uTo = uFrom + uMatch[0].length;
+        if (!isInsideInlineCode(uFrom)) {
+          const innerFrom = uFrom + 3;
+          const innerTo = uTo - 4;
+          const touching = cellSelectionTouchesRange(state, uFrom, uTo);
+          if (innerTo > innerFrom) {
+            decos.push(cellUnderlineMark.range(innerFrom, innerTo));
+          }
+          decos.push((touching ? cellSyntaxMark : cellHideMark).range(uFrom, innerFrom));
+          decos.push((touching ? cellSyntaxMark : cellHideMark).range(innerTo, uTo));
+        }
+        uMatch = underlineRegex.exec(text);
+      }
+    }
+  }
+
+  return decos.length > 0 ? Decoration.set(decos, true) : Decoration.none;
+}
+
+function createTableCellLivePreview() {
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+
+      constructor(view: EditorView) {
+        this.decorations = buildCellLiveDecorations(view);
+      }
+
+      update(update: ViewUpdate) {
+        if (
+          update.docChanged ||
+          update.selectionSet ||
+          syntaxTree(update.startState) !== syntaxTree(update.state)
+        ) {
+          this.decorations = buildCellLiveDecorations(update.view);
+        }
+      }
+    },
+    {
+      decorations: (value) => value.decorations,
+    },
+  );
+}
+
+const tableCellEditorTheme = EditorView.theme({
+  "&": {
+    backgroundColor: "transparent",
+    color: "inherit",
+    fontFamily: "inherit",
+    fontSize: "inherit",
+    fontWeight: "inherit",
+    lineHeight: "1.55",
+    textAlign: "inherit",
+  },
+  "&.cm-focused": {
+    outline: "none",
+  },
+  ".cm-scroller": {
+    overflow: "visible",
+    fontFamily: "inherit",
+    lineHeight: "1.55",
+  },
+  ".cm-content": {
+    padding: "0",
+    minHeight: "1.55em",
+    caretColor: "var(--accent-10, currentColor)",
+    textAlign: "inherit",
+  },
+  ".cm-line": {
+    padding: "0",
+    margin: "0",
+    lineHeight: "1.55",
+    textAlign: "inherit",
+  },
+});
+
+function dispatchCellSourceEdit(
+  cellView: EditorView,
+  transform: (text: string, start: number, end: number) => SourceTextEditResult,
+): boolean {
+  const text = cellView.state.doc.toString();
+  const { from, to } = cellView.state.selection.main;
+  const result = transform(text, from, to);
+  if (result.text === text && result.selectionStart === from && result.selectionEnd === to) {
+    return false;
+  }
+  cellView.dispatch({
+    changes: { from: 0, to: text.length, insert: result.text },
+    selection: { anchor: result.selectionStart, head: result.selectionEnd },
+    userEvent: "input",
+  });
+  return true;
+}
+
+export interface ActiveTableToolbarState {
+  tableFrom: number;
+  top: number;
+  right: number;
+  isHeader: boolean;
+  canDeleteCol: boolean;
+  alignment: TableAlignment;
+  actions: {
+    insertRowAbove: () => void;
+    insertRowBelow: () => void;
+    insertColLeft: () => void;
+    insertColRight: () => void;
+    alignLeft: () => void;
+    alignCenter: () => void;
+    alignRight: () => void;
+    deleteRow: () => void;
+    deleteCol: () => void;
+  };
+}
+
+type TableToolbarListener = (state: ActiveTableToolbarState | null) => void;
+
+const tableToolbarListeners = new WeakMap<EditorView, TableToolbarListener>();
+const activeTableControllers = new WeakMap<EditorView, TableController>();
+
+export function subscribeActiveTableToolbar(
+  view: EditorView,
+  listener: TableToolbarListener,
+): () => void {
+  tableToolbarListeners.set(view, listener);
+  const ctrl = activeTableControllers.get(view);
+  listener(ctrl ? ctrl.buildToolbarState() : null);
+  return () => {
+    if (tableToolbarListeners.get(view) === listener) {
+      tableToolbarListeners.delete(view);
+    }
+  };
 }
 
 class TableController {
   readonly wrap: HTMLElement;
   readonly table: HTMLTableElement;
-  readonly toolbar: HTMLElement;
-  readonly buttons: ToolbarButtonRefs;
 
   view: EditorView;
   raw: string;
@@ -173,7 +521,7 @@ class TableController {
   parsed: ParsedTable | null = null;
   rowElements: HTMLTableCellElement[][] = [];
   activeCell: ActiveCellCoord | null = null;
-  activeTextarea: HTMLTextAreaElement | null = null;
+  activeCellView: EditorView | null = null;
   isComposing = false;
   pendingFocus: ActiveCellCoord | null = null;
 
@@ -187,11 +535,6 @@ class TableController {
     this.wrap.className = "cm-md-table-widget-wrap";
     this.wrap.setAttribute("data-table-from", String(from));
 
-    const { toolbar, buttons } = this.createToolbar();
-    this.toolbar = toolbar;
-    this.buttons = buttons;
-    this.wrap.appendChild(toolbar);
-
     this.table = document.createElement("table");
     this.table.className = "cm-md-table-widget";
     this.wrap.appendChild(this.table);
@@ -200,120 +543,55 @@ class TableController {
     this.tryConsumePendingRestore();
   }
 
-  private createToolbar(): { toolbar: HTMLElement; buttons: ToolbarButtonRefs } {
-    const toolbar = document.createElement("div");
-    toolbar.className = "cm-md-table-toolbar";
-    toolbar.setAttribute("role", "toolbar");
+  buildToolbarState(): ActiveTableToolbarState | null {
+    const active = this.activeCell;
+    const parsed = this.parsed;
+    if (!active || !parsed || this.view.state.readOnly) return null;
 
-    const makeBtn = (
-      labelKey: string,
-      iconPaths: readonly string[],
-      onClick: () => void,
-      danger = false,
-    ): HTMLButtonElement => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = danger
-        ? "cm-md-table-toolbar__btn cm-md-table-toolbar__btn--danger"
-        : "cm-md-table-toolbar__btn";
-      const label = i18n.t(labelKey);
-      btn.title = label;
-      btn.setAttribute("aria-label", label);
-      btn.appendChild(createSvgIcon(iconPaths));
-      btn.addEventListener("mousedown", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (btn.disabled) return;
-        onClick();
-      });
-      return btn;
+    const container = this.view.dom.parentElement;
+    if (!container) return null;
+    const containerRect = container.getBoundingClientRect();
+    const wrapRect = this.wrap.getBoundingClientRect();
+    if (wrapRect.height === 0) return null;
+
+    return {
+      tableFrom: this.from,
+      top: Math.round(wrapRect.top - containerRect.top),
+      right: Math.round(Math.max(0, containerRect.right - wrapRect.right)),
+      isHeader: active.row === 0,
+      canDeleteCol: parsed.cols > 1,
+      alignment: parsed.alignments[active.col] ?? null,
+      actions: {
+        insertRowAbove: () => this.runMutation((raw, r) => insertTableRow(raw, r, "above")),
+        insertRowBelow: () => this.runMutation((raw, r) => insertTableRow(raw, r, "below")),
+        insertColLeft: () => this.runMutation((raw, _r, c) => insertTableColumn(raw, c, "left")),
+        insertColRight: () => this.runMutation((raw, _r, c) => insertTableColumn(raw, c, "right")),
+        alignLeft: () => this.runMutation((raw, _r, c) => setTableColumnAlignment(raw, c, "left")),
+        alignCenter: () =>
+          this.runMutation((raw, _r, c) => setTableColumnAlignment(raw, c, "center")),
+        alignRight: () =>
+          this.runMutation((raw, _r, c) => setTableColumnAlignment(raw, c, "right")),
+        deleteRow: () => this.runMutation((raw, r) => deleteTableRow(raw, r)),
+        deleteCol: () => this.runMutation((raw, _r, c) => deleteTableColumn(raw, c)),
+      },
     };
-
-    const makeSep = () => {
-      const sep = document.createElement("span");
-      sep.className = "cm-md-table-toolbar__sep";
-      sep.setAttribute("aria-hidden", "true");
-      return sep;
-    };
-
-    const buttons: ToolbarButtonRefs = {
-      rowAbove: makeBtn(
-        "editor.table.insertRowAbove",
-        ["M4 18h16", "M4 13h16", "M12 4v6", "M9 7l3-3 3 3"],
-        () => this.runMutation((raw, r) => insertTableRow(raw, r, "above")),
-      ),
-      rowBelow: makeBtn(
-        "editor.table.insertRowBelow",
-        ["M4 6h16", "M4 11h16", "M12 14v6", "M9 17l3 3 3-3"],
-        () => this.runMutation((raw, r) => insertTableRow(raw, r, "below")),
-      ),
-      colLeft: makeBtn(
-        "editor.table.insertColLeft",
-        ["M18 4v16", "M13 4v16", "M4 12h6", "M7 9l-3 3 3 3"],
-        () => this.runMutation((raw, _r, c) => insertTableColumn(raw, c, "left")),
-      ),
-      colRight: makeBtn(
-        "editor.table.insertColRight",
-        ["M6 4v16", "M11 4v16", "M14 12h6", "M17 9l3 3-3 3"],
-        () => this.runMutation((raw, _r, c) => insertTableColumn(raw, c, "right")),
-      ),
-      alignLeft: makeBtn("editor.table.alignLeft", ["M3 6h18", "M3 12h12", "M3 18h15"], () =>
-        this.runMutation((raw, _r, c) => setTableColumnAlignment(raw, c, "left")),
-      ),
-      alignCenter: makeBtn("editor.table.alignCenter", ["M3 6h18", "M6 12h12", "M4 18h16"], () =>
-        this.runMutation((raw, _r, c) => setTableColumnAlignment(raw, c, "center")),
-      ),
-      alignRight: makeBtn("editor.table.alignRight", ["M3 6h18", "M9 12h12", "M6 18h15"], () =>
-        this.runMutation((raw, _r, c) => setTableColumnAlignment(raw, c, "right")),
-      ),
-      deleteRow: makeBtn(
-        "editor.table.deleteRow",
-        ["M3 12h18", "M8 7l8 10", "M16 7l-8 10"],
-        () => this.runMutation((raw, r) => deleteTableRow(raw, r)),
-        true,
-      ),
-      deleteCol: makeBtn(
-        "editor.table.deleteCol",
-        ["M12 3v18", "M7 8l10 8", "M17 8l-10 8"],
-        () => this.runMutation((raw, _r, c) => deleteTableColumn(raw, c)),
-        true,
-      ),
-    };
-
-    toolbar.append(
-      buttons.rowAbove,
-      buttons.rowBelow,
-      buttons.colLeft,
-      buttons.colRight,
-      makeSep(),
-      buttons.alignLeft,
-      buttons.alignCenter,
-      buttons.alignRight,
-      makeSep(),
-      buttons.deleteRow,
-      buttons.deleteCol,
-    );
-
-    return { toolbar, buttons };
   }
 
   private updateToolbarState(): void {
-    const active = this.activeCell;
-    const parsed = this.parsed;
-    if (!active || !parsed || this.view.state.readOnly) {
+    const nextState = this.buildToolbarState();
+    const listener = tableToolbarListeners.get(this.view);
+    if (!nextState) {
       delete this.wrap.dataset.tableActive;
+      if (activeTableControllers.get(this.view) === this) {
+        activeTableControllers.delete(this.view);
+        listener?.(null);
+      }
       return;
     }
-    this.wrap.dataset.tableActive = "true";
-    const isHeader = active.row === 0;
-    this.buttons.rowAbove.disabled = isHeader;
-    this.buttons.deleteRow.disabled = isHeader;
-    this.buttons.deleteCol.disabled = parsed.cols <= 1;
 
-    const currentAlign: TableAlignment = parsed.alignments[active.col] ?? null;
-    this.buttons.alignLeft.dataset.active = String(currentAlign === "left");
-    this.buttons.alignCenter.dataset.active = String(currentAlign === "center");
-    this.buttons.alignRight.dataset.active = String(currentAlign === "right");
+    this.wrap.dataset.tableActive = "true";
+    activeTableControllers.set(this.view, this);
+    listener?.(nextState);
   }
 
   private runMutation(
@@ -411,7 +689,7 @@ class TableController {
       if (this.view.state.readOnly) return;
       event.preventDefault();
       event.stopPropagation();
-      this.activateCell(row, col, "end");
+      this.activateCell(row, col, "end", null, null, { x: event.clientX, y: event.clientY });
     });
   }
 
@@ -425,11 +703,16 @@ class TableController {
   }
 
   update(view: EditorView, raw: string, from: number, to: number): void {
+    const rawChanged = raw !== this.raw;
     this.view = view;
-    this.raw = raw;
     this.from = from;
     this.to = to;
     this.wrap.setAttribute("data-table-from", String(from));
+    if (!rawChanged) {
+      this.tryConsumePendingRestore();
+      return;
+    }
+    this.raw = raw;
 
     const nextParsed = parseMarkdownTable(raw);
     const sameShape =
@@ -440,9 +723,10 @@ class TableController {
 
     if (!sameShape) {
       const prevActive = this.pendingFocus ?? this.activeCell;
-      const prevCaretStart = this.activeTextarea?.selectionStart ?? null;
-      const prevCaretEnd = this.activeTextarea?.selectionEnd ?? null;
-      this.activeTextarea = null;
+      const prevSel = this.activeCellView?.state.selection.main;
+      const prevCaretStart = prevSel ? prevSel.anchor : null;
+      const prevCaretEnd = prevSel ? prevSel.head : null;
+      this.destroyActiveCellView();
       this.activeCell = null;
       this.pendingFocus = null;
       this.rebuildTable();
@@ -466,10 +750,17 @@ class TableController {
         const cellText = nextParsed.allRows[r]?.[c]?.text ?? "";
         const isActive =
           this.activeCell !== null && this.activeCell.row === r && this.activeCell.col === c;
-        if (isActive && this.activeTextarea) {
-          if (!this.isComposing && this.activeTextarea.value !== cellText) {
-            this.activeTextarea.value = cellText;
-            autoResizeTextarea(this.activeTextarea);
+        if (isActive && this.activeCellView) {
+          const desiredDoc = cellMarkdownToEditorDoc(cellText);
+          const currentDoc = this.activeCellView.state.doc.toString();
+          if (!this.isComposing && currentDoc !== desiredDoc) {
+            const sel = this.activeCellView.state.selection.main;
+            const anchor = Math.min(sel.anchor, desiredDoc.length);
+            const head = Math.min(sel.head, desiredDoc.length);
+            this.activeCellView.dispatch({
+              changes: { from: 0, to: currentDoc.length, insert: desiredDoc },
+              selection: { anchor, head },
+            });
           }
         } else {
           cellEl.replaceChildren();
@@ -482,12 +773,20 @@ class TableController {
     this.tryConsumePendingRestore();
   }
 
+  private destroyActiveCellView(): void {
+    if (this.activeCellView) {
+      this.activeCellView.destroy();
+      this.activeCellView = null;
+    }
+  }
+
   activateCell(
     row: number,
     col: number,
     caretMode: "start" | "end" = "end",
     explicitStart: number | null = null,
     explicitEnd: number | null = null,
+    clickCoords: { x: number; y: number } | null = null,
   ): void {
     if (this.view.state.readOnly || !this.parsed) return;
     const clampedRow = Math.max(0, Math.min(row, this.parsed.allRows.length - 1));
@@ -500,41 +799,37 @@ class TableController {
       (this.activeCell.row !== clampedRow || this.activeCell.col !== clampedCol)
     ) {
       this.deactivateActiveCell();
+    } else if (this.activeCellView) {
+      this.destroyActiveCellView();
     }
 
     this.activeCell = { row: clampedRow, col: clampedCol };
-    cellEl.classList.add("cm-md-table-cell--active");
     const cellText = this.parsed.allRows[clampedRow]?.[clampedCol]?.text ?? "";
+    const mount = document.createElement("div");
+    mount.className = "cm-md-table-cell-editor";
+    cellEl.replaceChildren(mount);
 
-    const textarea = document.createElement("textarea");
-    textarea.rows = 1;
-    textarea.className = "cm-md-table-cell-input";
-    textarea.value = cellText;
-    textarea.spellcheck = false;
-    this.activeTextarea = textarea;
-
-    cellEl.replaceChildren(textarea);
-    autoResizeTextarea(textarea);
-    this.updateToolbarState();
-
+    let cellViewRef: EditorView | null = null;
     const commit = () => {
-      if (!this.activeCell) return;
+      if (!this.activeCell || !cellViewRef) return;
+      const cellMd = editorDocToCellMarkdown(cellViewRef.state.doc.toString());
       const replacement = buildCellReplacement(
         this.raw,
         this.from,
         this.activeCell.row,
         this.activeCell.col,
-        textarea.value,
+        cellMd,
       );
       if (!replacement) return;
       const currentSlice = this.view.state.sliceDoc(replacement.from, replacement.to);
       if (currentSlice === replacement.insert) return;
+      const sel = cellViewRef.state.selection.main;
       pendingRestore = {
         tableFrom: this.from,
         row: this.activeCell.row,
         col: this.activeCell.col,
-        caretStart: textarea.selectionStart,
-        caretEnd: textarea.selectionEnd,
+        caretStart: sel.anchor,
+        caretEnd: sel.head,
       };
       this.view.dispatch({
         changes: replacement,
@@ -542,97 +837,107 @@ class TableController {
       });
     };
 
-    textarea.addEventListener("input", () => {
-      autoResizeTextarea(textarea);
-      if (!this.isComposing) commit();
-    });
-
-    textarea.addEventListener("compositionstart", () => {
-      this.isComposing = true;
-    });
-
-    textarea.addEventListener("compositionend", () => {
-      this.isComposing = false;
-      autoResizeTextarea(textarea);
-      commit();
-    });
-
-    textarea.addEventListener("blur", () => {
-      if (this.activeTextarea !== textarea) return;
-      commit();
-      this.deactivateActiveCell();
-    });
-
-    textarea.addEventListener("keydown", (event) => {
-      if (event.isComposing || this.isComposing) return;
-      const isMod = event.metaKey || event.ctrlKey;
-      const key = event.key;
-
-      // Shared undo/redo stack with CM6 buffer.
-      if (isMod && key.toLowerCase() === "z" && !event.altKey) {
-        event.preventDefault();
-        if (event.shiftKey) redo(this.view);
-        else undo(this.view);
-        return;
-      }
-      if (isMod && key.toLowerCase() === "y" && !event.altKey && !event.shiftKey) {
-        event.preventDefault();
-        redo(this.view);
-        return;
-      }
-
-      // Mod+Enter: insert row below (Winc live_table_key)
-      if (isMod && !event.shiftKey && !event.altKey && key === "Enter") {
-        event.preventDefault();
-        commit();
-        this.runMutation((raw, r) => insertTableRow(raw, r, "below"));
-        return;
-      }
-
-      // Mod+Shift+Backspace: delete current body row (Winc live_table_key)
-      if (isMod && event.shiftKey && !event.altKey && key === "Backspace") {
-        event.preventDefault();
-        commit();
-        this.runMutation((raw, r) => deleteTableRow(raw, r));
-        return;
-      }
-
-      // Shift+Enter: insert <br> inside cell (Winc live_break_cell)
-      if (!isMod && event.shiftKey && !event.altKey && key === "Enter") {
-        event.preventDefault();
-        const start = textarea.selectionStart ?? textarea.value.length;
-        const end = textarea.selectionEnd ?? start;
-        const nextVal = `${textarea.value.slice(0, start)}<br>${textarea.value.slice(end)}`;
-        textarea.value = nextVal;
-        textarea.setSelectionRange(start + 4, start + 4);
-        autoResizeTextarea(textarea);
-        commit();
-        return;
-      }
-
-      // Alt+Enter or Escape: exit table to line after table (Winc live_leave_table)
-      if ((!isMod && !event.shiftKey && event.altKey && key === "Enter") || key === "Escape") {
-        event.preventDefault();
-        commit();
-        this.exitTable("after");
-        return;
-      }
-
-      // Tab / Shift+Tab: navigate cells horizontally, auto-adding row at end.
-      if (key === "Tab" && !isMod && !event.altKey && this.parsed) {
-        event.preventDefault();
-        commit();
-        const rowCount = this.parsed.allRows.length;
-        const colCount = this.parsed.cols;
-        if (event.shiftKey) {
-          if (clampedCol > 0) {
-            this.activateCell(clampedRow, clampedCol - 1, "end");
-          } else if (clampedRow > 0) {
-            this.activateCell(clampedRow - 1, colCount - 1, "end");
-          } else {
-            this.exitTable("before");
-          }
-        } else {
+    const cellKeyBindings: KeyBinding[] = [
+      // Shared undo/redo stack with outer CM6 buffer.
+      {
+        key: "Mod-z",
+        run: () => {
+          undo(this.view);
+          return true;
+        },
+      },
+      {
+        key: "Mod-Shift-z",
+        run: () => {
+          redo(this.view);
+          return true;
+        },
+      },
+      {
+        key: "Mod-y",
+        run: () => {
+          redo(this.view);
+          return true;
+        },
+      },
+      // Inline formatting inside WYSIWYG cell.
+      {
+        key: "Mod-b",
+        run: (cv) => dispatchCellSourceEdit(cv, (t, s, e) => toggleSourceInlineWrap(t, s, e, "**")),
+      },
+      {
+        key: "Mod-i",
+        run: (cv) => dispatchCellSourceEdit(cv, (t, s, e) => toggleSourceInlineWrap(t, s, e, "*")),
+      },
+      {
+        key: "Mod-u",
+        run: (cv) =>
+          dispatchCellSourceEdit(cv, (t, s, e) => toggleSourceInlineWrap(t, s, e, "<u>", "</u>")),
+      },
+      {
+        key: "Mod-Shift-x",
+        run: (cv) => dispatchCellSourceEdit(cv, (t, s, e) => toggleSourceInlineWrap(t, s, e, "~~")),
+      },
+      {
+        key: "Mod-e",
+        run: (cv) => dispatchCellSourceEdit(cv, (t, s, e) => toggleSourceInlineWrap(t, s, e, "`")),
+      },
+      {
+        key: "Mod-k",
+        run: (cv) => dispatchCellSourceEdit(cv, (t, s, e) => toggleSourceLinkInline(t, s, e)),
+      },
+      // Winc table structural shortcuts.
+      {
+        key: "Mod-Enter",
+        run: () => {
+          commit();
+          this.runMutation((raw, r) => insertTableRow(raw, r, "below"));
+          return true;
+        },
+      },
+      {
+        key: "Mod-Shift-Backspace",
+        run: () => {
+          commit();
+          this.runMutation((raw, r) => deleteTableRow(raw, r));
+          return true;
+        },
+      },
+      {
+        key: "Shift-Enter",
+        run: (cv) => {
+          const sel = cv.state.selection.main;
+          cv.dispatch({
+            changes: { from: sel.from, to: sel.to, insert: "\n" },
+            selection: { anchor: sel.from + 1 },
+            userEvent: "input",
+          });
+          return true;
+        },
+      },
+      {
+        key: "Alt-Enter",
+        run: () => {
+          commit();
+          this.exitTable("after");
+          return true;
+        },
+      },
+      {
+        key: "Escape",
+        run: () => {
+          commit();
+          this.exitTable("after");
+          return true;
+        },
+      },
+      {
+        key: "Tab",
+        run: () => {
+          if (!this.parsed) return false;
+          commit();
+          const rowCount = this.parsed.allRows.length;
+          const colCount = this.parsed.cols;
           if (clampedCol + 1 < colCount) {
             this.activateCell(clampedRow, clampedCol + 1, "start");
           } else if (clampedRow + 1 < rowCount) {
@@ -640,69 +945,133 @@ class TableController {
           } else {
             this.runMutation((raw, r) => insertTableRow(raw, r, "below"));
           }
-        }
-        return;
-      }
+          return true;
+        },
+      },
+      {
+        key: "Shift-Tab",
+        run: () => {
+          if (!this.parsed) return false;
+          commit();
+          const colCount = this.parsed.cols;
+          if (clampedCol > 0) {
+            this.activateCell(clampedRow, clampedCol - 1, "end");
+          } else if (clampedRow > 0) {
+            this.activateCell(clampedRow - 1, colCount - 1, "end");
+          } else {
+            this.exitTable("before");
+          }
+          return true;
+        },
+      },
+      {
+        key: "Enter",
+        run: () => {
+          if (!this.parsed) return false;
+          commit();
+          if (clampedRow + 1 < this.parsed.allRows.length) {
+            this.activateCell(clampedRow + 1, clampedCol, "end");
+          } else {
+            this.runMutation((raw, r) => {
+              const mutated = insertTableRow(raw, r, "below");
+              return mutated ? { ...mutated, targetCol: clampedCol } : null;
+            });
+          }
+          return true;
+        },
+      },
+      {
+        key: "ArrowUp",
+        run: (cv) => {
+          if (cv.composing) return false;
+          const lineNum = cv.state.doc.lineAt(cv.state.selection.main.head).number;
+          if (lineNum > 1) return false;
+          commit();
+          if (clampedRow > 0) {
+            this.activateCell(clampedRow - 1, clampedCol, "end");
+          } else {
+            this.exitTable("before");
+          }
+          return true;
+        },
+      },
+      {
+        key: "ArrowDown",
+        run: (cv) => {
+          if (cv.composing || !this.parsed) return false;
+          const lineNum = cv.state.doc.lineAt(cv.state.selection.main.head).number;
+          if (lineNum < cv.state.doc.lines) return false;
+          commit();
+          if (clampedRow + 1 < this.parsed.allRows.length) {
+            this.activateCell(clampedRow + 1, clampedCol, "start");
+          } else {
+            this.exitTable("after");
+          }
+          return true;
+        },
+      },
+    ];
 
-      // Enter: move down one row, auto-adding row at bottom.
-      if (key === "Enter" && !isMod && !event.shiftKey && !event.altKey && this.parsed) {
-        event.preventDefault();
-        commit();
-        if (clampedRow + 1 < this.parsed.allRows.length) {
-          this.activateCell(clampedRow + 1, clampedCol, "end");
-        } else {
-          this.runMutation((raw, r) => {
-            const mutated = insertTableRow(raw, r, "below");
-            return mutated ? { ...mutated, targetCol: clampedCol } : null;
-          });
-        }
-        return;
-      }
-
-      // ArrowUp / ArrowDown across rows or out of table.
-      if (
-        key === "ArrowUp" &&
-        !isMod &&
-        !event.shiftKey &&
-        !event.altKey &&
-        isCaretOnFirstLine(textarea)
-      ) {
-        event.preventDefault();
-        commit();
-        if (clampedRow > 0) {
-          this.activateCell(clampedRow - 1, clampedCol, "end");
-        } else {
-          this.exitTable("before");
-        }
-        return;
-      }
-
-      if (
-        key === "ArrowDown" &&
-        !isMod &&
-        !event.shiftKey &&
-        !event.altKey &&
-        isCaretOnLastLine(textarea) &&
-        this.parsed
-      ) {
-        event.preventDefault();
-        commit();
-        if (clampedRow + 1 < this.parsed.allRows.length) {
-          this.activateCell(clampedRow + 1, clampedCol, "start");
-        } else {
-          this.exitTable("after");
-        }
-      }
+    const initialDoc = cellMarkdownToEditorDoc(cellText);
+    const cellView = new EditorView({
+      parent: mount,
+      state: EditorState.create({
+        doc: initialDoc,
+        extensions: [
+          tableCellEditorTheme,
+          EditorView.lineWrapping,
+          markdown({ base: markdownLanguage }),
+          createTableCellLivePreview(),
+          keymap.of([...cellKeyBindings, ...defaultKeymap]),
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged && !this.isComposing && !update.view.composing) {
+              commit();
+            }
+          }),
+          EditorView.domEventHandlers({
+            compositionstart: () => {
+              this.isComposing = true;
+              return false;
+            },
+            compositionend: () => {
+              this.isComposing = false;
+              commit();
+              return false;
+            },
+            blur: () => {
+              if (this.activeCellView !== cellView) return false;
+              commit();
+              this.deactivateActiveCell();
+              return false;
+            },
+            mousedown: (event) => {
+              event.stopPropagation();
+              return false;
+            },
+          }),
+        ],
+      }),
     });
 
-    textarea.focus();
-    const len = textarea.value.length;
+    cellViewRef = cellView;
+    this.activeCellView = cellView;
+    this.updateToolbarState();
+
+    cellView.focus();
+    const len = cellView.state.doc.length;
     if (explicitStart !== null && explicitEnd !== null) {
-      textarea.setSelectionRange(Math.min(explicitStart, len), Math.min(explicitEnd, len));
-    } else if (caretMode === "start") {
-      textarea.setSelectionRange(0, 0);
+      cellView.dispatch({
+        selection: {
+          anchor: Math.max(0, Math.min(explicitStart, len)),
+          head: Math.max(0, Math.min(explicitEnd, len)),
+        },
+      });
+    } else if (clickCoords) {
+      const hitPos = cellView.posAtCoords(clickCoords);
+      const anchor = hitPos !== null ? Math.max(0, Math.min(hitPos, len)) : len;
+      cellView.dispatch({ selection: { anchor } });
     } else {
-      textarea.setSelectionRange(len, len);
+      cellView.dispatch({ selection: { anchor: caretMode === "start" ? 0 : len } });
     }
   }
 
@@ -710,10 +1079,9 @@ class TableController {
     if (!this.activeCell) return;
     const { row, col } = this.activeCell;
     const cellEl = this.rowElements[row]?.[col];
-    this.activeTextarea = null;
+    this.destroyActiveCellView();
     this.activeCell = null;
     if (cellEl && this.parsed) {
-      cellEl.classList.remove("cm-md-table-cell--active");
       cellEl.replaceChildren();
       appendInlineMarkdown(cellEl, this.parsed.allRows[row]?.[col]?.text ?? "");
     }
@@ -761,6 +1129,15 @@ class TableController {
       });
     }
     view.focus();
+  }
+
+  destroy(): void {
+    this.destroyActiveCellView();
+    this.activeCell = null;
+    if (activeTableControllers.get(this.view) === this) {
+      activeTableControllers.delete(this.view);
+      tableToolbarListeners.get(this.view)?.(null);
+    }
   }
 }
 
@@ -815,6 +1192,11 @@ export class TableWidget extends WidgetType {
     if (!ctrl) return false;
     ctrl.update(view, this.raw, this.from, this.to);
     return true;
+  }
+
+  destroy(dom: HTMLElement): void {
+    const ctrl = tableControllers.get(dom);
+    ctrl?.destroy();
   }
 
   ignoreEvent(): boolean {

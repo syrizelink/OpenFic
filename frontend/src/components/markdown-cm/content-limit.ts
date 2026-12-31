@@ -15,8 +15,10 @@ export function createContentLimitExtension(
     if (!tr.docChanged) return tr;
     if (tr.annotation(remoteSyncAnnotation)) return tr;
 
-    const safeFastBound = Math.min(MAX_EDITOR_CONTENT_CHARACTERS, MAX_EDITOR_CONTENT_LINES) * 0.7;
-    if (tr.newDoc.length <= safeFastBound && tr.newDoc.lines <= MAX_EDITOR_CONTENT_LINES * 0.7) {
+    if (
+      tr.newDoc.length <= MAX_EDITOR_CONTENT_CHARACTERS * 0.9 &&
+      tr.newDoc.lines <= MAX_EDITOR_CONTENT_LINES * 0.9
+    ) {
       return tr;
     }
 

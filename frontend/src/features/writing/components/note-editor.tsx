@@ -147,8 +147,8 @@ function NoteEditorContent({
   const flushCollaboration = collaboration?.flush;
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const updateMutation = useUpdateNote(note.projectId);
-  const { updateTabTitle } = useTabsStore();
+  const { mutateAsync: updateNote } = useUpdateNote(note.projectId);
+  const updateTabTitle = useTabsStore((state) => state.updateTabTitle);
   const { clearWorkingCopy, persistWorkingCopy } = workingCopy;
 
   const showLockedToast = useMemo(
@@ -242,7 +242,7 @@ function NoteEditorContent({
       savingTitleRef.current = true;
       setIsSaving(true);
       try {
-        const updatedNote = await updateMutation.mutateAsync({
+        const updatedNote = await updateNote({
           noteId: note.id,
           data: { title: titleToSave },
         });
@@ -290,7 +290,7 @@ function NoteEditorContent({
     setIsSaving(true);
     try {
       persistWorkingCopy(draftToSave, baseUpdatedAtRef.current, draftUpdatedAt);
-      const updatedNote = await updateMutation.mutateAsync({
+      const updatedNote = await updateNote({
         noteId: note.id,
         data: {
           title: draftToSave.title,
@@ -330,7 +330,7 @@ function NoteEditorContent({
     persistWorkingCopy,
     showContentLimitToast,
     showLockedToast,
-    updateMutation,
+    updateNote,
     updateTabTitle,
   ]);
 
@@ -428,8 +428,8 @@ function NoteEditorContent({
       if (titleToSave !== baseTitle) {
         writeCollaborativeTitleDraft(note.id, { title: titleToSave, baseTitle });
         if (!savingTitleRef.current && titleToSave.trim()) {
-          void updateMutation
-            .mutateAsync({ noteId: note.id, data: { title: titleToSave } })
+          savingTitleRef.current = true;
+          void updateNote({ noteId: note.id, data: { title: titleToSave } })
             .then((updatedNote) => {
               const latest = readCollaborativeTitleDraft(note.id);
               if (latest && latest.title === updatedNote.title) {
@@ -438,11 +438,14 @@ function NoteEditorContent({
             })
             .catch(() => {
               // Keep local title draft for recovery when reopened.
+            })
+            .finally(() => {
+              savingTitleRef.current = false;
             });
         }
       }
     };
-  }, [isCollaborative, note.id, persistWorkingCopy, updateMutation]);
+  }, [isCollaborative, note.id, persistWorkingCopy, updateNote]);
 
   const hasUnsavedChanges = hasChanges || (collaboration?.hasPendingChanges ?? false);
   useAutoSave({
@@ -635,6 +638,18 @@ function NoteEditorContent({
     </Flex>
   ) : undefined;
 
+  const renderToolbarActions = useCallback(
+    (
+      placement: Parameters<NonNullable<Parameters<typeof MarkdownEditor>[0]["toolbarActions"]>>[0],
+    ) => (
+      <EditorPluginActions
+        placement={placement}
+        context={{ projectId: note.projectId, noteId: note.id, kind: "note" }}
+      />
+    ),
+    [note.id, note.projectId],
+  );
+
   return (
     <MarkdownEditor
       scope="note"
@@ -657,12 +672,7 @@ function NoteEditorContent({
       onSelectionChange={handlePluginSelectionChange}
       shouldEmitSelectionChange={hasEditorEventConsumers}
       selectionSource={{ kind: "note", id: note.id, projectId: note.projectId }}
-      toolbarActions={(placement) => (
-        <EditorPluginActions
-          placement={placement}
-          context={{ projectId: note.projectId, noteId: note.id, kind: "note" }}
-        />
-      )}
+      toolbarActions={renderToolbarActions}
       scrollTop={scrollTop}
       onScrollPositionChange={handleScrollPositionChange}
       scrollRequest={scrollRequest}

@@ -739,6 +739,13 @@
       "alignLeft": "Align left",
       "alignCenter": "Align center",
       "alignRight": "Align right"
+    },
+    "codeBlockControls": {
+      "plainText": "Plain Text",
+      "selectLanguage": "Select language",
+      "toggleWrap": "Word wrap",
+      "copy": "Copy code",
+      "copied": "Copied"
     }
   },
   "worldInfo": {

@@ -1,8 +1,8 @@
+import { syntaxTree } from "@codemirror/language";
 import { Box, Flex, Tooltip } from "@radix-ui/themes";
 import { useQuery } from "@tanstack/react-query";
 import type { JSONContent } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
-import type { EditorView as PMEditorView } from "@tiptap/pm/view";
 import { useEditor, EditorContent } from "@tiptap/react";
 import type { Editor } from "@tiptap/react";
 import { Clipboard, Copy, CornerDownLeft, Scissors } from "lucide-react";
@@ -52,6 +52,7 @@ import { ExternalLinkSafetyDialog } from "./external-link-safety-dialog";
 import { FindReplacePanel } from "./find-replace-panel";
 import {
   CodeMirrorMarkdownEditor,
+  type CodeMirrorChangeInfo,
   type CodeMirrorMarkdownHandle,
   type CodeMirrorSelectionSnapshot,
 } from "./markdown-cm/codemirror-markdown-editor";
@@ -514,8 +515,17 @@ export function MarkdownEditor({
   const isCmComposingRef = useRef(false);
   const localSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cmRef = useRef<CodeMirrorMarkdownHandle | null>(null);
-  const cmSelectionRef = useRef({ from: 0, to: 0 });
+  const cmSelectionRef = useRef<CodeMirrorSelectionSnapshot>({
+    from: 0,
+    to: 0,
+    canUndo: false,
+    canRedo: false,
+  });
   const cmToolbarSelectionStateRef = useRef<ReturnType<typeof inspectSourceSelection> | null>(null);
+  const toolbarRafRef = useRef<number | null>(null);
+  const docStatsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isSearchActiveRef = useRef(false);
   const readFootnotesExistRef = useRef(false);
   const shellRef = useRef<HTMLDivElement>(null);
   const editorContentRef = useRef<HTMLDivElement>(null);
@@ -531,13 +541,12 @@ export function MarkdownEditor({
   const positionedScrollSeqRef = useRef(0);
   const skipInitialScrollRestoreRef = useRef(Boolean(scrollRequest));
 
-  const [docText, setDocText] = useState(initialMarkdown);
-  const [cmSelection, setCmSelection] = useState<CodeMirrorSelectionSnapshot>({
-    from: 0,
-    to: 0,
-    canUndo: false,
-    canRedo: false,
-  });
+  const [docStats, setDocStats] = useState(() => ({
+    charCount: initialMarkdown.length,
+    lineCount: countLines(initialMarkdown),
+  }));
+  const [searchRevision, setSearchRevision] = useState(0);
+  const [cmToolbarKey, setCmToolbarKey] = useState("");
   const [pendingExternalLink, setPendingExternalLink] = useState<string | null>(null);
   const [hoveredEditorLink, setHoveredEditorLink] = useState<HoveredEditorLink | null>(null);
   const [hoveredFootnote, setHoveredFootnote] = useState<HoveredFootnote | null>(null);
@@ -591,11 +600,28 @@ export function MarkdownEditor({
     };
   }, [isEditMode]);
 
-  const sourceFootnotes = useMemo(
-    () => (isEditMode ? extractSourceFootnotes(docText) : []),
-    [docText, isEditMode],
-  );
-  const activeFootnotes = isReadMode ? readFootnotes : sourceFootnotes;
+  const updateDocStatsFromText = useCallback((text: string) => {
+    const charCount = text.length;
+    const lineCount = countLines(text);
+    setDocStats((prev) =>
+      prev.charCount === charCount && prev.lineCount === lineCount
+        ? prev
+        : { charCount, lineCount },
+    );
+  }, []);
+
+  const hoveredFootnoteItem = useMemo(() => {
+    if (!hoveredFootnote) return undefined;
+    if (isReadMode) {
+      return readFootnotes.find((item) => item.label === hoveredFootnote.label);
+    }
+    if (!isEditMode) return undefined;
+    const liveMarkdown = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
+    sourceMarkdownRef.current = liveMarkdown;
+    return extractSourceFootnotes(liveMarkdown).find(
+      (item) => item.label === hoveredFootnote.label,
+    );
+  }, [hoveredFootnote, isEditMode, isReadMode, readFootnotes]);
 
   const flashFootnoteElement = useCallback((element: HTMLElement) => {
     element.classList.remove("markdown-footnote--flash");
@@ -609,7 +635,9 @@ export function MarkdownEditor({
   const jumpToFootnoteDefinition = useCallback(
     (label: string) => {
       if (editorModeRef.current !== "read") {
-        const offset = findSourceFootnoteDefinitionOffset(sourceMarkdownRef.current, label);
+        const liveMarkdown = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
+        sourceMarkdownRef.current = liveMarkdown;
+        const offset = findSourceFootnoteDefinitionOffset(liveMarkdown, label);
         if (offset !== null) {
           cmRef.current?.setSelection(offset, offset);
           cmRef.current?.scrollToOffset(offset, scrollContainerRef.current);
@@ -655,24 +683,6 @@ export function MarkdownEditor({
     [flashFootnoteElement],
   );
 
-  const handleEditorBodyClick = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      if (editorModeRef.current !== "read") return;
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-
-      const footnoteRef = target.closest<HTMLElement>("[data-footnote-ref]");
-      if (!footnoteRef || !editorContentRef.current?.contains(footnoteRef)) return;
-      const label = footnoteRef.getAttribute("data-footnote-ref");
-      if (!label) return;
-
-      event.preventDefault();
-      setHoveredFootnote(null);
-      jumpToFootnoteDefinition(label);
-    },
-    [jumpToFootnoteDefinition],
-  );
-
   const openClassifiedLink = useCallback(
     (href: string) => {
       const action = classifyMarkdownLink(href);
@@ -699,29 +709,46 @@ export function MarkdownEditor({
     [navigate],
   );
 
-  const handleFootnoteLinkClick = useCallback(
-    (href: string, event: React.MouseEvent<HTMLAnchorElement>) => {
-      event.preventDefault();
-      openClassifiedLink(href);
-    },
-    [openClassifiedLink],
-  );
-
-  const handleReadLinkClick = useCallback(
-    (_view: PMEditorView, _pos: number, event: MouseEvent) => {
+  const handleEditorBodyClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (editorModeRef.current !== "read") return;
       const target = event.target;
-      if (!(target instanceof Element)) return false;
+      if (!(target instanceof Element)) return;
 
-      const link = target.closest("a[href]");
-      if (!link) return false;
+      const footnoteRef = target.closest<HTMLElement>("[data-footnote-ref]");
+      if (footnoteRef && editorContentRef.current?.contains(footnoteRef)) {
+        const label = footnoteRef.getAttribute("data-footnote-ref");
+        if (!label) return;
+
+        event.preventDefault();
+        setHoveredFootnote(null);
+        jumpToFootnoteDefinition(label);
+        return;
+      }
+
+      const link = target.closest<HTMLAnchorElement>("a[href]");
+      if (
+        !link ||
+        !editorContentRef.current?.contains(link) ||
+        link.closest(".markdown-footnotes")
+      ) {
+        return;
+      }
 
       const href = link.getAttribute("href");
-      if (!href) return false;
+      if (!href) return;
 
       event.preventDefault();
       setHoveredEditorLink(null);
       openClassifiedLink(href);
-      return true;
+    },
+    [jumpToFootnoteDefinition, openClassifiedLink],
+  );
+
+  const handleFootnoteLinkClick = useCallback(
+    (href: string, event: React.MouseEvent<HTMLAnchorElement>) => {
+      event.preventDefault();
+      openClassifiedLink(href);
     },
     [openClassifiedLink],
   );
@@ -841,17 +868,11 @@ export function MarkdownEditor({
       }),
     [placeholder],
   );
-  const readEditorProps = useMemo(
-    () => ({ handleClick: handleReadLinkClick }),
-    [handleReadLinkClick],
-  );
-
   const readEditor = useEditor({
     extensions: readEditorExtensions,
     content: initialMarkdown,
     contentType: "markdown",
     editable: false,
-    editorProps: readEditorProps,
   });
   const readEditorRef = useRef(readEditor);
 
@@ -914,14 +935,15 @@ export function MarkdownEditor({
       localSyncTimerRef.current = null;
     }
     if (isEditorLockedRef.current) return;
-    const latestMarkdown = sourceMarkdownRef.current;
+    const liveMarkdown = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
+    sourceMarkdownRef.current = liveMarkdown;
 
     if (sharedDocument) {
       if (isCmComposingRef.current) return;
       const yText = sharedDocument.getText("markdown");
       const currentYText = yText.toString();
-      if (latestMarkdown === currentYText) return;
-      const edits = computeTextEdits(currentYText, latestMarkdown);
+      if (liveMarkdown === currentYText) return;
+      const edits = computeTextEdits(currentYText, liveMarkdown);
       applyEditsToYText(yText, edits, MARKDOWN_LOCAL_ORIGIN);
       const updatedYText = yText.toString();
       lastKnownYTextRef.current = updatedYText;
@@ -931,9 +953,9 @@ export function MarkdownEditor({
       return;
     }
 
-    if (latestMarkdown !== contentSyncedRef.current) {
-      contentSyncedRef.current = latestMarkdown;
-      onContentChangeRef.current(latestMarkdown);
+    if (liveMarkdown !== contentSyncedRef.current) {
+      contentSyncedRef.current = liveMarkdown;
+      onContentChangeRef.current(liveMarkdown);
     }
   }, [sharedDocument]);
 
@@ -952,6 +974,18 @@ export function MarkdownEditor({
     return () => {
       if (localSyncTimerRef.current) {
         flushLocalEdits();
+      }
+      if (docStatsTimerRef.current) {
+        clearTimeout(docStatsTimerRef.current);
+        docStatsTimerRef.current = null;
+      }
+      if (searchSyncTimerRef.current) {
+        clearTimeout(searchSyncTimerRef.current);
+        searchSyncTimerRef.current = null;
+      }
+      if (toolbarRafRef.current !== null) {
+        window.cancelAnimationFrame(toolbarRafRef.current);
+        toolbarRafRef.current = null;
       }
     };
   }, [flushLocalEdits]);
@@ -972,7 +1006,8 @@ export function MarkdownEditor({
       }
 
       const prevBase = lastKnownYTextRef.current;
-      const localMarkdown = sourceMarkdownRef.current;
+      const localMarkdown = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
+      sourceMarkdownRef.current = localMarkdown;
       if (
         hasPendingLocalSync &&
         !isCmComposingRef.current &&
@@ -992,7 +1027,8 @@ export function MarkdownEditor({
       lastKnownYTextRef.current = remoteMarkdown;
       sourceMarkdownRef.current = remoteMarkdown;
       contentSyncedRef.current = remoteMarkdown;
-      setDocText(remoteMarkdown);
+      updateDocStatsFromText(remoteMarkdown);
+      if (isSearchActiveRef.current) setSearchRevision((rev) => rev + 1);
       cmRef.current?.applyMinimalRemoteText(remoteMarkdown);
       if (editorModeRef.current === "read" && readEditorRef.current) {
         applyRemoteMarkdownToEditor(readEditorRef.current, remoteMarkdown);
@@ -1007,7 +1043,8 @@ export function MarkdownEditor({
       lastKnownYTextRef.current = latestRemote;
       sourceMarkdownRef.current = latestRemote;
       contentSyncedRef.current = latestRemote;
-      setDocText(latestRemote);
+      updateDocStatsFromText(latestRemote);
+      if (isSearchActiveRef.current) setSearchRevision((rev) => rev + 1);
       cmRef.current?.applyMinimalRemoteText(latestRemote);
       if (editorModeRef.current === "read" && readEditorRef.current) {
         applyRemoteMarkdownToEditor(readEditorRef.current, latestRemote);
@@ -1018,7 +1055,7 @@ export function MarkdownEditor({
     return () => {
       yText.unobserve(handleYTextChange);
     };
-  }, [sharedDocument]);
+  }, [sharedDocument, updateDocStatsFromText]);
 
   // Initial CRDT snapshot sync to parent on mount.
   useEffect(() => {
@@ -1036,7 +1073,8 @@ export function MarkdownEditor({
 
     contentSyncedRef.current = normalizedContent;
     sourceMarkdownRef.current = normalizedContent;
-    setDocText(normalizedContent);
+    updateDocStatsFromText(normalizedContent);
+    if (isSearchActiveRef.current) setSearchRevision((rev) => rev + 1);
     cmRef.current?.setValue(normalizedContent, { remote: true, addToHistory: false });
     if (editorModeRef.current === "read" && readEditorRef.current) {
       readEditorRef.current.commands.setContent(normalizedContent, {
@@ -1044,7 +1082,7 @@ export function MarkdownEditor({
         emitUpdate: false,
       });
     }
-  }, [isCollaborative, normalizedContent]);
+  }, [isCollaborative, normalizedContent, updateDocStatsFromText]);
 
   // Sync read-only Tiptap only when entering `read` mode.
   useEffect(() => {
@@ -1067,63 +1105,174 @@ export function MarkdownEditor({
     }
   }, [editorMode, flushLocalEdits, sharedDocument]);
 
+  const syncToolbarAndPluginSelection = useCallback(() => {
+    const snapshot = cmSelectionRef.current;
+    const cmView = cmRef.current?.getView();
+    if (editorModeRef.current !== "read" && cmView) {
+      const doc = cmView.state.doc;
+      const selFrom = Math.max(0, Math.min(snapshot.from, doc.length));
+      const selTo = Math.max(selFrom, Math.min(snapshot.to, doc.length));
+      const startLine = doc.lineAt(selFrom);
+      const endLine = doc.lineAt(selTo);
+      const slice = doc.sliceString(startLine.from, endLine.to);
+
+      let isCodeBlock = false;
+      syntaxTree(cmView.state).iterate({
+        from: selFrom,
+        to: selTo,
+        enter(node) {
+          if (node.name === "FencedCode") {
+            isCodeBlock = node.from <= selFrom && node.to >= selTo;
+            return false;
+          }
+          return undefined;
+        },
+      });
+
+      const localState = inspectSourceSelection(
+        slice,
+        selFrom - startLine.from,
+        selTo - startLine.from,
+        { isCodeBlock },
+      );
+      const state = {
+        ...localState,
+        linkMatch: localState.linkMatch
+          ? {
+              ...localState.linkMatch,
+              start: localState.linkMatch.start + startLine.from,
+              end: localState.linkMatch.end + startLine.from,
+            }
+          : null,
+        footnoteRefMatch: localState.footnoteRefMatch
+          ? {
+              ...localState.footnoteRefMatch,
+              start: localState.footnoteRefMatch.start + startLine.from,
+              end: localState.footnoteRefMatch.end + startLine.from,
+            }
+          : null,
+      };
+      cmToolbarSelectionStateRef.current = state;
+
+      const hasSelection = selTo > selFrom;
+      const nextToolbarKey = [
+        state.headingValue,
+        state.activeMarks.bold ? 1 : 0,
+        state.activeMarks.italic ? 1 : 0,
+        state.activeMarks.strike ? 1 : 0,
+        state.activeMarks.underline ? 1 : 0,
+        state.activeMarks.code ? 1 : 0,
+        state.activeMarks.blockquote ? 1 : 0,
+        state.activeMarks.codeBlock ? 1 : 0,
+        state.activeMarks.link ? 1 : 0,
+        state.activeMarks.footnote ? 1 : 0,
+        state.activeMarks.bulletList ? 1 : 0,
+        state.activeMarks.orderedList ? 1 : 0,
+        state.activeMarks.taskList ? 1 : 0,
+        hasSelection ? 1 : 0,
+        snapshot.canUndo ? 1 : 0,
+        snapshot.canRedo ? 1 : 0,
+      ].join("|");
+      setCmToolbarKey((prev) => (prev === nextToolbarKey ? prev : nextToolbarKey));
+    }
+
+    if (
+      editorModeRef.current !== "read" &&
+      onSelectionChangeRef.current &&
+      (shouldEmitSelectionChangeRef.current?.() ?? true)
+    ) {
+      const text = cmView ? cmView.state.doc.toString() : sourceMarkdownRef.current;
+      const range = computePlainTextSelectionRange(text, snapshot.from, snapshot.to);
+      onSelectionChangeRef.current({
+        from: snapshot.from,
+        to: snapshot.to,
+        text: text.slice(snapshot.from, snapshot.to),
+        ...range,
+      });
+    }
+  }, []);
+
+  const scheduleToolbarSync = useCallback(() => {
+    if (toolbarRafRef.current !== null) return;
+    toolbarRafRef.current = window.requestAnimationFrame(() => {
+      toolbarRafRef.current = null;
+      syncToolbarAndPluginSelection();
+    });
+  }, [syncToolbarAndPluginSelection]);
+
+  useEffect(() => {
+    if (!isReadMode) {
+      scheduleToolbarSync();
+    }
+  }, [isReadMode, scheduleToolbarSync]);
+
+  const scheduleDocStatsUpdate = useCallback((charCount: number, lineCount: number) => {
+    if (docStatsTimerRef.current) {
+      clearTimeout(docStatsTimerRef.current);
+    }
+    docStatsTimerRef.current = setTimeout(() => {
+      docStatsTimerRef.current = null;
+      setDocStats((prev) =>
+        prev.charCount === charCount && prev.lineCount === lineCount
+          ? prev
+          : { charCount, lineCount },
+      );
+    }, 150);
+  }, []);
+
+  const scheduleSearchSync = useCallback(() => {
+    if (!isSearchActiveRef.current) return;
+    if (searchSyncTimerRef.current) {
+      clearTimeout(searchSyncTimerRef.current);
+    }
+    searchSyncTimerRef.current = setTimeout(() => {
+      searchSyncTimerRef.current = null;
+      if (isSearchActiveRef.current) {
+        setSearchRevision((rev) => rev + 1);
+      }
+    }, 80);
+  }, []);
+
   const handleCmChange = useCallback(
-    (nextValue: string, isComposing: boolean) => {
+    (info: CodeMirrorChangeInfo) => {
       if (isEditorLockedRef.current) return;
       clearHoverOverlays();
-      isCmComposingRef.current = isComposing;
-      sourceMarkdownRef.current = nextValue;
-      setDocText(nextValue);
+      isCmComposingRef.current = info.isComposing;
+      scheduleDocStatsUpdate(info.charCount, info.lineCount);
+      scheduleSearchSync();
       scheduleLocalFlush();
     },
-    [clearHoverOverlays, scheduleLocalFlush],
+    [clearHoverOverlays, scheduleDocStatsUpdate, scheduleLocalFlush, scheduleSearchSync],
   );
 
   const handleCmCompositionEnd = useCallback(
     (nextValue: string) => {
       isCmComposingRef.current = false;
       sourceMarkdownRef.current = nextValue;
-      setDocText(nextValue);
+      updateDocStatsFromText(nextValue);
+      scheduleSearchSync();
       if (sharedDocument) {
         flushLocalEdits();
       } else {
         scheduleLocalFlush();
       }
     },
-    [flushLocalEdits, scheduleLocalFlush, sharedDocument],
+    [
+      flushLocalEdits,
+      scheduleLocalFlush,
+      scheduleSearchSync,
+      sharedDocument,
+      updateDocStatsFromText,
+    ],
   );
 
   const handleCmSelectionChange = useCallback(
     (snapshot: CodeMirrorSelectionSnapshot) => {
       clearHoverOverlays();
-      cmSelectionRef.current = { from: snapshot.from, to: snapshot.to };
-      setCmSelection((prev) => {
-        if (
-          prev.from === snapshot.from &&
-          prev.to === snapshot.to &&
-          prev.canUndo === snapshot.canUndo &&
-          prev.canRedo === snapshot.canRedo
-        ) {
-          return prev;
-        }
-        if (
-          editorModeRef.current !== "read" &&
-          onSelectionChangeRef.current &&
-          (shouldEmitSelectionChangeRef.current?.() ?? true)
-        ) {
-          const text = sourceMarkdownRef.current;
-          const range = computePlainTextSelectionRange(text, snapshot.from, snapshot.to);
-          onSelectionChangeRef.current({
-            from: snapshot.from,
-            to: snapshot.to,
-            text: text.slice(snapshot.from, snapshot.to),
-            ...range,
-          });
-        }
-        return snapshot;
-      });
+      cmSelectionRef.current = snapshot;
+      scheduleToolbarSync();
     },
-    [clearHoverOverlays],
+    [clearHoverOverlays, scheduleToolbarSync],
   );
 
   const closeFindReplace = useCallback(() => {
@@ -1181,10 +1330,13 @@ export function MarkdownEditor({
   ]);
 
   const isSearchActive = !isReadMode && findReplaceMode !== "closed" && searchTerm.length > 0;
-  const searchMatches = useMemo(
-    () => (isSearchActive ? findTextMatches(docText, searchTerm) : []),
-    [docText, isSearchActive, searchTerm],
-  );
+  isSearchActiveRef.current = isSearchActive;
+  const searchMatches = useMemo(() => {
+    if (!isSearchActive || searchRevision < 0) return [];
+    const currentText = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
+    sourceMarkdownRef.current = currentText;
+    return findTextMatches(currentText, searchTerm);
+  }, [isSearchActive, searchRevision, searchTerm]);
   const clampedSearchResultIndex =
     searchMatches.length === 0
       ? 0
@@ -1250,11 +1402,10 @@ export function MarkdownEditor({
   const handleFindReplace = useCallback(() => {
     if (isEditorLockedRef.current) return;
     const liveSearchTerm = searchTermRef.current;
-    const currentText = sourceMarkdownRef.current;
+    const currentText = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
+    sourceMarkdownRef.current = currentText;
     const matches =
-      docText === currentText && searchTerm === liveSearchTerm
-        ? searchMatches
-        : findTextMatches(currentText, liveSearchTerm);
+      searchTerm === liveSearchTerm ? searchMatches : findTextMatches(currentText, liveSearchTerm);
     const matchIndex =
       matches.length === 0 ? 0 : Math.min(Math.max(0, searchResultIndex), matches.length - 1);
     const match = matches[matchIndex];
@@ -1265,16 +1416,16 @@ export function MarkdownEditor({
     if (cmRef.current && cmRef.current.getValue() !== nextText) {
       cmRef.current.setValue(nextText, { remote: false, addToHistory: true });
     }
-  }, [docText, replaceTerm, searchMatches, searchResultIndex, searchTerm]);
+    setSearchRevision((rev) => rev + 1);
+  }, [replaceTerm, searchMatches, searchResultIndex, searchTerm]);
 
   const handleFindReplaceAll = useCallback(() => {
     if (isEditorLockedRef.current) return;
     const liveSearchTerm = searchTermRef.current;
-    const currentText = sourceMarkdownRef.current;
+    const currentText = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
+    sourceMarkdownRef.current = currentText;
     const matches =
-      docText === currentText && searchTerm === liveSearchTerm
-        ? searchMatches
-        : findTextMatches(currentText, liveSearchTerm);
+      searchTerm === liveSearchTerm ? searchMatches : findTextMatches(currentText, liveSearchTerm);
     if (matches.length === 0) return;
     cmRef.current?.replaceRanges(
       matches.map((match) => ({ from: match.from, to: match.to, insert: replaceTerm })),
@@ -1284,7 +1435,8 @@ export function MarkdownEditor({
       cmRef.current.setValue(nextText, { remote: false, addToHistory: true });
     }
     setSearchResultIndex(0);
-  }, [docText, replaceTerm, searchMatches, searchTerm]);
+    setSearchRevision((rev) => rev + 1);
+  }, [replaceTerm, searchMatches, searchTerm]);
 
   const flushScrollPosition = useCallback(() => {
     if (scrollPositionTimerRef.current) {
@@ -1500,7 +1652,6 @@ export function MarkdownEditor({
       if (frameId !== null) window.cancelAnimationFrame(frameId);
     };
   }, [
-    docText,
     editorMode,
     isActive,
     onScrollPositionChange,
@@ -1572,7 +1723,8 @@ export function MarkdownEditor({
           cmRef.current.setValue(normalized, { remote: false, addToHistory: true });
         }
         sourceMarkdownRef.current = normalized;
-        setDocText(normalized);
+        updateDocStatsFromText(normalized);
+        if (isSearchActiveRef.current) setSearchRevision((rev) => rev + 1);
         flushLocalEdits();
       },
       insertText: (text: string) => {
@@ -1582,13 +1734,15 @@ export function MarkdownEditor({
           cmRef.current.replaceRange(sel.from, sel.to, text);
           const next = cmRef.current.getValue();
           sourceMarkdownRef.current = next;
-          setDocText(next);
+          updateDocStatsFromText(next);
+          if (isSearchActiveRef.current) setSearchRevision((rev) => rev + 1);
           flushLocalEdits();
           return;
         }
         const next = sourceMarkdownRef.current + text;
         sourceMarkdownRef.current = next;
-        setDocText(next);
+        updateDocStatsFromText(next);
+        if (isSearchActiveRef.current) setSearchRevision((rev) => rev + 1);
         flushLocalEdits();
       },
       flush: () => {
@@ -1601,7 +1755,13 @@ export function MarkdownEditor({
         controllerRef.current = null;
       }
     };
-  }, [controllerRef, flushLocalEdits, handleEditorModeChange, sharedDocument]);
+  }, [
+    controllerRef,
+    flushLocalEdits,
+    handleEditorModeChange,
+    sharedDocument,
+    updateDocStatsFromText,
+  ]);
 
   // Plugin selection range provider.
   useEffect(() => {
@@ -1673,8 +1833,8 @@ export function MarkdownEditor({
   }, [isLocked, isReadMode]);
 
   const cmContextMenuItems = useMemo<ContextMenuItem[]>(() => {
-    if (isReadMode || isLocked) return [];
-    const hasSelection = cmSelection.to > cmSelection.from;
+    if (isReadMode || isLocked || !cmContextMenuPosition) return [];
+    const hasSelection = cmSelectionRef.current.to > cmSelectionRef.current.from;
     const baseItems: ContextMenuItem[] = [
       {
         id: "cut",
@@ -1735,44 +1895,7 @@ export function MarkdownEditor({
       },
     ];
     return [...cmPluginContextItems, ...baseItems];
-  }, [
-    cmPluginContextItems,
-    cmSelection.from,
-    cmSelection.to,
-    isEditorLocked,
-    isLocked,
-    isReadMode,
-    t,
-  ]);
-
-  const cmSelectionState = useMemo(
-    () => (!isReadMode ? inspectSourceSelection(docText, cmSelection.from, cmSelection.to) : null),
-    [cmSelection.from, cmSelection.to, docText, isReadMode],
-  );
-  cmToolbarSelectionStateRef.current = cmSelectionState;
-
-  const cmHasSelection = cmSelection.to > cmSelection.from;
-  const cmToolbarKey =
-    !isReadMode && cmSelectionState
-      ? [
-          cmSelectionState.headingValue,
-          cmSelectionState.activeMarks.bold ? 1 : 0,
-          cmSelectionState.activeMarks.italic ? 1 : 0,
-          cmSelectionState.activeMarks.strike ? 1 : 0,
-          cmSelectionState.activeMarks.underline ? 1 : 0,
-          cmSelectionState.activeMarks.code ? 1 : 0,
-          cmSelectionState.activeMarks.blockquote ? 1 : 0,
-          cmSelectionState.activeMarks.codeBlock ? 1 : 0,
-          cmSelectionState.activeMarks.link ? 1 : 0,
-          cmSelectionState.activeMarks.footnote ? 1 : 0,
-          cmSelectionState.activeMarks.bulletList ? 1 : 0,
-          cmSelectionState.activeMarks.orderedList ? 1 : 0,
-          cmSelectionState.activeMarks.taskList ? 1 : 0,
-          cmHasSelection ? 1 : 0,
-          cmSelection.canUndo ? 1 : 0,
-          cmSelection.canRedo ? 1 : 0,
-        ].join("|")
-      : "";
+  }, [cmContextMenuPosition, cmPluginContextItems, isEditorLocked, isLocked, isReadMode, t]);
 
   const cmToolbarAdapter: MarkdownSourceToolbarAdapter | undefined = useMemo(() => {
     if (!cmToolbarKey || !cmToolbarSelectionStateRef.current) return undefined;
@@ -1780,8 +1903,8 @@ export function MarkdownEditor({
     return {
       headingValue: state.headingValue,
       activeMarks: state.activeMarks,
-      canUndo: cmSelection.canUndo,
-      canRedo: cmSelection.canRedo,
+      canUndo: cmSelectionRef.current.canUndo,
+      canRedo: cmSelectionRef.current.canRedo,
       setHeading: (value) =>
         cmRef.current?.applyEdit((text, start, end) => setSourceHeading(text, start, end, value)),
       toggleBold: () =>
@@ -1821,24 +1944,20 @@ export function MarkdownEditor({
         cmRef.current?.applyEdit((text, start, end) => toggleSourceLinkInline(text, start, end)),
       getFootnoteContext: () => {
         const refMatch = cmToolbarSelectionStateRef.current?.footnoteRefMatch ?? null;
-        const maxNumber = Math.max(
-          1,
-          getMaxFootnoteNumberFromSource(sourceMarkdownRef.current) + 1,
-        );
+        const liveMarkdown = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
+        sourceMarkdownRef.current = liveMarkdown;
+        const maxNumber = Math.max(1, getMaxFootnoteNumberFromSource(liveMarkdown) + 1);
         if (refMatch) {
           return {
             isEditing: true,
             initialLabel: refMatch.label,
-            initialContent: findSourceFootnoteDefinitionContent(
-              sourceMarkdownRef.current,
-              refMatch.label,
-            ),
+            initialContent: findSourceFootnoteDefinitionContent(liveMarkdown, refMatch.label),
             maxNumber,
           };
         }
         return {
           isEditing: false,
-          initialLabel: getNextFootnoteLabelFromSource(sourceMarkdownRef.current),
+          initialLabel: getNextFootnoteLabelFromSource(liveMarkdown),
           initialContent: "",
           maxNumber,
         };
@@ -1870,7 +1989,7 @@ export function MarkdownEditor({
       undo: () => cmRef.current?.undo(),
       redo: () => cmRef.current?.redo(),
     };
-  }, [cmSelection.canRedo, cmSelection.canUndo, cmToolbarKey]);
+  }, [cmToolbarKey]);
 
   const cmShortcuts = useMemo(
     () => ({
@@ -1914,11 +2033,11 @@ export function MarkdownEditor({
   const wordCount =
     externalWordCount ??
     (isReadMode
-      ? (readEditor?.storage.characterCount?.characters() ?? docText.length)
-      : docText.length);
+      ? (readEditor?.storage.characterCount?.characters() ?? docStats.charCount)
+      : docStats.charCount);
   const lineNumberDigits = useMemo(
-    () => (showEffectiveLineNumbers ? getMarkdownLineNumberDigits(countLines(docText)) : 1),
-    [docText, showEffectiveLineNumbers],
+    () => (showEffectiveLineNumbers ? getMarkdownLineNumberDigits(docStats.lineCount) : 1),
+    [docStats.lineCount, showEffectiveLineNumbers],
   );
   const lineNumberWidth = `max(1.5rem, calc(${lineNumberDigits}ch + 0.25rem))`;
   const lineNumberWidthStyle = showEffectiveLineNumbers
@@ -2130,11 +2249,7 @@ export function MarkdownEditor({
 
         <FootnoteHoverPanel
           hovered={hoveredFootnote}
-          footnote={
-            hoveredFootnote
-              ? activeFootnotes.find((item) => item.label === hoveredFootnote.label)
-              : undefined
-          }
+          footnote={hoveredFootnoteItem}
           onLinkClick={handleFootnoteLinkClick}
         />
 

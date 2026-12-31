@@ -321,6 +321,7 @@ export interface LabeledSelectProps {
   variant?: "default" | "icon";
   triggerAriaLabel?: string;
   showSelectedCheck?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 export interface SearchableSelectProps extends LabeledSelectProps {
@@ -356,11 +357,15 @@ export function LabeledSelect({
   variant = "default",
   triggerAriaLabel,
   showSelectedCheck = false,
+  onOpenChange,
 }: LabeledSelectProps) {
   const portalContainer = usePortalContainer();
   const { t } = useTranslation();
   const { isMobile } = useAppShell();
-  const [isOpen, setIsOpen] = useExclusiveSelect();
+  const handleExclusiveDismiss = useCallback(() => {
+    onOpenChange?.(false);
+  }, [onOpenChange]);
+  const [isOpen, setIsOpen] = useExclusiveSelect(handleExclusiveDismiss);
   const actionCloseRef = useRef(false);
   const triggerPointerTypeRef = useRef<string | null>(null);
   const shouldKeepFocusOnTouch = keepFocusOnTouch && Boolean(onTouchTrigger);
@@ -420,6 +425,7 @@ export function LabeledSelect({
       onOpenChange={(open) => {
         if (open) actionCloseRef.current = false;
         setIsOpen(open);
+        onOpenChange?.(open);
       }}
       size={size}
     >
@@ -480,6 +486,7 @@ export function LabeledSelect({
               onAction={() => {
                 actionCloseRef.current = true;
                 setIsOpen(false);
+                onOpenChange?.(false);
               }}
             >
               <Select.Item
@@ -495,6 +502,7 @@ export function LabeledSelect({
                     onChange(option.value);
                     onTouchTrigger?.();
                     setIsOpen(false);
+                    onOpenChange?.(false);
                   }
                 }}
               >
@@ -518,6 +526,7 @@ export function LabeledSelect({
       onOpenChange={(open) => {
         if (open) actionCloseRef.current = false;
         setIsOpen(open);
+        onOpenChange?.(open);
       }}
       title={label ?? placeholder ?? t("select.title")}
       trigger={
@@ -583,10 +592,12 @@ export function LabeledSelect({
           onChange(nextValue);
           onTouchTrigger?.();
           setIsOpen(false);
+          onOpenChange?.(false);
         }}
         onAction={() => {
           actionCloseRef.current = true;
           setIsOpen(false);
+          onOpenChange?.(false);
         }}
       />
     </MobileSelectSheet>
