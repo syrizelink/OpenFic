@@ -578,7 +578,14 @@ export function createLiveMathBlockGuard(
                 : doc.line(block.startLine + 1).from + prefix.length
               : doc.line(block.startLine + 1).from + prefix.length;
           if (target !== head) {
-            return [tr, { selection: { anchor: target }, scrollIntoView: tr.scrollIntoView }];
+            return [
+              tr,
+              {
+                selection: { anchor: target },
+                scrollIntoView: tr.scrollIntoView,
+                sequential: true,
+              },
+            ];
           }
         } else if (head >= closeLine.from && head <= closeLine.to) {
           const target =
@@ -588,7 +595,14 @@ export function createLiveMathBlockGuard(
                 : doc.line(block.endLine - 1).to
               : doc.line(block.endLine - 1).to;
           if (target !== head) {
-            return [tr, { selection: { anchor: target }, scrollIntoView: tr.scrollIntoView }];
+            return [
+              tr,
+              {
+                selection: { anchor: target },
+                scrollIntoView: tr.scrollIntoView,
+                sequential: true,
+              },
+            ];
           }
         }
       } else if (!block.isMultiline) {
@@ -600,7 +614,14 @@ export function createLiveMathBlockGuard(
                 : block.innerFrom
               : block.innerFrom;
           if (target !== head) {
-            return [tr, { selection: { anchor: target }, scrollIntoView: tr.scrollIntoView }];
+            return [
+              tr,
+              {
+                selection: { anchor: target },
+                scrollIntoView: tr.scrollIntoView,
+                sequential: true,
+              },
+            ];
           }
         } else if (head > block.innerTo && head <= block.to) {
           const target =
@@ -610,7 +631,14 @@ export function createLiveMathBlockGuard(
                 : block.innerTo
               : block.innerTo;
           if (target !== head) {
-            return [tr, { selection: { anchor: target }, scrollIntoView: tr.scrollIntoView }];
+            return [
+              tr,
+              {
+                selection: { anchor: target },
+                scrollIntoView: tr.scrollIntoView,
+                sequential: true,
+              },
+            ];
           }
         }
       }

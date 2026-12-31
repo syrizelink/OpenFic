@@ -83,7 +83,11 @@ import {
   type CollectedFootnoteItem,
 } from "./markdown-footnote";
 import { getMarkdownLineNumberDigits, measureMarkdownEditorLines } from "./markdown-line-numbers";
-import { classifyMarkdownLink, findAnchorHeadingElement } from "./markdown-link-utils";
+import {
+  classifyMarkdownLink,
+  findAnchorHeadingElement,
+  findAnchorHeadingOffsetInMarkdown,
+} from "./markdown-link-utils";
 import {
   applySourceLink,
   findSourceFootnoteDefinitionContent,
@@ -696,6 +700,14 @@ export function MarkdownEditor({
       const action = classifyMarkdownLink(href);
       switch (action.kind) {
         case "anchor": {
+          if (editorModeRef.current !== "read") {
+            const text = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
+            const offset = findAnchorHeadingOffsetInMarkdown(text, action.target);
+            if (offset !== null) {
+              cmRef.current?.scrollToOffset(offset, scrollContainerRef.current);
+            }
+            break;
+          }
           const container = editorContentRef.current;
           const heading = container ? findAnchorHeadingElement(container, action.target) : null;
           heading?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1918,7 +1930,9 @@ export function MarkdownEditor({
               toast.error(t("editor.copyFailed"));
               return;
             }
-            replaceTableCellContextRange(cmRef.current?.getView(), cellSnapshot, "");
+            if (!replaceTableCellContextRange(cmRef.current?.getView(), cellSnapshot, "")) {
+              toast.error(t("editor.cellChangedRetry"));
+            }
             return;
           }
           const sel = cmRef.current?.getSelection() ?? cmSelectionRef.current;
@@ -1930,6 +1944,8 @@ export function MarkdownEditor({
             toast.error(t("editor.copyFailed"));
             return;
           }
+          // Abort deletion if the document changed while awaiting clipboard write.
+          if ((cmRef.current?.getValue() ?? sourceMarkdownRef.current) !== text) return;
           cmRef.current?.replaceRange(sel.from, sel.to, "");
         },
       },
@@ -1976,7 +1992,11 @@ export function MarkdownEditor({
           }
           if (!result.text) return;
           if (cellSnapshot) {
-            replaceTableCellContextRange(cmRef.current?.getView(), cellSnapshot, result.text);
+            if (
+              !replaceTableCellContextRange(cmRef.current?.getView(), cellSnapshot, result.text)
+            ) {
+              toast.error(t("editor.cellChangedRetry"));
+            }
             return;
           }
           const sel = cmRef.current?.getSelection() ?? cmSelectionRef.current;

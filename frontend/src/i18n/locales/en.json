@@ -746,7 +746,8 @@
       "toggleWrap": "Word wrap",
       "copy": "Copy code",
       "copied": "Copied"
-    }
+    },
+    "cellChangedRetry": "Cell content changed. Please try again."
   },
   "worldInfo": {
     "title": "World Book",

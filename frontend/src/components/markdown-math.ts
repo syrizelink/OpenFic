@@ -293,8 +293,9 @@ function isInlineWhitespace(code: number): boolean {
 
 export function findInlineMathSpansOnLine(lineText: string, lineFrom = 0): InlineMathSpan[] {
   if (!lineText || !lineText.includes("$")) return [];
-  const spans: InlineMathSpan[] = [];
   const len = lineText.length;
+  const candidates: Array<{ pos: number; canOpen: boolean; canClose: boolean }> = [];
+  let lastCanCloseIdx = -1;
   let cursor = 0;
 
   while (cursor < len) {
@@ -316,7 +317,7 @@ export function findInlineMathSpansOnLine(lineText: string, lineFrom = 0): Inlin
       continue;
     }
 
-    // Opening `$`: unescaped, single `$` (never inside `$$` or longer runs), not followed by whitespace.
+    // Collect unescaped single `$` positions (skipping `$$` or longer runs).
     if (ch === 36 /* $ */ && !isEscaped(lineText, cursor)) {
       let runEnd = cursor + 1;
       while (runEnd < len && lineText.charCodeAt(runEnd) === 36) runEnd += 1;
@@ -324,45 +325,44 @@ export function findInlineMathSpansOnLine(lineText: string, lineFrom = 0): Inlin
         cursor = runEnd;
         continue;
       }
-      if (cursor + 1 < len && !isInlineWhitespace(lineText.charCodeAt(cursor + 1))) {
-        let close = cursor + 1;
-        let foundClose = -1;
-        while (close < len) {
-          if (lineText.charCodeAt(close) === 36 && !isEscaped(lineText, close)) {
-            let closeRunEnd = close + 1;
-            while (closeRunEnd < len && lineText.charCodeAt(closeRunEnd) === 36) closeRunEnd += 1;
-            if (closeRunEnd - close > 1) {
-              close = closeRunEnd;
-              continue;
-            }
-            const prevChar = lineText.charCodeAt(close - 1);
-            const nextChar = close + 1 < len ? lineText.charCodeAt(close + 1) : -1;
-            const validClose =
-              !isInlineWhitespace(prevChar) && (nextChar === -1 || !isAsciiDigit(nextChar));
-            if (validClose) {
-              foundClose = close;
-              break;
-            }
-          }
-          close += 1;
-        }
-
-        if (foundClose > cursor + 1) {
-          const latex = lineText.slice(cursor + 1, foundClose);
-          if (latex.trim().length > 0) {
-            spans.push({
-              from: lineFrom + cursor,
-              to: lineFrom + foundClose + 1,
-              latex,
-            });
-            cursor = foundClose + 1;
-            continue;
-          }
-        }
-      }
+      const canOpen = cursor + 1 < len && !isInlineWhitespace(lineText.charCodeAt(cursor + 1));
+      const nextChar = cursor + 1 < len ? lineText.charCodeAt(cursor + 1) : -1;
+      const canClose =
+        cursor > 0 &&
+        !isInlineWhitespace(lineText.charCodeAt(cursor - 1)) &&
+        (nextChar === -1 || !isAsciiDigit(nextChar));
+      if (canClose) lastCanCloseIdx = candidates.length;
+      candidates.push({ pos: cursor, canOpen, canClose });
     }
 
     cursor += 1;
+  }
+
+  if (lastCanCloseIdx <= 0) return [];
+
+  const spans: InlineMathSpan[] = [];
+  let closeIdx = 0;
+  for (let openIdx = 0; openIdx < lastCanCloseIdx; openIdx += 1) {
+    const opener = candidates[openIdx];
+    if (!opener.canOpen) continue;
+    if (closeIdx <= openIdx) closeIdx = openIdx + 1;
+    while (closeIdx <= lastCanCloseIdx && !candidates[closeIdx].canClose) {
+      closeIdx += 1;
+    }
+    if (closeIdx > lastCanCloseIdx) break;
+    const closer = candidates[closeIdx];
+    if (closer.pos > opener.pos + 1) {
+      const latex = lineText.slice(opener.pos + 1, closer.pos);
+      if (latex.trim().length > 0) {
+        spans.push({
+          from: lineFrom + opener.pos,
+          to: lineFrom + closer.pos + 1,
+          latex,
+        });
+        openIdx = closeIdx;
+        closeIdx += 1;
+      }
+    }
   }
 
   return spans;

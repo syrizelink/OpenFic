@@ -246,6 +246,8 @@ function findEnclosingStarWrap(
           });
           opener.remaining -= 2;
           run.remaining -= 2;
+          // Discard any skipped/unmatched openers strictly inside the matched pair.
+          stack.length = opener.remaining === 0 ? sIdx : sIdx + 1;
           if (opener.remaining === 0) sIdx -= 1;
         } else if (run.remaining >= 1 && opener.remaining >= 1) {
           const closeStart = run.start + (run.len - run.remaining);
@@ -259,6 +261,8 @@ function findEnclosingStarWrap(
           });
           opener.remaining -= 1;
           run.remaining -= 1;
+          // Discard any skipped/unmatched openers strictly inside the matched pair.
+          stack.length = opener.remaining === 0 ? sIdx : sIdx + 1;
           if (opener.remaining === 0) sIdx -= 1;
         } else {
           sIdx -= 1;
@@ -931,7 +935,7 @@ function findFootnoteDefEndOutsideCode(text: string, label: string): number | nu
   let fence: { char: "`" | "~"; len: number } | null = null;
 
   for (const line of lines) {
-    const trimmedMatch = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+    const trimmedMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
       if (
         trimmedMatch &&
@@ -945,9 +949,14 @@ function findFootnoteDefEndOutsideCode(text: string, label: string): number | nu
       continue;
     }
     if (trimmedMatch) {
-      fence = { char: trimmedMatch[1][0] as "`" | "~", len: trimmedMatch[1].length };
-      offset += line.length + 1;
-      continue;
+      const markerChar = trimmedMatch[1][0] as "`" | "~";
+      const info = trimmedMatch[2];
+      // Per CommonMark, backtick info strings cannot contain backticks.
+      if (markerChar !== "`" || !info.includes("`")) {
+        fence = { char: markerChar, len: trimmedMatch[1].length };
+        offset += line.length + 1;
+        continue;
+      }
     }
     if (defRegex.test(line)) {
       return offset + line.length;

@@ -13,6 +13,12 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 
+import {
+  computeTextEdits,
+  textEditsToDelta,
+  transformEditsThroughDelta,
+  type TextEdit,
+} from "../markdown-collaboration-sync";
 import { findInlineMathSpansOnLine, renderLatexIntoElement } from "../markdown-math";
 import {
   toggleSourceInlineWrap,
@@ -516,6 +522,17 @@ export function syncActiveTableReadOnly(view: EditorView): void {
   ctrl.handleReadOnlyChange();
 }
 
+function applyTextEditsToString(base: string, edits: ReadonlyArray<TextEdit>): string {
+  let result = base;
+  for (let i = edits.length - 1; i >= 0; i -= 1) {
+    const edit = edits[i]!;
+    const start = Math.max(0, Math.min(edit.start, result.length));
+    const end = Math.max(start, Math.min(start + edit.deleteCount, result.length));
+    result = result.slice(0, start) + edit.insert + result.slice(end);
+  }
+  return result;
+}
+
 export interface TableCellContextSnapshot {
   tableFrom: number;
   row: number;
@@ -523,6 +540,7 @@ export interface TableCellContextSnapshot {
   selFrom: number;
   selTo: number;
   selectedText: string;
+  cellDoc: string;
 }
 
 export function captureActiveTableCellContext(
@@ -541,6 +559,7 @@ export function captureActiveTableCellContext(
     selFrom: from,
     selTo: to,
     selectedText: ctrl.activeCellView.state.sliceDoc(from, to),
+    cellDoc: ctrl.activeCellView.state.doc.toString(),
   };
 }
 
@@ -558,6 +577,10 @@ export function replaceTableCellContextRange(
     ctrl.activeCell?.col === snapshot.col
   ) {
     const cv = ctrl.activeCellView;
+    // Refuse replacing via stale offsets if the cell changed while the menu/clipboard was open.
+    if (cv.state.doc.toString() !== snapshot.cellDoc) {
+      return false;
+    }
     const len = cv.state.doc.length;
     const from = Math.max(0, Math.min(snapshot.selFrom, len));
     const to = Math.max(from, Math.min(snapshot.selTo, len));
@@ -579,6 +602,9 @@ export function replaceTableCellContextRange(
   if (!fallbackCtrl || !parsed) return false;
   const cellText = parsed.allRows[snapshot.row]?.[snapshot.col]?.text ?? "";
   const cellDoc = cellMarkdownToEditorDoc(cellText);
+  if (cellDoc !== snapshot.cellDoc) {
+    return false;
+  }
   const from = Math.max(0, Math.min(snapshot.selFrom, cellDoc.length));
   const to = Math.max(from, Math.min(snapshot.selTo, cellDoc.length));
   const nextDoc = cellDoc.slice(0, from) + insert + cellDoc.slice(to);
@@ -620,6 +646,7 @@ class TableController {
   activeCell: ActiveCellCoord | null = null;
   activeCellView: EditorView | null = null;
   isComposing = false;
+  composingBaseDoc: string | null = null;
   suppressCellCommit = false;
   pendingFocus: ActiveCellCoord | null = null;
 
@@ -925,12 +952,47 @@ class TableController {
     cellEl.replaceChildren(mount);
 
     let cellViewRef: EditorView | null = null;
-    const commit = () => {
+    const commit = (mergeWithRemote = false) => {
       if (this.suppressCellCommit || this.view.state.readOnly || !this.activeCell || !cellViewRef) {
         return;
       }
       const { row: activeRow, col: activeCol } = this.activeCell;
-      const cellMd = editorDocToCellMarkdown(cellViewRef.state.doc.toString());
+      let cellDoc = cellViewRef.state.doc.toString();
+      const acceptedText = this.parsed?.allRows[activeRow]?.[activeCol]?.text ?? "";
+      const latestRemoteDoc = cellMarkdownToEditorDoc(acceptedText);
+
+      // Preserve intervening remote cell edits when finishing IME composition.
+      if (mergeWithRemote && this.composingBaseDoc !== null) {
+        const baseDoc = this.composingBaseDoc;
+        this.composingBaseDoc = null;
+        if (latestRemoteDoc !== baseDoc) {
+          const remoteDelta = textEditsToDelta(
+            computeTextEdits(baseDoc, latestRemoteDoc),
+            baseDoc.length,
+          );
+          const localEdits = computeTextEdits(baseDoc, cellDoc);
+          const transformed = transformEditsThroughDelta(localEdits, remoteDelta);
+          const mergedDoc = applyTextEditsToString(latestRemoteDoc, transformed);
+          if (mergedDoc !== cellDoc) {
+            const sel = cellViewRef.state.selection.main;
+            this.suppressCellCommit = true;
+            try {
+              cellViewRef.dispatch({
+                changes: { from: 0, to: cellDoc.length, insert: mergedDoc },
+                selection: {
+                  anchor: Math.min(sel.anchor, mergedDoc.length),
+                  head: Math.min(sel.head, mergedDoc.length),
+                },
+              });
+            } finally {
+              this.suppressCellCommit = false;
+            }
+            cellDoc = mergedDoc;
+          }
+        }
+      }
+
+      const cellMd = editorDocToCellMarkdown(cellDoc);
       const replacement = buildCellReplacement(this.raw, this.from, activeRow, activeCol, cellMd);
       if (!replacement) return;
       const currentSlice = this.view.state.sliceDoc(replacement.from, replacement.to);
@@ -951,8 +1013,9 @@ class TableController {
       // Roll back the cell editor when the outer transaction is rejected (e.g. content limit / readOnly).
       if (this.view.state.doc === prevDoc) {
         pendingRestore = null;
-        const acceptedText = this.parsed?.allRows[activeRow]?.[activeCol]?.text ?? "";
-        const desiredDoc = cellMarkdownToEditorDoc(acceptedText);
+        const desiredDoc = cellMarkdownToEditorDoc(
+          this.parsed?.allRows[activeRow]?.[activeCol]?.text ?? "",
+        );
         const currentCellDoc = cellViewRef.state.doc.toString();
         if (currentCellDoc !== desiredDoc) {
           this.suppressCellCommit = true;
@@ -1170,16 +1233,35 @@ class TableController {
           EditorView.domEventHandlers({
             compositionstart: () => {
               this.isComposing = true;
+              this.composingBaseDoc = cellView.state.doc.toString();
               return false;
             },
             compositionend: () => {
-              this.isComposing = false;
-              commit();
+              const finishComposition = () => {
+                if (this.activeCellView !== cellView) return;
+                this.isComposing = false;
+                commit(true);
+              };
+              const isAndroidChrome =
+                typeof navigator !== "undefined" &&
+                /Android/i.test(navigator.userAgent) &&
+                /Chrome/i.test(navigator.userAgent);
+              if (isAndroidChrome) {
+                window.requestAnimationFrame(() => {
+                  window.requestAnimationFrame(finishComposition);
+                });
+              } else {
+                void Promise.resolve().then(() => {
+                  void Promise.resolve().then(finishComposition);
+                });
+              }
               return false;
             },
             blur: () => {
               if (this.activeCellView !== cellView) return false;
-              commit();
+              const hadComposition = this.composingBaseDoc !== null;
+              this.isComposing = false;
+              commit(hadComposition);
               this.deactivateActiveCell();
               return false;
             },
@@ -1218,6 +1300,8 @@ class TableController {
     if (!this.activeCell) return;
     const { row, col } = this.activeCell;
     const cellEl = this.rowElements[row]?.[col];
+    this.isComposing = false;
+    this.composingBaseDoc = null;
     this.destroyActiveCellView();
     this.activeCell = null;
     if (cellEl && this.parsed) {

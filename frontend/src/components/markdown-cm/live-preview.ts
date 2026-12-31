@@ -184,6 +184,7 @@ function computeLivePreviewStructure(state: EditorState): LivePreviewStructure {
   const tables: Array<{ from: number; to: number; raw: string }> = [];
   const fencedCodes: ParsedFencedCodeBlock[] = [];
   const codeLines = new Set<number>();
+  const indentedCodeLines = new Set<number>();
   const gutterMarkersByLine = new Map<number, { from: number; marker: GutterMarker }>();
 
   syntaxTree(state).iterate({
@@ -192,6 +193,15 @@ function computeLivePreviewStructure(state: EditorState): LivePreviewStructure {
         const raw = doc.sliceString(node.from, node.to);
         if (isValidMarkdownTable(raw)) {
           tables.push({ from: node.from, to: node.to, raw });
+        }
+        return false;
+      }
+
+      if (node.name === "CodeBlock") {
+        const startLine = doc.lineAt(node.from).number;
+        const endLine = doc.lineAt(node.to).number;
+        for (let ln = startLine; ln <= endLine; ln += 1) {
+          indentedCodeLines.add(ln);
         }
         return false;
       }
@@ -257,7 +267,9 @@ function computeLivePreviewStructure(state: EditorState): LivePreviewStructure {
     },
   });
 
-  const mathBlocks = findBlockMathSpansInDoc(doc, codeLines);
+  const mathExcludedLines =
+    indentedCodeLines.size > 0 ? new Set([...codeLines, ...indentedCodeLines]) : codeLines;
+  const mathBlocks = findBlockMathSpansInDoc(doc, mathExcludedLines);
   const mathBlockLines = new Set<number>();
   for (const block of mathBlocks) {
     for (let ln = block.startLine; ln <= block.endLine; ln += 1) {
@@ -302,7 +314,7 @@ function computeLivePreviewStructure(state: EditorState): LivePreviewStructure {
   const fnRefCounts = new Map<string, number>();
   let excludedRangeIdx = 0;
   for (let ln = 1; ln <= doc.lines; ln += 1) {
-    if (codeLines.has(ln) || mathBlockLines.has(ln)) continue;
+    if (codeLines.has(ln) || indentedCodeLines.has(ln) || mathBlockLines.has(ln)) continue;
     const line = doc.line(ln);
     if (!line.text.includes("[^")) continue;
     const fnRefRegex = /\[\^([^\]\s]+)\](?!:)/g;

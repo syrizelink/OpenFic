@@ -101,3 +101,76 @@ export function findAnchorHeadingElement(
 
   return null;
 }
+
+function stripBasicInlineMarkdown(text: string): string {
+  return text
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/(\*\*|__|~~|\*|_)/g, "")
+    .trim();
+}
+
+export function findAnchorHeadingOffsetInMarkdown(source: string, target: string): number | null {
+  const normalizedTarget = target.trim();
+  if (!normalizedTarget || !source) return null;
+
+  const lowerTarget = normalizedTarget.toLowerCase();
+  const slugTarget = slugifyHeadingText(normalizedTarget);
+  const lines = source.split("\n");
+  let offset = 0;
+  let fence: { char: "`" | "~"; len: number } | null = null;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    const lineOffset = offset;
+    offset += line.length + 1;
+
+    const fenceMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (
+        fenceMatch &&
+        fenceMatch[1][0] === fence.char &&
+        fenceMatch[1].length >= fence.len &&
+        /^\s*$/.test(fenceMatch[2])
+      ) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fenceMatch) {
+      const markerChar = fenceMatch[1][0] as "`" | "~";
+      const info = fenceMatch[2];
+      if (markerChar !== "`" || !info.includes("`")) {
+        fence = { char: markerChar, len: fenceMatch[1].length };
+        continue;
+      }
+    }
+
+    let headingText: string | null = null;
+    const atxMatch = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
+    if (atxMatch) {
+      headingText = atxMatch[1].trim();
+    } else if (i + 1 < lines.length && line.trim().length > 0) {
+      const nextLine = lines[i + 1] ?? "";
+      if (/^ {0,3}(?:=+|-+)[ \t]*$/.test(nextLine)) {
+        headingText = line.trim();
+      }
+    }
+
+    if (!headingText) continue;
+    const plain = stripBasicInlineMarkdown(headingText);
+    if (
+      headingText.toLowerCase() === lowerTarget ||
+      plain.toLowerCase() === lowerTarget ||
+      (slugTarget &&
+        (slugifyHeadingText(headingText) === slugTarget ||
+          slugifyHeadingText(plain) === slugTarget))
+    ) {
+      return lineOffset;
+    }
+  }
+
+  return null;
+}

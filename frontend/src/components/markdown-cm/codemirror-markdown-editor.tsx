@@ -52,6 +52,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -354,6 +355,9 @@ export const CodeMirrorMarkdownEditor = memo(
       } | null>(null);
       const isSelectOpenRef = useRef(false);
       const copyTimerRef = useRef<number | null>(null);
+      const pendingScrollRafRef = useRef<number | null>(null);
+      const isComposingPendingEndRef = useRef(false);
+      const compositionFlushRafRef = useRef<number | null>(null);
       const [hoveredCodeBlock, setHoveredCodeBlock] = useState<HoveredCodeBlockState | null>(null);
       const [activeTableToolbar, setActiveTableToolbar] = useState<ActiveTableToolbarState | null>(
         null,
@@ -458,7 +462,7 @@ export const CodeMirrorMarkdownEditor = memo(
                   );
                   if (!isRemote) {
                     callbacksRef.current.onChange?.({
-                      isComposing: update.view.composing,
+                      isComposing: update.view.composing || isComposingPendingEndRef.current,
                       charCount: update.state.doc.length,
                       lineCount: update.state.doc.lines,
                     });
@@ -474,7 +478,31 @@ export const CodeMirrorMarkdownEditor = memo(
                   return false;
                 },
                 compositionend(_event, editorView) {
-                  callbacksRef.current.onCompositionEnd?.(editorView.state.doc.toString());
+                  isComposingPendingEndRef.current = true;
+                  const runFlush = () => {
+                    compositionFlushRafRef.current = null;
+                    isComposingPendingEndRef.current = false;
+                    if (viewRef.current !== editorView) return;
+                    callbacksRef.current.onCompositionEnd?.(editorView.state.doc.toString());
+                  };
+                  // Desktop CM6 flushes pending composition records in microtask 1;
+                  // Android Chrome defers via requestAnimationFrame (`flushSoon`).
+                  const isAndroidChrome =
+                    typeof navigator !== "undefined" &&
+                    /Android/i.test(navigator.userAgent) &&
+                    /Chrome/i.test(navigator.userAgent);
+                  if (isAndroidChrome) {
+                    if (compositionFlushRafRef.current !== null) {
+                      window.cancelAnimationFrame(compositionFlushRafRef.current);
+                    }
+                    compositionFlushRafRef.current = window.requestAnimationFrame(() => {
+                      compositionFlushRafRef.current = window.requestAnimationFrame(runFlush);
+                    });
+                  } else {
+                    void Promise.resolve().then(() => {
+                      void Promise.resolve().then(runFlush);
+                    });
+                  }
                   return false;
                 },
                 click(event) {
@@ -529,11 +557,28 @@ export const CodeMirrorMarkdownEditor = memo(
             window.clearTimeout(copyTimerRef.current);
             copyTimerRef.current = null;
           }
-          // Flush latest buffer before destroying the view and after React clears the imperative ref.
-          callbacksRef.current.onBeforeUnmount?.(view.state.doc.toString());
+          if (pendingScrollRafRef.current !== null) {
+            window.cancelAnimationFrame(pendingScrollRafRef.current);
+            pendingScrollRafRef.current = null;
+          }
+          if (compositionFlushRafRef.current !== null) {
+            window.cancelAnimationFrame(compositionFlushRafRef.current);
+            compositionFlushRafRef.current = null;
+          }
+          isComposingPendingEndRef.current = false;
           view.destroy();
           viewRef.current = null;
           compartmentsRef.current = null;
+        };
+      }, []);
+
+      // Flush latest buffer during layout cleanup, strictly before parent passive cleanups run.
+      useLayoutEffect(() => {
+        return () => {
+          const view = viewRef.current;
+          if (view) {
+            callbacksRef.current.onBeforeUnmount?.(view.state.doc.toString());
+          }
         };
       }, []);
 
@@ -720,6 +765,10 @@ export const CodeMirrorMarkdownEditor = memo(
           scrollToLine: (line, scrollContainer) => {
             const view = viewRef.current;
             if (!view || !scrollContainer || scrollContainer.clientHeight <= 0) return false;
+            if (pendingScrollRafRef.current !== null) {
+              window.cancelAnimationFrame(pendingScrollRafRef.current);
+              pendingScrollRafRef.current = null;
+            }
             const lineNum = Math.max(1, Math.min(line, view.state.doc.lines));
             const targetLine = view.state.doc.line(lineNum);
             const containerRect = scrollContainer.getBoundingClientRect();
@@ -757,7 +806,12 @@ export const CodeMirrorMarkdownEditor = memo(
           scrollToOffset: (offset, scrollContainer) => {
             const view = viewRef.current;
             if (!view || !scrollContainer || scrollContainer.clientHeight <= 0) return false;
-            const clamped = Math.max(0, Math.min(offset, view.state.doc.length));
+            if (pendingScrollRafRef.current !== null) {
+              window.cancelAnimationFrame(pendingScrollRafRef.current);
+              pendingScrollRafRef.current = null;
+            }
+            const startDoc = view.state.doc;
+            const clamped = Math.max(0, Math.min(offset, startDoc.length));
             const containerRect = scrollContainer.getBoundingClientRect();
             const maxScrollTop = Math.max(
               0,
@@ -788,8 +842,12 @@ export const CodeMirrorMarkdownEditor = memo(
             );
             scrollContainer.scrollTop = Math.min(targetTop, maxScrollTop);
             view.requestMeasure();
-            window.requestAnimationFrame(() => {
-              const refined = view.coordsAtPos(clamped);
+            pendingScrollRafRef.current = window.requestAnimationFrame(() => {
+              pendingScrollRafRef.current = null;
+              if (viewRef.current !== view || !scrollContainer.isConnected) return;
+              if (view.state.doc !== startDoc) return;
+              const safePos = Math.max(0, Math.min(clamped, view.state.doc.length));
+              const refined = view.coordsAtPos(safePos);
               if (!refined) return;
               const nextRect = scrollContainer.getBoundingClientRect();
               const nextTopInScroll = refined.top - nextRect.top + scrollContainer.scrollTop;

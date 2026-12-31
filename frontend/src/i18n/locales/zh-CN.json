@@ -744,7 +744,8 @@
       "toggleWrap": "自动换行",
       "copy": "复制代码",
       "copied": "已复制"
-    }
+    },
+    "cellChangedRetry": "单元格内容已变更，请重新操作"
   },
   "worldInfo": {
     "title": "世界书",

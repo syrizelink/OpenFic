@@ -399,7 +399,10 @@ export const liveCodeBlockGuard = EditorState.transactionFilter.of((tr) => {
               : tr.state.doc.line(cb.firstBodyLine).from + cb.prefix.length
             : tr.state.doc.line(cb.firstBodyLine).from + cb.prefix.length;
         if (target !== head) {
-          return [tr, { selection: { anchor: target }, scrollIntoView: tr.scrollIntoView }];
+          return [
+            tr,
+            { selection: { anchor: target }, scrollIntoView: tr.scrollIntoView, sequential: true },
+          ];
         }
       } else if (head >= cb.closeLineFrom && head <= cb.closeLineTo) {
         const target =
@@ -409,7 +412,10 @@ export const liveCodeBlockGuard = EditorState.transactionFilter.of((tr) => {
               : tr.state.doc.line(cb.lastBodyLine).to
             : tr.state.doc.line(cb.lastBodyLine).to;
         if (target !== head) {
-          return [tr, { selection: { anchor: target }, scrollIntoView: tr.scrollIntoView }];
+          return [
+            tr,
+            { selection: { anchor: target }, scrollIntoView: tr.scrollIntoView, sequential: true },
+          ];
         }
       }
     }

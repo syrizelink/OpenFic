@@ -30,6 +30,14 @@ export function isValidMarkdownTable(raw: string): boolean {
   return lines[0].includes("|") && DELIMITER_LINE_RE.test(lines[1]);
 }
 
+function isEscapedAt(text: string, index: number): boolean {
+  let backslashes = 0;
+  for (let i = index - 1; i >= 0 && text[i] === "\\"; i -= 1) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 1;
+}
+
 function splitTableLine(
   lineText: string,
   lineOffset: number,
@@ -42,14 +50,15 @@ function splitTableLine(
 
   const hasLeadingPipe = start < end && lineText[start] === "|";
   if (hasLeadingPipe) start += 1;
-  const hasTrailingPipe = end > start && lineText[end - 1] === "|" && lineText[end - 2] !== "\\";
+  const hasTrailingPipe =
+    end > start && lineText[end - 1] === "|" && !isEscapedAt(lineText, end - 1);
   if (hasTrailingPipe) end -= 1;
 
   const cells: ParsedTableCell[] = [];
   let cellStart = start;
   for (let i = start; i <= end; i += 1) {
     const isEnd = i === end;
-    const isUnescapedPipe = !isEnd && lineText[i] === "|" && lineText[i - 1] !== "\\";
+    const isUnescapedPipe = !isEnd && lineText[i] === "|" && !isEscapedAt(lineText, i);
     if (isEnd || isUnescapedPipe) {
       const slice = lineText.slice(cellStart, i);
       cells.push({
