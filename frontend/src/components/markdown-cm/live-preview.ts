@@ -175,6 +175,7 @@ interface LivePreviewStructure {
   codeLines: Set<number>;
   mathBlocks: BlockMathSpan[];
   mathBlockLines: Set<number>;
+  footnoteRefOccurrences: ReadonlyMap<number, number>;
   headingGutters: RangeSet<GutterMarker>;
 }
 
@@ -269,17 +270,26 @@ function computeLivePreviewStructure(state: EditorState): LivePreviewStructure {
   }
 
   // Re-evaluate heading/hr gutter top variants after codeLines & mathBlockLines are complete,
+  // collect inline/indented code ranges for stable document-wide footnote occurrence indexing,
   // and collapse single separator blank lines between blocks (Winc blank.rs).
   const headingLines: Array<{ ln: number; level: number }> = [];
   const hrLines: number[] = [];
+  const excludedFootnoteRanges: Array<{ from: number; to: number }> = [];
   syntaxTree(state).iterate({
     enter(node) {
+      if (node.name === "FencedCode" || node.name === "Table") {
+        return false;
+      }
+      if (node.name === "CodeBlock" || node.name === "InlineCode") {
+        excludedFootnoteRanges.push({ from: node.from, to: node.to });
+        return false;
+      }
       if (node.name.startsWith("ATXHeading")) {
         const level = Number.parseInt(node.name.slice("ATXHeading".length), 10);
         if (level >= 1 && level <= 6) {
           headingLines.push({ ln: doc.lineAt(node.from).number, level });
         }
-        return false;
+        return undefined;
       }
       if (node.name === "HorizontalRule") {
         hrLines.push(doc.lineAt(node.from).number);
@@ -288,6 +298,34 @@ function computeLivePreviewStructure(state: EditorState): LivePreviewStructure {
       return undefined;
     },
   });
+  const footnoteRefOccurrences = new Map<number, number>();
+  const fnRefCounts = new Map<string, number>();
+  let excludedRangeIdx = 0;
+  for (let ln = 1; ln <= doc.lines; ln += 1) {
+    if (codeLines.has(ln) || mathBlockLines.has(ln)) continue;
+    const line = doc.line(ln);
+    if (!line.text.includes("[^")) continue;
+    const fnRefRegex = /\[\^([^\]\s]+)\](?!:)/g;
+    let fMatch = fnRefRegex.exec(line.text);
+    while (fMatch !== null) {
+      const fFrom = line.from + fMatch.index;
+      while (
+        excludedRangeIdx < excludedFootnoteRanges.length &&
+        excludedFootnoteRanges[excludedRangeIdx].to <= fFrom
+      ) {
+        excludedRangeIdx += 1;
+      }
+      const ex = excludedFootnoteRanges[excludedRangeIdx];
+      const insideExcluded = ex !== undefined && fFrom >= ex.from && fFrom < ex.to;
+      if (!insideExcluded) {
+        const label = fMatch[1];
+        const occ = fnRefCounts.get(label) ?? 0;
+        footnoteRefOccurrences.set(fFrom, occ);
+        fnRefCounts.set(label, occ + 1);
+      }
+      fMatch = fnRefRegex.exec(line.text);
+    }
+  }
   for (const { ln, level } of headingLines) {
     const line = doc.line(ln);
     const topVariant = getHeadingTopVariant(doc, ln, codeLines, mathBlockLines);
@@ -334,6 +372,7 @@ function computeLivePreviewStructure(state: EditorState): LivePreviewStructure {
     codeLines,
     mathBlocks,
     mathBlockLines,
+    footnoteRefOccurrences,
     headingGutters: headingGutterBuilder.finish(),
   };
 }
@@ -786,7 +825,6 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
   const decos: Range<Decoration>[] = [];
   const handledTaskListMarks = new Set<number>();
   const inlineCodeRanges: Array<{ from: number; to: number }> = [];
-  const fnOccCounts = new Map<string, number>();
 
   const tree = syntaxTree(state);
   const unwrappedCodeBlocks = state.field(codeBlockWrapField, false);
@@ -1116,6 +1154,19 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
           return false;
         }
 
+        // Skip inline Markdown syntax decorations inside LaTeX math block lines so raw source stays intact.
+        if (
+          (name === "StrongEmphasis" ||
+            name === "Emphasis" ||
+            name === "Strikethrough" ||
+            name === "InlineCode" ||
+            name === "Link") &&
+          structure.mathBlockLines.has(doc.lineAt(from).number) &&
+          structure.mathBlockLines.has(doc.lineAt(to).number)
+        ) {
+          return false;
+        }
+
         // StrongEmphasis (**text** or __text__)
         if (name === "StrongEmphasis") {
           const touching = selectionTouchesRange(state, from, to);
@@ -1358,8 +1409,7 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
           const fTo = fFrom + fMatch[0].length;
           if (!isInsideInlineCode(fFrom)) {
             const label = fMatch[1];
-            const occ = fnOccCounts.get(label) ?? 0;
-            fnOccCounts.set(label, occ + 1);
+            const occ = structure.footnoteRefOccurrences.get(fFrom) ?? 0;
             const touching = selectionTouchesRange(state, fFrom, fTo);
             if (touching) {
               decos.push(syntaxMark.range(fFrom, fFrom + 2));

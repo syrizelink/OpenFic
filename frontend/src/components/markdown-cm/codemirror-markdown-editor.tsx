@@ -63,6 +63,7 @@ import { writeClipboardText } from "@/lib/clipboard";
 import type { SourceTextEditResult } from "../markdown-source-commands";
 import type { SearchMatchRange } from "../search-and-replace";
 import { LabeledSelect, type SelectOption } from "../select";
+import { toast } from "../toast";
 import {
   CODE_BLOCK_LANGUAGES,
   PLAIN_TEXT_LANG_VALUE,
@@ -78,7 +79,11 @@ import { createLivePreviewExtension } from "./live-preview";
 import { createSourceMathHighlightExtension } from "./mathblock-widget";
 import { searchHighlightField, setSearchHighlightEffect } from "./search-extension";
 import { createSmartMarkdownKeymap, type SmartMarkdownCallbacks } from "./smart-editing";
-import { subscribeActiveTableToolbar, type ActiveTableToolbarState } from "./table-widget";
+import {
+  subscribeActiveTableToolbar,
+  syncActiveTableReadOnly,
+  type ActiveTableToolbarState,
+} from "./table-widget";
 import {
   baseEditorTheme,
   livePreviewTheme,
@@ -137,6 +142,7 @@ export interface CodeMirrorMarkdownEditorProps {
   onChange?: (info: CodeMirrorChangeInfo) => void;
   onSelectionChange?: (snapshot: CodeMirrorSelectionSnapshot) => void;
   onBlur?: () => void;
+  onBeforeUnmount?: (value: string) => void;
   onCompositionEnd?: (value: string) => void;
   onModifierLinkClick?: (href: string, event: MouseEvent) => void;
   onModifierFootnoteClick?: (label: string, event: MouseEvent) => void;
@@ -281,6 +287,9 @@ function TableToolbarButton({
         onMouseDown={(event) => {
           event.preventDefault();
           event.stopPropagation();
+        }}
+        onClick={(event) => {
+          event.stopPropagation();
           if (disabled) return;
           onAction();
         }}
@@ -326,6 +335,7 @@ export const CodeMirrorMarkdownEditor = memo(
         onChange,
         onSelectionChange,
         onBlur,
+        onBeforeUnmount,
         onCompositionEnd,
         onModifierLinkClick,
         onModifierFootnoteClick,
@@ -363,6 +373,7 @@ export const CodeMirrorMarkdownEditor = memo(
         onChange,
         onSelectionChange,
         onBlur,
+        onBeforeUnmount,
         onCompositionEnd,
         onModifierLinkClick,
         onModifierFootnoteClick,
@@ -373,6 +384,7 @@ export const CodeMirrorMarkdownEditor = memo(
         onChange,
         onSelectionChange,
         onBlur,
+        onBeforeUnmount,
         onCompositionEnd,
         onModifierLinkClick,
         onModifierFootnoteClick,
@@ -517,6 +529,8 @@ export const CodeMirrorMarkdownEditor = memo(
             window.clearTimeout(copyTimerRef.current);
             copyTimerRef.current = null;
           }
+          // Flush latest buffer before destroying the view and after React clears the imperative ref.
+          callbacksRef.current.onBeforeUnmount?.(view.state.doc.toString());
           view.destroy();
           viewRef.current = null;
           compartmentsRef.current = null;
@@ -565,6 +579,7 @@ export const CodeMirrorMarkdownEditor = memo(
             EditorState.readOnly.of(readOnly),
           ]),
         });
+        syncActiveTableReadOnly(view);
       }, [readOnly]);
 
       useEffect(() => {
@@ -707,42 +722,87 @@ export const CodeMirrorMarkdownEditor = memo(
             if (!view || !scrollContainer || scrollContainer.clientHeight <= 0) return false;
             const lineNum = Math.max(1, Math.min(line, view.state.doc.lines));
             const targetLine = view.state.doc.line(lineNum);
-            const coords = view.coordsAtPos(targetLine.from);
-            if (!coords) return false;
             const containerRect = scrollContainer.getBoundingClientRect();
-            const topInScroll = coords.top - containerRect.top + scrollContainer.scrollTop;
-            const lineHeight = Math.max(1, coords.bottom - coords.top);
-            const targetTop = Math.max(
-              0,
-              topInScroll - (scrollContainer.clientHeight - lineHeight) / 2,
-            );
+            const coords = view.coordsAtPos(targetLine.from);
             const maxScrollTop = Math.max(
               0,
               scrollContainer.scrollHeight - scrollContainer.clientHeight,
             );
+            if (coords) {
+              const topInScroll = coords.top - containerRect.top + scrollContainer.scrollTop;
+              const lineHeight = Math.max(1, coords.bottom - coords.top);
+              const targetTop = Math.max(
+                0,
+                topInScroll - (scrollContainer.clientHeight - lineHeight) / 2,
+              );
+              scrollContainer.scrollTop = Math.min(targetTop, maxScrollTop);
+              return true;
+            }
+            // Fallback to HeightMap coordinates when target is outside the rendered viewport.
+            const block = view.lineBlockAt(targetLine.from);
+            const topInScroll =
+              block.top + view.documentTop - containerRect.top + scrollContainer.scrollTop;
+            const lineHeight = Math.max(1, block.height);
+            const targetTop = Math.max(
+              0,
+              topInScroll - (scrollContainer.clientHeight - lineHeight) / 2,
+            );
             scrollContainer.scrollTop = Math.min(targetTop, maxScrollTop);
-            return true;
+            const inViewport =
+              targetLine.from >= view.viewport.from && targetLine.from <= view.viewport.to;
+            if (inViewport) return true;
+            view.requestMeasure();
+            return false;
           },
           scrollToOffset: (offset, scrollContainer) => {
             const view = viewRef.current;
             if (!view || !scrollContainer || scrollContainer.clientHeight <= 0) return false;
             const clamped = Math.max(0, Math.min(offset, view.state.doc.length));
-            const coords = view.coordsAtPos(clamped);
-            if (!coords) return false;
             const containerRect = scrollContainer.getBoundingClientRect();
-            const topInScroll = coords.top - containerRect.top + scrollContainer.scrollTop;
-            const lineHeight = Math.max(1, coords.bottom - coords.top);
-            const targetTop = Math.max(
-              0,
-              topInScroll - (scrollContainer.clientHeight - lineHeight) / 2,
-            );
             const maxScrollTop = Math.max(
               0,
               scrollContainer.scrollHeight - scrollContainer.clientHeight,
             );
-            scrollContainer.scrollTo({
-              top: Math.min(targetTop, maxScrollTop),
-              behavior: "smooth",
+            const coords = view.coordsAtPos(clamped);
+            if (coords) {
+              const topInScroll = coords.top - containerRect.top + scrollContainer.scrollTop;
+              const lineHeight = Math.max(1, coords.bottom - coords.top);
+              const targetTop = Math.max(
+                0,
+                topInScroll - (scrollContainer.clientHeight - lineHeight) / 2,
+              );
+              scrollContainer.scrollTo({
+                top: Math.min(targetTop, maxScrollTop),
+                behavior: "smooth",
+              });
+              return true;
+            }
+            // Jump via HeightMap so CM6 renders the distant match, then refine with exact coordinates.
+            const block = view.lineBlockAt(clamped);
+            const topInScroll =
+              block.top + view.documentTop - containerRect.top + scrollContainer.scrollTop;
+            const lineHeight = Math.max(1, block.height);
+            const targetTop = Math.max(
+              0,
+              topInScroll - (scrollContainer.clientHeight - lineHeight) / 2,
+            );
+            scrollContainer.scrollTop = Math.min(targetTop, maxScrollTop);
+            view.requestMeasure();
+            window.requestAnimationFrame(() => {
+              const refined = view.coordsAtPos(clamped);
+              if (!refined) return;
+              const nextRect = scrollContainer.getBoundingClientRect();
+              const nextTopInScroll = refined.top - nextRect.top + scrollContainer.scrollTop;
+              const nextLineHeight = Math.max(1, refined.bottom - refined.top);
+              const nextTargetTop = Math.max(
+                0,
+                nextTopInScroll - (scrollContainer.clientHeight - nextLineHeight) / 2,
+              );
+              const nextMaxScrollTop = Math.max(
+                0,
+                scrollContainer.scrollHeight - scrollContainer.clientHeight,
+              );
+              scrollContainer.scrollTop = Math.min(nextTargetTop, nextMaxScrollTop);
             });
             return true;
           },
@@ -898,14 +958,19 @@ export const CodeMirrorMarkdownEditor = memo(
                 .join("\n")
             : rawBody;
         }
-        void writeClipboardText(bodyText);
-        setCopiedBlockFrom(cb.openLineFrom);
-        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = window.setTimeout(() => {
-          copyTimerRef.current = null;
-          setCopiedBlockFrom(null);
-        }, 1500);
-      }, [hoveredCodeBlock]);
+        void writeClipboardText(bodyText).then((copied) => {
+          if (!copied) {
+            toast.error(t("editor.copyFailed"));
+            return;
+          }
+          setCopiedBlockFrom(cb.openLineFrom);
+          if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = window.setTimeout(() => {
+            copyTimerRef.current = null;
+            setCopiedBlockFrom(null);
+          }, 1500);
+        });
+      }, [hoveredCodeBlock, t]);
 
       const rootClassName = [
         "cm-markdown-editor",

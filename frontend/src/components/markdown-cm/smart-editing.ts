@@ -1071,7 +1071,14 @@ export function createSmartMarkdownKeymap(callbacks: SmartMarkdownCallbacks = {}
       if (selectedText.includes("\n")) return false;
 
       event.preventDefault();
-      const inserted = `[${selectedText}](${pasted})`;
+      const escapedUrl = pasted.replace(/[()]/g, (ch, idx: number) => {
+        let backslashes = 0;
+        for (let i = idx - 1; i >= 0 && pasted.charCodeAt(i) === 92; i -= 1) {
+          backslashes += 1;
+        }
+        return backslashes % 2 === 1 ? ch : `\\${ch}`;
+      });
+      const inserted = `[${selectedText}](${escapedUrl})`;
       view.dispatch({
         changes: { from: sel.from, to: sel.to, insert: inserted },
         selection: { anchor: sel.from + 1, head: sel.from + 1 + selectedText.length },

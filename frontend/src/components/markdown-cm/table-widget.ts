@@ -510,6 +510,103 @@ export function subscribeActiveTableToolbar(
   };
 }
 
+export function syncActiveTableReadOnly(view: EditorView): void {
+  const ctrl = activeTableControllers.get(view);
+  if (!ctrl) return;
+  ctrl.handleReadOnlyChange();
+}
+
+export interface TableCellContextSnapshot {
+  tableFrom: number;
+  row: number;
+  col: number;
+  selFrom: number;
+  selTo: number;
+  selectedText: string;
+}
+
+export function captureActiveTableCellContext(
+  view: EditorView | null | undefined,
+  target?: EventTarget | null,
+): TableCellContextSnapshot | null {
+  if (!view) return null;
+  const ctrl = activeTableControllers.get(view);
+  if (!ctrl?.activeCell || !ctrl.activeCellView) return null;
+  if (target instanceof Node && !ctrl.wrap.contains(target)) return null;
+  const { from, to } = ctrl.activeCellView.state.selection.main;
+  return {
+    tableFrom: ctrl.from,
+    row: ctrl.activeCell.row,
+    col: ctrl.activeCell.col,
+    selFrom: from,
+    selTo: to,
+    selectedText: ctrl.activeCellView.state.sliceDoc(from, to),
+  };
+}
+
+export function replaceTableCellContextRange(
+  view: EditorView | null | undefined,
+  snapshot: TableCellContextSnapshot,
+  insert: string,
+): boolean {
+  if (!view || view.state.readOnly) return false;
+  const ctrl = activeTableControllers.get(view);
+  if (
+    ctrl?.activeCellView &&
+    ctrl.from === snapshot.tableFrom &&
+    ctrl.activeCell?.row === snapshot.row &&
+    ctrl.activeCell?.col === snapshot.col
+  ) {
+    const cv = ctrl.activeCellView;
+    const len = cv.state.doc.length;
+    const from = Math.max(0, Math.min(snapshot.selFrom, len));
+    const to = Math.max(from, Math.min(snapshot.selTo, len));
+    cv.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor: from + insert.length },
+      userEvent: "input",
+    });
+    cv.focus();
+    return true;
+  }
+
+  // Fallback when clicking the context menu blurred/destroyed the cell EditorView before onClick.
+  const wrap = view.dom.querySelector<HTMLElement>(
+    `.cm-md-table-widget-wrap[data-table-from="${snapshot.tableFrom}"]`,
+  );
+  const fallbackCtrl = wrap ? tableControllers.get(wrap) : undefined;
+  const parsed = fallbackCtrl?.parsed;
+  if (!fallbackCtrl || !parsed) return false;
+  const cellText = parsed.allRows[snapshot.row]?.[snapshot.col]?.text ?? "";
+  const cellDoc = cellMarkdownToEditorDoc(cellText);
+  const from = Math.max(0, Math.min(snapshot.selFrom, cellDoc.length));
+  const to = Math.max(from, Math.min(snapshot.selTo, cellDoc.length));
+  const nextDoc = cellDoc.slice(0, from) + insert + cellDoc.slice(to);
+  const nextMd = editorDocToCellMarkdown(nextDoc);
+  const replacement = buildCellReplacement(
+    fallbackCtrl.raw,
+    fallbackCtrl.from,
+    snapshot.row,
+    snapshot.col,
+    nextMd,
+  );
+  if (!replacement) return false;
+  pendingRestore = {
+    tableFrom: fallbackCtrl.from,
+    row: snapshot.row,
+    col: snapshot.col,
+    caretStart: from + insert.length,
+    caretEnd: from + insert.length,
+  };
+  const prevDoc = view.state.doc;
+  view.dispatch({ changes: replacement, userEvent: "input" });
+  if (view.state.doc === prevDoc) {
+    pendingRestore = null;
+    return false;
+  }
+  return true;
+}
+
 class TableController {
   readonly wrap: HTMLElement;
   readonly table: HTMLTableElement;
@@ -523,6 +620,7 @@ class TableController {
   activeCell: ActiveCellCoord | null = null;
   activeCellView: EditorView | null = null;
   isComposing = false;
+  suppressCellCommit = false;
   pendingFocus: ActiveCellCoord | null = null;
 
   constructor(view: EditorView, raw: string, from: number, to: number) {
@@ -594,6 +692,14 @@ class TableController {
     listener?.(nextState);
   }
 
+  handleReadOnlyChange(): void {
+    if (this.view.state.readOnly && this.activeCell) {
+      this.deactivateActiveCell();
+      return;
+    }
+    this.updateToolbarState();
+  }
+
   private runMutation(
     mutator: (raw: string, row: number, col: number) => TableMutationResult | null,
   ): void {
@@ -611,10 +717,16 @@ class TableController {
       caretEnd: 0,
     };
 
+    const prevDoc = this.view.state.doc;
     this.view.dispatch({
       changes: { from: this.from, to: this.to, insert: result.nextRaw },
       userEvent: "input",
     });
+    if (this.view.state.doc === prevDoc) {
+      this.pendingFocus = null;
+      pendingRestore = null;
+      return;
+    }
 
     queueMicrotask(() => {
       if (this.pendingFocus) {
@@ -708,6 +820,9 @@ class TableController {
     this.from = from;
     this.to = to;
     this.wrap.setAttribute("data-table-from", String(from));
+    if (view.state.readOnly && this.activeCell) {
+      this.deactivateActiveCell();
+    }
     if (!rawChanged) {
       this.tryConsumePendingRestore();
       return;
@@ -811,30 +926,49 @@ class TableController {
 
     let cellViewRef: EditorView | null = null;
     const commit = () => {
-      if (!this.activeCell || !cellViewRef) return;
+      if (this.suppressCellCommit || this.view.state.readOnly || !this.activeCell || !cellViewRef) {
+        return;
+      }
+      const { row: activeRow, col: activeCol } = this.activeCell;
       const cellMd = editorDocToCellMarkdown(cellViewRef.state.doc.toString());
-      const replacement = buildCellReplacement(
-        this.raw,
-        this.from,
-        this.activeCell.row,
-        this.activeCell.col,
-        cellMd,
-      );
+      const replacement = buildCellReplacement(this.raw, this.from, activeRow, activeCol, cellMd);
       if (!replacement) return;
       const currentSlice = this.view.state.sliceDoc(replacement.from, replacement.to);
       if (currentSlice === replacement.insert) return;
       const sel = cellViewRef.state.selection.main;
       pendingRestore = {
         tableFrom: this.from,
-        row: this.activeCell.row,
-        col: this.activeCell.col,
+        row: activeRow,
+        col: activeCol,
         caretStart: sel.anchor,
         caretEnd: sel.head,
       };
+      const prevDoc = this.view.state.doc;
       this.view.dispatch({
         changes: replacement,
         userEvent: "input",
       });
+      // Roll back the cell editor when the outer transaction is rejected (e.g. content limit / readOnly).
+      if (this.view.state.doc === prevDoc) {
+        pendingRestore = null;
+        const acceptedText = this.parsed?.allRows[activeRow]?.[activeCol]?.text ?? "";
+        const desiredDoc = cellMarkdownToEditorDoc(acceptedText);
+        const currentCellDoc = cellViewRef.state.doc.toString();
+        if (currentCellDoc !== desiredDoc) {
+          this.suppressCellCommit = true;
+          try {
+            cellViewRef.dispatch({
+              changes: { from: 0, to: currentCellDoc.length, insert: desiredDoc },
+              selection: {
+                anchor: Math.min(sel.anchor, desiredDoc.length),
+                head: Math.min(sel.head, desiredDoc.length),
+              },
+            });
+          } finally {
+            this.suppressCellCommit = false;
+          }
+        }
+      }
     };
 
     const cellKeyBindings: KeyBinding[] = [
@@ -1024,7 +1158,12 @@ class TableController {
           createTableCellLivePreview(),
           keymap.of([...cellKeyBindings, ...defaultKeymap]),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged && !this.isComposing && !update.view.composing) {
+            if (
+              update.docChanged &&
+              !this.suppressCellCommit &&
+              !this.isComposing &&
+              !update.view.composing
+            ) {
               commit();
             }
           }),

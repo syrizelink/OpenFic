@@ -1,4 +1,5 @@
-import { EditorState, type Extension } from "@codemirror/state";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { EditorState, type Extension, type Text } from "@codemirror/state";
 
 import { remoteSyncAnnotation } from "./content-limit";
 
@@ -9,97 +10,58 @@ interface LineLinkSpan {
   labelEnd: number;
 }
 
-function collectLineLinks(lineText: string, lineFrom: number): LineLinkSpan[] {
-  const spans: LineLinkSpan[] = [];
-  let cursor = 0;
-
-  while (cursor < lineText.length) {
-    // Skip inline code spans so literal `[a](b)` inside backticks isn't touched.
-    if (lineText.charCodeAt(cursor) === 96 /* ` */) {
-      let ticks = 1;
-      while (cursor + ticks < lineText.length && lineText.charCodeAt(cursor + ticks) === 96) {
-        ticks += 1;
-      }
-      const closer = lineText.indexOf("`".repeat(ticks), cursor + ticks);
-      if (closer === -1) break;
-      cursor = closer + ticks;
+function findLinkLabelEnd(doc: Text, linkFrom: number, linkTo: number): number {
+  const raw = doc.sliceString(linkFrom, linkTo);
+  let i = 1;
+  let depth = 1;
+  while (i < raw.length && depth > 0) {
+    const ch = raw.charCodeAt(i);
+    if (ch === 92 /* \ */) {
+      i += 2;
       continue;
     }
-
-    if (lineText.charCodeAt(cursor) === 91 /* [ */) {
-      const isEscaped = cursor > 0 && lineText.charCodeAt(cursor - 1) === 92 /* \ */;
-      const isImage = cursor > 0 && lineText.charCodeAt(cursor - 1) === 33 /* ! */;
-      const isFootnote =
-        cursor + 1 < lineText.length && lineText.charCodeAt(cursor + 1) === 94 /* ^ */;
-      if (isEscaped || isImage || isFootnote) {
-        cursor += 1;
-        continue;
-      }
-
-      // Find matching unescaped `]`.
-      let closeBracket = cursor + 1;
-      let depth = 1;
-      while (closeBracket < lineText.length && depth > 0) {
-        const ch = lineText.charCodeAt(closeBracket);
-        if (ch === 92) {
-          closeBracket += 2;
-          continue;
-        }
-        if (ch === 91) depth += 1;
-        else if (ch === 93) depth -= 1;
-        if (depth > 0) closeBracket += 1;
-      }
-
-      if (depth !== 0 || closeBracket >= lineText.length) {
-        cursor += 1;
-        continue;
-      }
-
-      const nextCh = lineText.charCodeAt(closeBracket + 1);
-      // Inline link: [label](destination)
-      if (nextCh === 40 /* ( */) {
-        let closeParen = closeBracket + 2;
-        let parenDepth = 1;
-        while (closeParen < lineText.length && parenDepth > 0) {
-          const ch = lineText.charCodeAt(closeParen);
-          if (ch === 92) {
-            closeParen += 2;
-            continue;
-          }
-          if (ch === 40) parenDepth += 1;
-          else if (ch === 41) parenDepth -= 1;
-          if (parenDepth > 0) closeParen += 1;
-        }
-        if (parenDepth === 0) {
-          spans.push({
-            start: lineFrom + cursor,
-            end: lineFrom + closeParen + 1,
-            labelStart: lineFrom + cursor + 1,
-            labelEnd: lineFrom + closeBracket,
-          });
-          cursor = closeParen + 1;
-          continue;
-        }
-      }
-
-      // Reference link: [label][ref] or [label][]
-      if (nextCh === 91 /* [ */) {
-        const closeRef = lineText.indexOf("]", closeBracket + 2);
-        if (closeRef !== -1 && !lineText.slice(closeBracket + 2, closeRef).includes("[")) {
-          spans.push({
-            start: lineFrom + cursor,
-            end: lineFrom + closeRef + 1,
-            labelStart: lineFrom + cursor + 1,
-            labelEnd: lineFrom + closeBracket,
-          });
-          cursor = closeRef + 1;
-          continue;
-        }
-      }
-    }
-
-    cursor += 1;
+    if (ch === 91 /* [ */) depth += 1;
+    else if (ch === 93 /* ] */) depth -= 1;
+    if (depth > 0) i += 1;
   }
+  return depth === 0 ? linkFrom + i : -1;
+}
+
+function collectLineLinksFromSyntaxTree(
+  state: EditorState,
+  lineFrom: number,
+  lineTo: number,
+): LineLinkSpan[] {
+  const doc = state.doc;
+  const tree = ensureSyntaxTree(state, Math.min(lineTo, doc.length), 50) ?? syntaxTree(state);
+  const spans: LineLinkSpan[] = [];
+
+  tree.iterate({
+    from: lineFrom,
+    to: lineTo,
+    enter(node) {
+      const { name, from, to } = node;
+      if (name === "FencedCode" || name === "CodeBlock" || name === "InlineCode") {
+        return false;
+      }
+      if (name !== "Link") return undefined;
+      if (from < lineFrom || to > lineTo) return false;
+      // Ignore image links (`![alt](src)`).
+      if (from > 0 && doc.sliceString(from - 1, from) === "!") return false;
+      // Only treat inline `[label](dest)` and reference `[label][ref]` / `[label][]` shells.
+      const labelEnd = findLinkLabelEnd(doc, from, to);
+      if (labelEnd === -1 || labelEnd >= to) return false;
+      const nextCh = doc.sliceString(labelEnd + 1, labelEnd + 2);
+      if (nextCh !== "(" && nextCh !== "[") return false;
+      spans.push({
+        start: from,
+        end: to,
+        labelStart: from + 1,
+        labelEnd,
+      });
+      return false;
+    },
+  });
 
   return spans;
 }
@@ -138,8 +100,9 @@ export function createLinkCleanupExtension(): Extension {
       const endLine = doc.lineAt(toA);
       // Only expand within single-line deletions so multi-line block edits stay predictable.
       if (startLine.number !== endLine.number) return;
+      if (!startLine.text.includes("[") || !startLine.text.includes("]")) return;
 
-      const links = collectLineLinks(startLine.text, startLine.from);
+      const links = collectLineLinksFromSyntaxTree(tr.startState, startLine.from, startLine.to);
       if (links.length === 0) return;
 
       for (const link of links) {

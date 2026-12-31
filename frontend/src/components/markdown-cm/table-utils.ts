@@ -124,8 +124,24 @@ export function parseMarkdownTable(raw: string): ParsedTable | null {
 
 export function sanitizeCellInput(text: string): string {
   const normalized = text.replace(/\r\n?/g, "\n").replace(/\n/g, "<br>");
-  // Escape unescaped pipes so they don't split cells.
-  return normalized.replace(/(^|[^\\])\|/g, "$1\\|");
+  // Escape unescaped pipes (even number of preceding backslashes) so consecutive `||` cannot split cells.
+  let result = "";
+  let backslashes = 0;
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ch = normalized[i];
+    if (ch === "\\") {
+      backslashes += 1;
+      result += ch;
+      continue;
+    }
+    if (ch === "|" && backslashes % 2 === 0) {
+      result += "\\|";
+    } else {
+      result += ch;
+    }
+    backslashes = 0;
+  }
+  return result;
 }
 
 export function unescapeCellTextForEdit(text: string): string {
@@ -136,10 +152,16 @@ function formatRow(cells: readonly string[]): string {
   return `| ${cells.join(" | ")} |`;
 }
 
+// Preserve continuation line indentation (e.g., tables nested inside list items).
+function continuationIndent(raw: string): string {
+  return /^[ \t]*/.exec(raw.split("\n")[1] ?? "")?.[0] ?? "";
+}
+
 function buildMatrixFromRaw(raw: string): {
   cols: number;
   alignments: TableAlignment[];
   rows: string[][];
+  indent: string;
 } | null {
   const parsed = parseMarkdownTable(raw);
   if (!parsed) return null;
@@ -154,14 +176,20 @@ function buildMatrixFromRaw(raw: string): {
     cols: parsed.cols,
     alignments: [...parsed.alignments],
     rows,
+    indent: continuationIndent(raw),
   };
 }
 
-function serializeMatrix(alignments: readonly TableAlignment[], rows: readonly string[][]): string {
+function serializeMatrix(
+  alignments: readonly TableAlignment[],
+  rows: readonly string[][],
+  indent: string,
+): string {
   const header = rows[0] ?? [];
   const delimiter = alignments.map(formatAlignToken);
   const body = rows.slice(1);
-  return [formatRow(header), formatRow(delimiter), ...body.map(formatRow)].join("\n");
+  const lines = [formatRow(header), formatRow(delimiter), ...body.map(formatRow)];
+  return [lines[0], ...lines.slice(1).map((line) => `${indent}${line}`)].join("\n");
 }
 
 export function buildCellReplacement(
@@ -203,7 +231,7 @@ export function buildCellReplacement(
   return {
     from: tableFrom + lineOffset,
     to: tableFrom + lineOffset + line.length,
-    insert: formatRow(cells),
+    insert: `${lineIndex === 0 ? "" : continuationIndent(raw)}${formatRow(cells)}`,
   };
 }
 
@@ -221,7 +249,7 @@ export function insertTableRow(
   matrix.rows.splice(insertIndex, 0, emptyRow);
 
   return {
-    nextRaw: serializeMatrix(matrix.alignments, matrix.rows),
+    nextRaw: serializeMatrix(matrix.alignments, matrix.rows, matrix.indent),
     targetRow: insertIndex,
     targetCol: 0,
   };
@@ -235,7 +263,7 @@ export function deleteTableRow(raw: string, rowIdx: number): TableMutationResult
     // Keep at least one empty body row so GFM table structure stays intact.
     matrix.rows[1] = Array.from({ length: matrix.cols }, () => "");
     return {
-      nextRaw: serializeMatrix(matrix.alignments, matrix.rows),
+      nextRaw: serializeMatrix(matrix.alignments, matrix.rows, matrix.indent),
       targetRow: 1,
       targetCol: 0,
     };
@@ -243,7 +271,7 @@ export function deleteTableRow(raw: string, rowIdx: number): TableMutationResult
 
   matrix.rows.splice(rowIdx, 1);
   return {
-    nextRaw: serializeMatrix(matrix.alignments, matrix.rows),
+    nextRaw: serializeMatrix(matrix.alignments, matrix.rows, matrix.indent),
     targetRow: Math.min(rowIdx, matrix.rows.length - 1),
     targetCol: 0,
   };
@@ -262,7 +290,7 @@ export function insertTableColumn(
     row.splice(insertIndex, 0, "");
   }
   return {
-    nextRaw: serializeMatrix(matrix.alignments, matrix.rows),
+    nextRaw: serializeMatrix(matrix.alignments, matrix.rows, matrix.indent),
     targetRow: 0,
     targetCol: insertIndex,
   };
@@ -276,7 +304,7 @@ export function deleteTableColumn(raw: string, colIdx: number): TableMutationRes
     row.splice(colIdx, 1);
   }
   return {
-    nextRaw: serializeMatrix(matrix.alignments, matrix.rows),
+    nextRaw: serializeMatrix(matrix.alignments, matrix.rows, matrix.indent),
     targetRow: 0,
     targetCol: Math.min(colIdx, matrix.alignments.length - 1),
   };
@@ -291,7 +319,7 @@ export function setTableColumnAlignment(
   if (!matrix || colIdx < 0 || colIdx >= matrix.cols) return null;
   matrix.alignments[colIdx] = matrix.alignments[colIdx] === align ? null : align;
   return {
-    nextRaw: serializeMatrix(matrix.alignments, matrix.rows),
+    nextRaw: serializeMatrix(matrix.alignments, matrix.rows, matrix.indent),
     targetRow: 0,
     targetCol: colIdx,
   };

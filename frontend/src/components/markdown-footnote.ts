@@ -266,14 +266,17 @@ export function getNextFootnoteLabelFromSource(source: string): string {
   return String(next);
 }
 
-function getFenceDelimiter(line: string): { char: "`" | "~"; len: number } | null {
+function getFenceDelimiter(
+  line: string,
+): { char: "`" | "~"; len: number; isClosing: boolean } | null {
   let i = 0;
   while (i < line.length && (line[i] === " " || line[i] === "\t")) i += 1;
   const ch = line[i];
   if (ch !== "`" && ch !== "~") return null;
   let len = 0;
   while (i + len < line.length && line[i + len] === ch) len += 1;
-  return len >= 3 ? { char: ch, len } : null;
+  if (len < 3) return null;
+  return { char: ch, len, isClosing: /^\s*$/.test(line.slice(i + len)) };
 }
 
 export function extractSourceFootnotes(source: string): CollectedFootnoteItem[] {
@@ -296,7 +299,7 @@ export function extractSourceFootnotes(source: string): CollectedFootnoteItem[] 
 
     const delim = getFenceDelimiter(line);
     if (fence) {
-      if (delim && delim.char === fence.char && delim.len >= fence.len) {
+      if (delim && delim.isClosing && delim.char === fence.char && delim.len >= fence.len) {
         fence = null;
       }
       i += 1;

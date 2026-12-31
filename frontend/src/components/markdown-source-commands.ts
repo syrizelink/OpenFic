@@ -180,6 +180,8 @@ function findEnclosingStarWrap(
     end: number;
     len: number;
     remaining: number;
+    canOpen: boolean;
+    canClose: boolean;
   }
   const runs: StarRun[] = [];
   let i = 0;
@@ -188,7 +190,15 @@ function findEnclosingStarWrap(
       let j = i + 1;
       while (j < line.length && line.charCodeAt(j) === 42) j += 1;
       if (i === 0 || line.charCodeAt(i - 1) !== 92 /* \ */) {
-        runs.push({ start: i, end: j, len: j - i, remaining: j - i });
+        const before = i > 0 ? line[i - 1] : " ";
+        const after = j < line.length ? line[j] : " ";
+        const beforeWs = /\s/.test(before);
+        const afterWs = /\s/.test(after);
+        const beforePunct = /[\p{P}\p{S}]/u.test(before);
+        const afterPunct = /[\p{P}\p{S}]/u.test(after);
+        const canOpen = !afterWs && (!afterPunct || beforeWs || beforePunct);
+        const canClose = !beforeWs && (!beforePunct || afterWs || afterPunct);
+        runs.push({ start: i, end: j, len: j - i, remaining: j - i, canOpen, canClose });
       }
       i = j;
       continue;
@@ -206,45 +216,56 @@ function findEnclosingStarWrap(
   const stack: StarRun[] = [];
 
   for (const run of runs) {
-    // Try closing matching runs on stack first.
-    let sIdx = stack.length - 1;
-    while (run.remaining > 0 && sIdx >= 0) {
-      const opener = stack[sIdx];
-      if (opener.remaining <= 0) {
-        sIdx -= 1;
-        continue;
-      }
-      if (run.remaining >= 2 && opener.remaining >= 2) {
-        const closeStart = run.start + (run.len - run.remaining);
-        const openEnd = opener.start + opener.remaining;
-        pairs.push({
-          openStart: openEnd - 2,
-          openEnd,
-          closeStart,
-          closeEnd: closeStart + 2,
-          kind: "bold",
-        });
-        opener.remaining -= 2;
-        run.remaining -= 2;
-        if (opener.remaining === 0) sIdx -= 1;
-      } else if (run.remaining >= 1 && opener.remaining >= 1) {
-        const closeStart = run.start + (run.len - run.remaining);
-        const openEnd = opener.start + opener.remaining;
-        pairs.push({
-          openStart: openEnd - 1,
-          openEnd,
-          closeStart,
-          closeEnd: closeStart + 1,
-          kind: "italic",
-        });
-        opener.remaining -= 1;
-        run.remaining -= 1;
-        if (opener.remaining === 0) sIdx -= 1;
-      } else {
-        sIdx -= 1;
+    // Only right-flanking runs may close matching openers on the stack.
+    if (run.canClose) {
+      let sIdx = stack.length - 1;
+      while (run.remaining > 0 && sIdx >= 0) {
+        const opener = stack[sIdx];
+        if (opener.remaining <= 0) {
+          sIdx -= 1;
+          continue;
+        }
+        // CommonMark rule 9/10 for intra-word emphasis runs that can both open and close.
+        if (
+          ((opener.canOpen && opener.canClose) || (run.canOpen && run.canClose)) &&
+          (opener.len + run.len) % 3 === 0 &&
+          !(opener.len % 3 === 0 && run.len % 3 === 0)
+        ) {
+          sIdx -= 1;
+          continue;
+        }
+        if (run.remaining >= 2 && opener.remaining >= 2) {
+          const closeStart = run.start + (run.len - run.remaining);
+          const openEnd = opener.start + opener.remaining;
+          pairs.push({
+            openStart: openEnd - 2,
+            openEnd,
+            closeStart,
+            closeEnd: closeStart + 2,
+            kind: "bold",
+          });
+          opener.remaining -= 2;
+          run.remaining -= 2;
+          if (opener.remaining === 0) sIdx -= 1;
+        } else if (run.remaining >= 1 && opener.remaining >= 1) {
+          const closeStart = run.start + (run.len - run.remaining);
+          const openEnd = opener.start + opener.remaining;
+          pairs.push({
+            openStart: openEnd - 1,
+            openEnd,
+            closeStart,
+            closeEnd: closeStart + 1,
+            kind: "italic",
+          });
+          opener.remaining -= 1;
+          run.remaining -= 1;
+          if (opener.remaining === 0) sIdx -= 1;
+        } else {
+          sIdx -= 1;
+        }
       }
     }
-    if (run.remaining > 0) {
+    if (run.remaining > 0 && run.canOpen) {
       stack.push(run);
     }
   }
@@ -902,20 +923,52 @@ export function toggleSourceLinkInline(
   };
 }
 
+function findFootnoteDefEndOutsideCode(text: string, label: string): number | null {
+  const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const defRegex = new RegExp(`^\\[\\^${escapeRegex(label)}\\]:[ \\t]*.*$`);
+  const lines = text.split("\n");
+  let offset = 0;
+  let fence: { char: "`" | "~"; len: number } | null = null;
+
+  for (const line of lines) {
+    const trimmedMatch = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (
+        trimmedMatch &&
+        trimmedMatch[1][0] === fence.char &&
+        trimmedMatch[1].length >= fence.len &&
+        /^\s*$/.test(trimmedMatch[2])
+      ) {
+        fence = null;
+      }
+      offset += line.length + 1;
+      continue;
+    }
+    if (trimmedMatch) {
+      fence = { char: trimmedMatch[1][0] as "`" | "~", len: trimmedMatch[1].length };
+      offset += line.length + 1;
+      continue;
+    }
+    if (defRegex.test(line)) {
+      return offset + line.length;
+    }
+    offset += line.length + 1;
+  }
+
+  return null;
+}
+
 export function insertSourceFootnoteInline(
   text: string,
   selectionStart: number,
   selectionEnd: number,
   rawLabel: string,
 ): SourceTextEditResult {
-  const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const existingRef = findFootnoteRefAtPosition(text, selectionStart, selectionEnd);
 
   if (existingRef) {
-    const defRegex = new RegExp(`^\\[\\^${escapeRegex(existingRef.label)}\\]:[ \\t]*.*$`, "m");
-    const match = defRegex.exec(text);
-    if (match) {
-      const endOfDef = match.index + match[0].length;
+    const endOfDef = findFootnoteDefEndOutsideCode(text, existingRef.label);
+    if (endOfDef !== null) {
       return { text, selectionStart: endOfDef, selectionEnd: endOfDef };
     }
     const separator =
@@ -934,11 +987,9 @@ export function insertSourceFootnoteInline(
   const refText = `[^${label}]`;
   let nextText = text.slice(0, insertPos) + refText + text.slice(insertPos);
 
-  const defRegex = new RegExp(`^\\[\\^${escapeRegex(label)}\\]:[ \\t]*.*$`, "m");
-  const existingDefMatch = defRegex.exec(nextText);
-  if (existingDefMatch) {
-    const endOfDef = existingDefMatch.index + existingDefMatch[0].length;
-    return { text: nextText, selectionStart: endOfDef, selectionEnd: endOfDef };
+  const existingDefEnd = findFootnoteDefEndOutsideCode(nextText, label);
+  if (existingDefEnd !== null) {
+    return { text: nextText, selectionStart: existingDefEnd, selectionEnd: existingDefEnd };
   }
 
   const separator =

@@ -120,7 +120,10 @@ export function findClosedFencedCodeContainingPos(
 export function isEmptyFencedCodeBlock(doc: Text, cb: ParsedFencedCodeBlock): boolean {
   if (!cb.hasBody) return true;
   if (cb.firstBodyLine !== cb.lastBodyLine) return false;
-  return doc.line(cb.firstBodyLine).text.slice(cb.prefix.length).length === 0;
+  const bodyText = doc.line(cb.firstBodyLine).text;
+  const stripped =
+    cb.prefix && bodyText.startsWith(cb.prefix) ? bodyText.slice(cb.prefix.length) : bodyText;
+  return stripped.length === 0;
 }
 
 export interface CodeBlockLanguageOption {

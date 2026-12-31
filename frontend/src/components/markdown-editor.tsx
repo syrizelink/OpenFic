@@ -57,6 +57,11 @@ import {
   type CodeMirrorSelectionSnapshot,
 } from "./markdown-cm/codemirror-markdown-editor";
 import {
+  captureActiveTableCellContext,
+  replaceTableCellContextRange,
+  type TableCellContextSnapshot,
+} from "./markdown-cm/table-widget";
+import {
   applyEditsToYText,
   computeTextEdits,
   transformEditsThroughDelta,
@@ -513,6 +518,9 @@ export function MarkdownEditor({
   const editorModeRef = useRef<MarkdownEditorMode>(editorMode);
   const prevEditorModeRef = useRef<MarkdownEditorMode>(editorMode);
   const isCmComposingRef = useRef(false);
+  const pendingRemoteBaseRef = useRef<string | null>(null);
+  const pendingRemoteDeltasRef = useRef<YDeltaOp[][]>([]);
+  const cmContextCellSnapshotRef = useRef<TableCellContextSnapshot | null>(null);
   const localSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cmRef = useRef<CodeMirrorMarkdownHandle | null>(null);
   const cmSelectionRef = useRef<CodeMirrorSelectionSnapshot>({
@@ -929,35 +937,48 @@ export function MarkdownEditor({
     }
   }, [editorMode]);
 
-  const flushLocalEdits = useCallback(() => {
-    if (localSyncTimerRef.current) {
-      clearTimeout(localSyncTimerRef.current);
-      localSyncTimerRef.current = null;
-    }
-    if (isEditorLockedRef.current) return;
-    const liveMarkdown = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
-    sourceMarkdownRef.current = liveMarkdown;
+  const flushLocalEdits = useCallback(
+    (explicitMarkdown?: string) => {
+      if (localSyncTimerRef.current) {
+        clearTimeout(localSyncTimerRef.current);
+        localSyncTimerRef.current = null;
+      }
+      if (isEditorLockedRef.current) return;
+      const liveMarkdown =
+        explicitMarkdown ?? cmRef.current?.getValue() ?? sourceMarkdownRef.current;
+      sourceMarkdownRef.current = liveMarkdown;
 
-    if (sharedDocument) {
-      if (isCmComposingRef.current) return;
-      const yText = sharedDocument.getText("markdown");
-      const currentYText = yText.toString();
-      if (liveMarkdown === currentYText) return;
-      const edits = computeTextEdits(currentYText, liveMarkdown);
-      applyEditsToYText(yText, edits, MARKDOWN_LOCAL_ORIGIN);
-      const updatedYText = yText.toString();
-      lastKnownYTextRef.current = updatedYText;
-      sourceMarkdownRef.current = updatedYText;
-      contentSyncedRef.current = updatedYText;
-      onContentChangeRef.current(updatedYText);
-      return;
-    }
+      if (sharedDocument) {
+        if (isCmComposingRef.current || pendingRemoteDeltasRef.current.length > 0) return;
+        const yText = sharedDocument.getText("markdown");
+        const currentYText = yText.toString();
+        if (liveMarkdown === currentYText) return;
+        const edits = computeTextEdits(currentYText, liveMarkdown);
+        applyEditsToYText(yText, edits, MARKDOWN_LOCAL_ORIGIN);
+        const updatedYText = yText.toString();
+        lastKnownYTextRef.current = updatedYText;
+        sourceMarkdownRef.current = updatedYText;
+        contentSyncedRef.current = updatedYText;
+        onContentChangeRef.current(updatedYText);
+        return;
+      }
 
-    if (liveMarkdown !== contentSyncedRef.current) {
-      contentSyncedRef.current = liveMarkdown;
-      onContentChangeRef.current(liveMarkdown);
-    }
-  }, [sharedDocument]);
+      if (liveMarkdown !== contentSyncedRef.current) {
+        contentSyncedRef.current = liveMarkdown;
+        onContentChangeRef.current(liveMarkdown);
+      }
+    },
+    [sharedDocument],
+  );
+
+  const handleCmBeforeUnmount = useCallback(
+    (latestMarkdown: string) => {
+      if (localSyncTimerRef.current) {
+        flushLocalEdits(latestMarkdown);
+      }
+    },
+    [flushLocalEdits],
+  );
 
   const scheduleLocalFlush = useCallback(() => {
     if (sharedDocument && isCmComposingRef.current) return;
@@ -1005,15 +1026,19 @@ export function MarkdownEditor({
         localSyncTimerRef.current = null;
       }
 
+      // Defer remote Yjs deltas while IME composition is active so in-progress local input is never overwritten.
+      if (isCmComposingRef.current) {
+        if (pendingRemoteBaseRef.current === null) {
+          pendingRemoteBaseRef.current = lastKnownYTextRef.current;
+        }
+        pendingRemoteDeltasRef.current.push(event.delta as YDeltaOp[]);
+        return;
+      }
+
       const prevBase = lastKnownYTextRef.current;
       const localMarkdown = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
       sourceMarkdownRef.current = localMarkdown;
-      if (
-        hasPendingLocalSync &&
-        !isCmComposingRef.current &&
-        !isEditorLockedRef.current &&
-        localMarkdown !== prevBase
-      ) {
+      if (hasPendingLocalSync && !isEditorLockedRef.current && localMarkdown !== prevBase) {
         const transformedEdits = transformEditsThroughDelta(
           computeTextEdits(prevBase, localMarkdown),
           event.delta as YDeltaOp[],
@@ -1054,6 +1079,8 @@ export function MarkdownEditor({
 
     return () => {
       yText.unobserve(handleYTextChange);
+      pendingRemoteBaseRef.current = null;
+      pendingRemoteDeltasRef.current = [];
     };
   }, [sharedDocument, updateDocStatsFromText]);
 
@@ -1249,10 +1276,45 @@ export function MarkdownEditor({
     (nextValue: string) => {
       isCmComposingRef.current = false;
       sourceMarkdownRef.current = nextValue;
+      if (sharedDocument && pendingRemoteDeltasRef.current.length > 0) {
+        if (localSyncTimerRef.current) {
+          clearTimeout(localSyncTimerRef.current);
+          localSyncTimerRef.current = null;
+        }
+        const yText = sharedDocument.getText("markdown");
+        const base = pendingRemoteBaseRef.current ?? lastKnownYTextRef.current;
+        const deltas = pendingRemoteDeltasRef.current;
+        pendingRemoteBaseRef.current = null;
+        pendingRemoteDeltasRef.current = [];
+
+        if (!isEditorLockedRef.current && nextValue !== base) {
+          let transformedEdits = computeTextEdits(base, nextValue);
+          for (const delta of deltas) {
+            transformedEdits = transformEditsThroughDelta(transformedEdits, delta);
+          }
+          if (transformedEdits.length > 0) {
+            applyEditsToYText(yText, transformedEdits, MARKDOWN_LOCAL_ORIGIN);
+          }
+        }
+
+        const mergedMarkdown = yText.toString();
+        lastKnownYTextRef.current = mergedMarkdown;
+        sourceMarkdownRef.current = mergedMarkdown;
+        contentSyncedRef.current = mergedMarkdown;
+        updateDocStatsFromText(mergedMarkdown);
+        scheduleSearchSync();
+        cmRef.current?.applyMinimalRemoteText(mergedMarkdown);
+        if (editorModeRef.current === "read" && readEditorRef.current) {
+          applyRemoteMarkdownToEditor(readEditorRef.current, mergedMarkdown);
+        }
+        onContentChangeRef.current(mergedMarkdown);
+        return;
+      }
+
       updateDocStatsFromText(nextValue);
       scheduleSearchSync();
       if (sharedDocument) {
-        flushLocalEdits();
+        flushLocalEdits(nextValue);
       } else {
         scheduleLocalFlush();
       }
@@ -1404,8 +1466,8 @@ export function MarkdownEditor({
     const liveSearchTerm = searchTermRef.current;
     const currentText = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
     sourceMarkdownRef.current = currentText;
-    const matches =
-      searchTerm === liveSearchTerm ? searchMatches : findTextMatches(currentText, liveSearchTerm);
+    // Always recompute against the current document so debounced match ranges never go stale.
+    const matches = findTextMatches(currentText, liveSearchTerm);
     const matchIndex =
       matches.length === 0 ? 0 : Math.min(Math.max(0, searchResultIndex), matches.length - 1);
     const match = matches[matchIndex];
@@ -1417,15 +1479,14 @@ export function MarkdownEditor({
       cmRef.current.setValue(nextText, { remote: false, addToHistory: true });
     }
     setSearchRevision((rev) => rev + 1);
-  }, [replaceTerm, searchMatches, searchResultIndex, searchTerm]);
+  }, [replaceTerm, searchResultIndex]);
 
   const handleFindReplaceAll = useCallback(() => {
     if (isEditorLockedRef.current) return;
     const liveSearchTerm = searchTermRef.current;
     const currentText = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
     sourceMarkdownRef.current = currentText;
-    const matches =
-      searchTerm === liveSearchTerm ? searchMatches : findTextMatches(currentText, liveSearchTerm);
+    const matches = findTextMatches(currentText, liveSearchTerm);
     if (matches.length === 0) return;
     cmRef.current?.replaceRanges(
       matches.map((match) => ({ from: match.from, to: match.to, insert: replaceTerm })),
@@ -1436,7 +1497,7 @@ export function MarkdownEditor({
     }
     setSearchResultIndex(0);
     setSearchRevision((rev) => rev + 1);
-  }, [replaceTerm, searchMatches, searchTerm]);
+  }, [replaceTerm]);
 
   const flushScrollPosition = useCallback(() => {
     if (scrollPositionTimerRef.current) {
@@ -1822,6 +1883,10 @@ export function MarkdownEditor({
     const handleContextMenu = (event: MouseEvent) => {
       if (!(event.target instanceof Node) || !container.contains(event.target)) return;
       event.preventDefault();
+      cmContextCellSnapshotRef.current = captureActiveTableCellContext(
+        cmRef.current?.getView(),
+        event.target,
+      );
       const detail = { target: event.target, items: [] as ContextMenuItem[] };
       window.dispatchEvent(new CustomEvent("openfic:editor-selection-menu", { detail }));
       setCmPluginContextItems(detail.items);
@@ -1834,7 +1899,10 @@ export function MarkdownEditor({
 
   const cmContextMenuItems = useMemo<ContextMenuItem[]>(() => {
     if (isReadMode || isLocked || !cmContextMenuPosition) return [];
-    const hasSelection = cmSelectionRef.current.to > cmSelectionRef.current.from;
+    const cellSnapshot = cmContextCellSnapshotRef.current;
+    const hasSelection = cellSnapshot
+      ? cellSnapshot.selTo > cellSnapshot.selFrom
+      : cmSelectionRef.current.to > cmSelectionRef.current.from;
     const baseItems: ContextMenuItem[] = [
       {
         id: "cut",
@@ -1843,6 +1911,16 @@ export function MarkdownEditor({
         shortcut: "Ctrl+X",
         disabled: !hasSelection || isEditorLocked,
         onClick: async () => {
+          if (cellSnapshot) {
+            if (!cellSnapshot.selectedText) return;
+            const copied = await writeClipboardText(cellSnapshot.selectedText);
+            if (!copied) {
+              toast.error(t("editor.copyFailed"));
+              return;
+            }
+            replaceTableCellContextRange(cmRef.current?.getView(), cellSnapshot, "");
+            return;
+          }
           const sel = cmRef.current?.getSelection() ?? cmSelectionRef.current;
           const text = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
           const selected = text.slice(sel.from, sel.to);
@@ -1862,6 +1940,14 @@ export function MarkdownEditor({
         shortcut: "Ctrl+C",
         disabled: !hasSelection,
         onClick: async () => {
+          if (cellSnapshot) {
+            if (!cellSnapshot.selectedText) return;
+            const copied = await writeClipboardText(cellSnapshot.selectedText);
+            if (!copied) {
+              toast.error(t("editor.copyFailed"));
+            }
+            return;
+          }
           const sel = cmRef.current?.getSelection() ?? cmSelectionRef.current;
           const text = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
           const selected = text.slice(sel.from, sel.to);
@@ -1889,6 +1975,10 @@ export function MarkdownEditor({
             return;
           }
           if (!result.text) return;
+          if (cellSnapshot) {
+            replaceTableCellContextRange(cmRef.current?.getView(), cellSnapshot, result.text);
+            return;
+          }
           const sel = cmRef.current?.getSelection() ?? cmSelectionRef.current;
           cmRef.current?.replaceRange(sel.from, sel.to, result.text);
         },
@@ -2144,10 +2234,11 @@ export function MarkdownEditor({
                 placeholder={placeholder}
                 showLineNumbers={showEffectiveLineNumbers}
                 shortcuts={cmShortcuts}
-                onLimitExceeded={isCollaborative ? handleCmLimitExceeded : undefined}
+                onLimitExceeded={handleCmLimitExceeded}
                 onChange={handleCmChange}
                 onSelectionChange={handleCmSelectionChange}
                 onBlur={flushLocalEdits}
+                onBeforeUnmount={handleCmBeforeUnmount}
                 onCompositionEnd={handleCmCompositionEnd}
                 onModifierLinkClick={handleModifierLinkClick}
                 onModifierFootnoteClick={handleModifierFootnoteClick}
