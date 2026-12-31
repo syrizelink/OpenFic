@@ -8,6 +8,7 @@ Adapter Registry - 适配器注册表。
 from typing import Type
 
 from app.models.adapters.base import BaseAdapter
+from app.models.adapters.aiapi_network import AIAPINetworkAdapter
 from app.models.adapters.anthropic import AnthropicAdapter
 from app.models.adapters.anthropic_compatible import (
     ANTHROPIC_COMPATIBLE_PROVIDER_TYPES,
@@ -59,6 +60,7 @@ class AdapterRegistry:
         "amazon-nova": AmazonNovaAdapter,
         "openai-compatible": OpenAICompatibleAdapter,
         "infistar": OpenAICompatibleAdapter,
+        "aiapi-network": AIAPINetworkAdapter,
         "openai-compatible-responses": OpenAIResponsesCompatibleAdapter,
         **{
             provider_type: AnthropicCompatibleAdapter
