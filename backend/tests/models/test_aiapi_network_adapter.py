@@ -130,3 +130,28 @@ async def test_switching_a_provider_to_aiapi_network_needs_its_own_key(
     renamed = await client.put(path, data={"name": "AI API"})
     assert renamed.status_code == 200
     assert renamed.json()["provider_type"] == "aiapi-network"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", [None, "https://api.openai.com/v1"])
+async def test_switching_a_provider_to_aiapi_network_uses_its_address(
+    client: AsyncClient, url: str | None
+) -> None:
+    created = await client.post(
+        "/api/v1/model-providers",
+        data={
+            "name": "OpenAI",
+            "url": "https://api.openai.com/v1",
+            "api_key": "openai-key",
+            "provider_type": "openai",
+        },
+    )
+    path = f"/api/v1/model-providers/{created.json()['id']}"
+    switch = {"provider_type": "aiapi-network", "api_key": "aiapi-key"}
+    if url is not None:
+        switch["url"] = url
+
+    switched = await client.put(path, data=switch)
+
+    assert switched.status_code == 200
+    assert switched.json()["url"] == _BASE_URL
