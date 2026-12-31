@@ -417,6 +417,10 @@ async def test_generate_chapter_summary_prefers_tool_call_over_content() -> None
         "这不是 JSON 文本",
         '["not", "a", "dict"]',
         '{"error": "rate limit"}',
+        '{"summary": ""}',
+        '{"summary": "   "}',
+        '{"summary": {"error": "invalid"}}',
+        '{"summary": 123}',
     ],
 )
 async def test_generate_chapter_summary_raises_when_neither_tool_call_nor_valid_json(
@@ -430,6 +434,20 @@ async def test_generate_chapter_summary_raises_when_neither_tool_call_nor_valid_
         await generate_chapter_summary_from_prompt(
             client,
             prompt,
+            audit_context=_make_audit_context(),
+            model_id="m1",
+            model_provider="kimi-code-plan-cn",
+            model_name="k3.2-flash",
+        )
+
+    lt_prompt = LongTermSummaryPrompt(
+        messages=[SystemMessage(content="sys")],
+        summaries_text="<target_summaries/>",
+    )
+    with pytest.raises(ValueError, match="模型未调用必需工具: emit_long_term_summary"):
+        await generate_long_term_summary_from_prompt(
+            client,
+            lt_prompt,
             audit_context=_make_audit_context(),
             model_id="m1",
             model_provider="kimi-code-plan-cn",

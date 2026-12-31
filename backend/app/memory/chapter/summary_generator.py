@@ -175,7 +175,10 @@ def _extract_json_dict_from_content(content: str | None) -> dict[str, Any] | Non
         parsed = json.loads(text)
     except json.JSONDecodeError:
         return None
-    if not isinstance(parsed, dict) or "summary" not in parsed:
+    if not isinstance(parsed, dict):
+        return None
+    summary = parsed.get("summary")
+    if not isinstance(summary, str) or not summary.strip():
         return None
     return parsed
 
