@@ -102,3 +102,30 @@ async def test_create_aiapi_network_provider(client: AsyncClient) -> None:
     icon = await client.get("/icons/model/catalog/aiapi-network.svg")
     assert icon.status_code == 200
     assert icon.headers["content-type"].startswith("image/svg+xml")
+
+
+@pytest.mark.asyncio
+async def test_switching_a_provider_to_aiapi_network_needs_its_own_key(
+    client: AsyncClient,
+) -> None:
+    created = await client.post(
+        "/api/v1/model-providers",
+        data={
+            "name": "OpenAI",
+            "url": "https://api.openai.com/v1",
+            "api_key": "openai-key",
+            "provider_type": "openai",
+        },
+    )
+    path = f"/api/v1/model-providers/{created.json()['id']}"
+    switch = {"url": _BASE_URL, "provider_type": "aiapi-network"}
+
+    rejected = await client.put(path, data=switch)
+    assert rejected.status_code == 400
+    assert (await client.get(path)).json()["provider_type"] == "openai"
+
+    accepted = await client.put(path, data={**switch, "api_key": "aiapi-key"})
+    assert accepted.status_code == 200
+    renamed = await client.put(path, data={"name": "AI API"})
+    assert renamed.status_code == 200
+    assert renamed.json()["provider_type"] == "aiapi-network"
