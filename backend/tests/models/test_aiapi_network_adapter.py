@@ -120,8 +120,9 @@ async def test_switching_a_provider_to_aiapi_network_needs_its_own_key(
     path = f"/api/v1/model-providers/{created.json()['id']}"
     switch = {"url": _BASE_URL, "provider_type": "aiapi-network"}
 
-    rejected = await client.put(path, data=switch)
-    assert rejected.status_code == 400
+    for missing in ({}, {"api_key": ""}, {"api_key": "   "}):
+        rejected = await client.put(path, data={**switch, **missing})
+        assert rejected.status_code == 400
     assert (await client.get(path)).json()["provider_type"] == "openai"
 
     accepted = await client.put(path, data={**switch, "api_key": "aiapi-key"})

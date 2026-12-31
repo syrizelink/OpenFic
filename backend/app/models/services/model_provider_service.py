@@ -336,7 +336,7 @@ class ModelProviderService:
         if (
             effective_provider_type == "aiapi-network"
             and existing.provider_type != effective_provider_type
-            and api_key is None
+            and (api_key is None or not api_key.strip())
         ):
             # 已保存的 Key 属于之前的提供商，不能随类型切换发送给 AI API
             raise ValueError("切换到 AI API (aiapi.network) 时需要填写它的 API Key")
