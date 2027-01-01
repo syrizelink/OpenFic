@@ -587,7 +587,23 @@ type TableToolbarListener = (state: ActiveTableToolbarState | null) => void;
 const tableToolbarListeners = new WeakMap<EditorView, TableToolbarListener>();
 const tableCellSelectionListeners = new WeakMap<EditorView, () => void>();
 const tableDraftRecoveryListeners = new WeakMap<EditorView, (draft: string) => void>();
+const tableModifierLinkClickListeners = new WeakMap<
+  EditorView,
+  (href: string, event: MouseEvent) => void
+>();
 const activeTableControllers = new WeakMap<EditorView, TableController>();
+
+export function subscribeTableModifierLinkClick(
+  view: EditorView,
+  listener: (href: string, event: MouseEvent) => void,
+): () => void {
+  tableModifierLinkClickListeners.set(view, listener);
+  return () => {
+    if (tableModifierLinkClickListeners.get(view) === listener) {
+      tableModifierLinkClickListeners.delete(view);
+    }
+  };
+}
 
 export function subscribeTableDraftRecovery(
   view: EditorView,
@@ -870,6 +886,17 @@ class TableController {
 
     this.table = document.createElement("table");
     this.table.className = "cm-md-table-widget";
+    this.table.addEventListener("click", (event) => {
+      if (!(event.metaKey || event.ctrlKey)) return;
+      if (!(event.target instanceof Element)) return;
+      const linkEl = event.target.closest<HTMLElement>("a[href], .cm-md-link[data-md-href]");
+      if (!linkEl) return;
+      const href = linkEl.getAttribute("data-md-href") ?? linkEl.getAttribute("href");
+      if (!href) return;
+      event.preventDefault();
+      event.stopPropagation();
+      tableModifierLinkClickListeners.get(this.view)?.(href, event);
+    });
     this.wrap.appendChild(this.table);
 
     this.rebuildTable();
@@ -1031,6 +1058,14 @@ class TableController {
   private bindCellEvents(cell: HTMLTableCellElement, row: number, col: number): void {
     cell.addEventListener("mousedown", (event) => {
       if (this.activeCell && this.activeCell.row === row && this.activeCell.col === col) {
+        return;
+      }
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.target instanceof Element &&
+        event.target.closest("a[href]")
+      ) {
+        event.stopPropagation();
         return;
       }
       if (this.view.state.readOnly) return;

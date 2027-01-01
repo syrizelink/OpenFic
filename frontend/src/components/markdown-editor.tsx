@@ -1893,6 +1893,23 @@ export function MarkdownEditor({
       if (editorModeRef.current !== "read") {
         const cmView = cmRef.current?.getView();
         if (!cmView) return null;
+        if (editorModeRef.current === "edit") {
+          const activeCellView = getActiveTableCellEditorView(cmView);
+          if (
+            activeCellView &&
+            activeCellView.contentDOM.contains(domRange.startContainer) &&
+            activeCellView.contentDOM.contains(domRange.endContainer)
+          ) {
+            const cellSel = getActiveTableCellSelectionInOuterDoc(cmView);
+            if (cellSel) {
+              return computePlainTextSelectionRange(
+                cmView.state.doc.toString(),
+                cellSel.from,
+                cellSel.to,
+              );
+            }
+          }
+        }
         try {
           if (
             cmView.contentDOM.contains(domRange.startContainer) &&

@@ -87,6 +87,7 @@ import {
   subscribeActiveTableCellSelection,
   subscribeActiveTableToolbar,
   subscribeTableDraftRecovery,
+  subscribeTableModifierLinkClick,
   syncActiveTableReadOnly,
   type ActiveTableToolbarState,
 } from "./table-widget";
@@ -595,6 +596,9 @@ export const CodeMirrorMarkdownEditor = memo(
             },
           });
         });
+        const unsubscribeTableLinkClick = subscribeTableModifierLinkClick(view, (href, event) => {
+          callbacksRef.current.onModifierLinkClick?.(href, event);
+        });
         emitSelection(view.state);
 
         const handleFontsLoaded = () => {
@@ -607,6 +611,7 @@ export const CodeMirrorMarkdownEditor = memo(
           unsubscribeTableToolbar();
           unsubscribeTableCellSelection();
           unsubscribeDraftRecovery();
+          unsubscribeTableLinkClick();
           fontSet?.removeEventListener("loadingdone", handleFontsLoaded);
           if (copyTimerRef.current !== null) {
             window.clearTimeout(copyTimerRef.current);
