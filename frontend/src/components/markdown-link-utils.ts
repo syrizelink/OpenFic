@@ -1,3 +1,5 @@
+import { markdownLanguage } from "@codemirror/lang-markdown";
+
 export type MarkdownLinkAction =
   | { kind: "anchor"; target: string }
   | { kind: "internal"; to: string }
@@ -118,59 +120,48 @@ export function findAnchorHeadingOffsetInMarkdown(source: string, target: string
 
   const lowerTarget = normalizedTarget.toLowerCase();
   const slugTarget = slugifyHeadingText(normalizedTarget);
-  const lines = source.split("\n");
-  let offset = 0;
-  let fence: { char: "`" | "~"; len: number } | null = null;
+  const tree = markdownLanguage.parser.parse(source);
+  let matchedOffset: number | null = null;
 
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] ?? "";
-    const lineOffset = offset;
-    offset += line.length + 1;
+  tree.iterate({
+    enter(node) {
+      if (matchedOffset !== null) return false;
+      const { name, from, to } = node;
+      if (name === "FencedCode" || name === "CodeBlock" || name === "HTMLBlock") {
+        return false;
+      }
 
-    const fenceMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) {
+      let headingText: string | null = null;
+      if (name.startsWith("ATXHeading")) {
+        const raw = source.slice(from, to);
+        const match = /^#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/.exec(raw);
+        headingText = (match ? match[1] : raw.replace(/^#{1,6}[ \t]*/, "")).trim();
+      } else if (name === "SetextHeading1" || name === "SetextHeading2") {
+        const lines = source.slice(from, to).split("\n");
+        if (lines.length >= 2) {
+          headingText = lines
+            .slice(0, -1)
+            .map((line, idx) => (idx === 0 ? line : line.replace(/^[ \t]*(?:>[ \t]*)+/, "")).trim())
+            .join(" ")
+            .trim();
+        }
+      }
+
+      if (!headingText) return undefined;
+      const plain = stripBasicInlineMarkdown(headingText);
       if (
-        fenceMatch &&
-        fenceMatch[1][0] === fence.char &&
-        fenceMatch[1].length >= fence.len &&
-        /^\s*$/.test(fenceMatch[2])
+        headingText.toLowerCase() === lowerTarget ||
+        plain.toLowerCase() === lowerTarget ||
+        (slugTarget &&
+          (slugifyHeadingText(headingText) === slugTarget ||
+            slugifyHeadingText(plain) === slugTarget))
       ) {
-        fence = null;
+        matchedOffset = from;
+        return false;
       }
-      continue;
-    }
-    if (fenceMatch) {
-      const markerChar = fenceMatch[1][0] as "`" | "~";
-      const info = fenceMatch[2];
-      if (markerChar !== "`" || !info.includes("`")) {
-        fence = { char: markerChar, len: fenceMatch[1].length };
-        continue;
-      }
-    }
+      return false;
+    },
+  });
 
-    let headingText: string | null = null;
-    const atxMatch = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
-    if (atxMatch) {
-      headingText = atxMatch[1].trim();
-    } else if (i + 1 < lines.length && line.trim().length > 0) {
-      const nextLine = lines[i + 1] ?? "";
-      if (/^ {0,3}(?:=+|-+)[ \t]*$/.test(nextLine)) {
-        headingText = line.trim();
-      }
-    }
-
-    if (!headingText) continue;
-    const plain = stripBasicInlineMarkdown(headingText);
-    if (
-      headingText.toLowerCase() === lowerTarget ||
-      plain.toLowerCase() === lowerTarget ||
-      (slugTarget &&
-        (slugifyHeadingText(headingText) === slugTarget ||
-          slugifyHeadingText(plain) === slugTarget))
-    ) {
-      return lineOffset;
-    }
-  }
-
-  return null;
+  return matchedOffset;
 }

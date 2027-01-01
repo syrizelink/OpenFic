@@ -81,6 +81,9 @@ import { createSourceMathHighlightExtension } from "./mathblock-widget";
 import { searchHighlightField, setSearchHighlightEffect } from "./search-extension";
 import { createSmartMarkdownKeymap, type SmartMarkdownCallbacks } from "./smart-editing";
 import {
+  applySourceEditToActiveTableCell,
+  getActiveTableCellEditorView,
+  subscribeActiveTableCellSelection,
   subscribeActiveTableToolbar,
   syncActiveTableReadOnly,
   type ActiveTableToolbarState,
@@ -115,8 +118,9 @@ export interface CodeMirrorMarkdownHandle {
   applyMinimalRemoteText: (nextText: string) => void;
   applyEdit: (
     transform: (text: string, selectionStart: number, selectionEnd: number) => SourceTextEditResult,
+    options?: { allowTableCell?: boolean },
   ) => void;
-  replaceRange: (from: number, to: number, insert: string) => void;
+  replaceRange: (from: number, to: number, insert: string, userEvent?: string) => void;
   replaceRanges: (edits: ReadonlyArray<{ from: number; to: number; insert: string }>) => void;
   getSelection: () => { from: number; to: number };
   setSelection: (from: number, to?: number) => void;
@@ -143,7 +147,7 @@ export interface CodeMirrorMarkdownEditorProps {
   onChange?: (info: CodeMirrorChangeInfo) => void;
   onSelectionChange?: (snapshot: CodeMirrorSelectionSnapshot) => void;
   onBlur?: () => void;
-  onBeforeUnmount?: (value: string) => void;
+  onBeforeUnmount?: (value: string, hasPendingComposition: boolean) => void;
   onCompositionEnd?: (value: string) => void;
   onModifierLinkClick?: (href: string, event: MouseEvent) => void;
   onModifierFootnoteClick?: (label: string, event: MouseEvent) => void;
@@ -457,6 +461,30 @@ export const CodeMirrorMarkdownEditor = memo(
               ),
               EditorView.updateListener.of((update) => {
                 if (update.docChanged) {
+                  // Keep hovered code-block toolbar pinned to the same block across edits or close it.
+                  setHoveredCodeBlock((prev) => {
+                    if (!prev) return prev;
+                    const mapped = update.changes.mapPos(prev.openLineFrom, 1);
+                    const cb = findClosedFencedCodeContainingPos(update.state, mapped);
+                    if (!cb || cb.openLineFrom !== mapped) {
+                      isSelectOpenRef.current = false;
+                      return null;
+                    }
+                    const wrapped = isCodeBlockWrapped(update.state, cb.openLineFrom);
+                    if (
+                      prev.openLineFrom === cb.openLineFrom &&
+                      prev.language === cb.language &&
+                      prev.wrapped === wrapped
+                    ) {
+                      return prev;
+                    }
+                    return {
+                      ...prev,
+                      openLineFrom: cb.openLineFrom,
+                      language: cb.language,
+                      wrapped,
+                    };
+                  });
                   const isRemote = update.transactions.some((tr) =>
                     tr.annotation(remoteSyncAnnotation),
                   );
@@ -483,6 +511,8 @@ export const CodeMirrorMarkdownEditor = memo(
                     compositionFlushRafRef.current = null;
                     isComposingPendingEndRef.current = false;
                     if (viewRef.current !== editorView) return;
+                    // If a new composition started before this deferred flush ran, let the new one flush.
+                    if (editorView.compositionStarted) return;
                     callbacksRef.current.onCompositionEnd?.(editorView.state.doc.toString());
                   };
                   // Desktop CM6 flushes pending composition records in microtask 1;
@@ -542,6 +572,11 @@ export const CodeMirrorMarkdownEditor = memo(
 
         viewRef.current = view;
         const unsubscribeTableToolbar = subscribeActiveTableToolbar(view, setActiveTableToolbar);
+        const unsubscribeTableCellSelection = subscribeActiveTableCellSelection(view, () => {
+          if (viewRef.current === view) {
+            emitSelection(view.state);
+          }
+        });
         emitSelection(view.state);
 
         const handleFontsLoaded = () => {
@@ -552,6 +587,7 @@ export const CodeMirrorMarkdownEditor = memo(
 
         return () => {
           unsubscribeTableToolbar();
+          unsubscribeTableCellSelection();
           fontSet?.removeEventListener("loadingdone", handleFontsLoaded);
           if (copyTimerRef.current !== null) {
             window.clearTimeout(copyTimerRef.current);
@@ -577,7 +613,10 @@ export const CodeMirrorMarkdownEditor = memo(
         return () => {
           const view = viewRef.current;
           if (view) {
-            callbacksRef.current.onBeforeUnmount?.(view.state.doc.toString());
+            callbacksRef.current.onBeforeUnmount?.(
+              view.state.doc.toString(),
+              isComposingPendingEndRef.current || view.compositionStarted,
+            );
           }
         };
       }, []);
@@ -682,9 +721,15 @@ export const CodeMirrorMarkdownEditor = memo(
               annotations: [remoteSyncAnnotation.of(true), Transaction.addToHistory.of(false)],
             });
           },
-          applyEdit: (transform) => {
+          applyEdit: (transform, options) => {
             const view = viewRef.current;
             if (!view || view.state.readOnly) return;
+            if (modeRef.current === "edit" && getActiveTableCellEditorView(view)) {
+              if (options?.allowTableCell) {
+                applySourceEditToActiveTableCell(view, transform);
+              }
+              return;
+            }
             const current = view.state.doc.toString();
             const { from, to } = view.state.selection.main;
             const result = transform(current, from, to);
@@ -697,17 +742,18 @@ export const CodeMirrorMarkdownEditor = memo(
             });
             view.focus();
           },
-          replaceRange: (from, to, insert) => {
+          replaceRange: (from, to, insert, userEvent = "input") => {
             const view = viewRef.current;
             if (!view || view.state.readOnly) return;
+            const normalizedInsert = insert.replace(/\r\n?/g, "\n");
             const len = view.state.doc.length;
             const clampedFrom = Math.max(0, Math.min(from, len));
             const clampedTo = Math.max(clampedFrom, Math.min(to, len));
             view.dispatch({
-              changes: { from: clampedFrom, to: clampedTo, insert },
-              selection: { anchor: clampedFrom + insert.length },
+              changes: { from: clampedFrom, to: clampedTo, insert: normalizedInsert },
+              selection: { anchor: clampedFrom + normalizedInsert.length },
               scrollIntoView: true,
-              userEvent: "input",
+              userEvent,
             });
           },
           replaceRanges: (edits) => {
@@ -975,7 +1021,7 @@ export const CodeMirrorMarkdownEditor = memo(
           const view = viewRef.current;
           if (!view || view.state.readOnly || !hoveredCodeBlock) return;
           const cb = findClosedFencedCodeContainingPos(view.state, hoveredCodeBlock.openLineFrom);
-          if (!cb) return;
+          if (!cb || cb.openLineFrom !== hoveredCodeBlock.openLineFrom) return;
           const lang = nextValue === PLAIN_TEXT_LANG_VALUE ? "" : nextValue;
           const nextOpenLine = `${cb.prefix}${cb.fence}${lang}`;
           view.dispatch({
@@ -992,8 +1038,10 @@ export const CodeMirrorMarkdownEditor = memo(
       const handleCodeBlockToggleWrap = useCallback(() => {
         const view = viewRef.current;
         if (!view || !hoveredCodeBlock) return;
+        const cb = findClosedFencedCodeContainingPos(view.state, hoveredCodeBlock.openLineFrom);
+        if (!cb || cb.openLineFrom !== hoveredCodeBlock.openLineFrom) return;
         view.dispatch({
-          effects: toggleCodeBlockWrapEffect.of(hoveredCodeBlock.openLineFrom),
+          effects: toggleCodeBlockWrapEffect.of(cb.openLineFrom),
         });
         view.requestMeasure();
         setHoveredCodeBlock((prev) => (prev ? { ...prev, wrapped: !prev.wrapped } : prev));
@@ -1003,7 +1051,7 @@ export const CodeMirrorMarkdownEditor = memo(
         const view = viewRef.current;
         if (!view || !hoveredCodeBlock) return;
         const cb = findClosedFencedCodeContainingPos(view.state, hoveredCodeBlock.openLineFrom);
-        if (!cb) return;
+        if (!cb || cb.openLineFrom !== hoveredCodeBlock.openLineFrom) return;
         let bodyText = "";
         if (cb.hasBody) {
           const firstLine = view.state.doc.line(cb.firstBodyLine);

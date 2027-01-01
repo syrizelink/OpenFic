@@ -294,14 +294,41 @@ function isInlineWhitespace(code: number): boolean {
 export function findInlineMathSpansOnLine(lineText: string, lineFrom = 0): InlineMathSpan[] {
   if (!lineText || !lineText.includes("$")) return [];
   const len = lineText.length;
-  const candidates: Array<{ pos: number; canOpen: boolean; canClose: boolean }> = [];
-  let lastCanCloseIdx = -1;
+
+  // First pass (O(n)): collect all unescaped single `$` closing candidates regardless of backticks,
+  // so backticks inside an already-opened math span (e.g. `$\text{`}$`) cannot hide its closer.
+  const closePositions: number[] = [];
+  for (let i = 0; i < len; ) {
+    if (lineText.charCodeAt(i) === 36 /* $ */ && !isEscaped(lineText, i)) {
+      let runEnd = i + 1;
+      while (runEnd < len && lineText.charCodeAt(runEnd) === 36) runEnd += 1;
+      if (runEnd - i > 1) {
+        i = runEnd;
+        continue;
+      }
+      const nextChar = i + 1 < len ? lineText.charCodeAt(i + 1) : -1;
+      const canClose =
+        i > 0 &&
+        !isInlineWhitespace(lineText.charCodeAt(i - 1)) &&
+        (nextChar === -1 || !isAsciiDigit(nextChar));
+      if (canClose) {
+        closePositions.push(i);
+      }
+    }
+    i += 1;
+  }
+
+  if (closePositions.length === 0) return [];
+
+  // Second pass (O(n)): skip inline code only while outside math, and pair openers linearly.
+  const spans: InlineMathSpan[] = [];
   let cursor = 0;
+  let closeIdx = 0;
 
   while (cursor < len) {
     const ch = lineText.charCodeAt(cursor);
 
-    // Skip inline code spans (`...`).
+    // Skip inline code spans (`...`) outside math.
     if (ch === 96 /* ` */ && !isEscaped(lineText, cursor)) {
       let ticks = 1;
       while (cursor + ticks < len && lineText.charCodeAt(cursor + ticks) === 96) {
@@ -317,7 +344,6 @@ export function findInlineMathSpansOnLine(lineText: string, lineFrom = 0): Inlin
       continue;
     }
 
-    // Collect unescaped single `$` positions (skipping `$$` or longer runs).
     if (ch === 36 /* $ */ && !isEscaped(lineText, cursor)) {
       let runEnd = cursor + 1;
       while (runEnd < len && lineText.charCodeAt(runEnd) === 36) runEnd += 1;
@@ -325,44 +351,27 @@ export function findInlineMathSpansOnLine(lineText: string, lineFrom = 0): Inlin
         cursor = runEnd;
         continue;
       }
-      const canOpen = cursor + 1 < len && !isInlineWhitespace(lineText.charCodeAt(cursor + 1));
-      const nextChar = cursor + 1 < len ? lineText.charCodeAt(cursor + 1) : -1;
-      const canClose =
-        cursor > 0 &&
-        !isInlineWhitespace(lineText.charCodeAt(cursor - 1)) &&
-        (nextChar === -1 || !isAsciiDigit(nextChar));
-      if (canClose) lastCanCloseIdx = candidates.length;
-      candidates.push({ pos: cursor, canOpen, canClose });
+      if (cursor + 1 < len && !isInlineWhitespace(lineText.charCodeAt(cursor + 1))) {
+        while (closeIdx < closePositions.length && closePositions[closeIdx] <= cursor + 1) {
+          closeIdx += 1;
+        }
+        if (closeIdx >= closePositions.length) break;
+        const foundClose = closePositions[closeIdx];
+        const latex = lineText.slice(cursor + 1, foundClose);
+        if (latex.trim().length > 0) {
+          spans.push({
+            from: lineFrom + cursor,
+            to: lineFrom + foundClose + 1,
+            latex,
+          });
+          closeIdx += 1;
+          cursor = foundClose + 1;
+          continue;
+        }
+      }
     }
 
     cursor += 1;
-  }
-
-  if (lastCanCloseIdx <= 0) return [];
-
-  const spans: InlineMathSpan[] = [];
-  let closeIdx = 0;
-  for (let openIdx = 0; openIdx < lastCanCloseIdx; openIdx += 1) {
-    const opener = candidates[openIdx];
-    if (!opener.canOpen) continue;
-    if (closeIdx <= openIdx) closeIdx = openIdx + 1;
-    while (closeIdx <= lastCanCloseIdx && !candidates[closeIdx].canClose) {
-      closeIdx += 1;
-    }
-    if (closeIdx > lastCanCloseIdx) break;
-    const closer = candidates[closeIdx];
-    if (closer.pos > opener.pos + 1) {
-      const latex = lineText.slice(opener.pos + 1, closer.pos);
-      if (latex.trim().length > 0) {
-        spans.push({
-          from: lineFrom + opener.pos,
-          to: lineFrom + closer.pos + 1,
-          latex,
-        });
-        openIdx = closeIdx;
-        closeIdx += 1;
-      }
-    }
   }
 
   return spans;

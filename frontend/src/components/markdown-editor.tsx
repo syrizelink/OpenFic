@@ -58,6 +58,7 @@ import {
 } from "./markdown-cm/codemirror-markdown-editor";
 import {
   captureActiveTableCellContext,
+  getActiveTableCellEditorView,
   replaceTableCellContextRange,
   type TableCellContextSnapshot,
 } from "./markdown-cm/table-widget";
@@ -983,15 +984,6 @@ export function MarkdownEditor({
     [sharedDocument],
   );
 
-  const handleCmBeforeUnmount = useCallback(
-    (latestMarkdown: string) => {
-      if (localSyncTimerRef.current) {
-        flushLocalEdits(latestMarkdown);
-      }
-    },
-    [flushLocalEdits],
-  );
-
   const scheduleLocalFlush = useCallback(() => {
     if (sharedDocument && isCmComposingRef.current) return;
     if (localSyncTimerRef.current) {
@@ -1147,26 +1139,35 @@ export function MarkdownEditor({
   const syncToolbarAndPluginSelection = useCallback(() => {
     const snapshot = cmSelectionRef.current;
     const cmView = cmRef.current?.getView();
+    const activeCellView =
+      editorModeRef.current === "edit" ? getActiveTableCellEditorView(cmView) : null;
     if (editorModeRef.current !== "read" && cmView) {
-      const doc = cmView.state.doc;
-      const selFrom = Math.max(0, Math.min(snapshot.from, doc.length));
-      const selTo = Math.max(selFrom, Math.min(snapshot.to, doc.length));
+      const targetView = activeCellView ?? cmView;
+      const doc = targetView.state.doc;
+      const selFrom = activeCellView
+        ? targetView.state.selection.main.from
+        : Math.max(0, Math.min(snapshot.from, doc.length));
+      const selTo = activeCellView
+        ? targetView.state.selection.main.to
+        : Math.max(selFrom, Math.min(snapshot.to, doc.length));
       const startLine = doc.lineAt(selFrom);
       const endLine = doc.lineAt(selTo);
       const slice = doc.sliceString(startLine.from, endLine.to);
 
       let isCodeBlock = false;
-      syntaxTree(cmView.state).iterate({
-        from: selFrom,
-        to: selTo,
-        enter(node) {
-          if (node.name === "FencedCode") {
-            isCodeBlock = node.from <= selFrom && node.to >= selTo;
-            return false;
-          }
-          return undefined;
-        },
-      });
+      if (!activeCellView) {
+        syntaxTree(cmView.state).iterate({
+          from: selFrom,
+          to: selTo,
+          enter(node) {
+            if (node.name === "FencedCode") {
+              isCodeBlock = node.from <= selFrom && node.to >= selTo;
+              return false;
+            }
+            return undefined;
+          },
+        });
+      }
 
       const localState = inspectSourceSelection(
         slice,
@@ -1217,6 +1218,7 @@ export function MarkdownEditor({
 
     if (
       editorModeRef.current !== "read" &&
+      !activeCellView &&
       onSelectionChangeRef.current &&
       (shouldEmitSelectionChangeRef.current?.() ?? true)
     ) {
@@ -1338,6 +1340,24 @@ export function MarkdownEditor({
       sharedDocument,
       updateDocStatsFromText,
     ],
+  );
+
+  const handleCmBeforeUnmount = useCallback(
+    (latestMarkdown: string, hasPendingComposition: boolean) => {
+      if (
+        sharedDocument &&
+        (hasPendingComposition ||
+          isCmComposingRef.current ||
+          pendingRemoteDeltasRef.current.length > 0)
+      ) {
+        handleCmCompositionEnd(latestMarkdown);
+        return;
+      }
+      if (localSyncTimerRef.current || hasPendingComposition || isCmComposingRef.current) {
+        flushLocalEdits(latestMarkdown);
+      }
+    },
+    [flushLocalEdits, handleCmCompositionEnd, sharedDocument],
   );
 
   const handleCmSelectionChange = useCallback(
@@ -1946,7 +1966,7 @@ export function MarkdownEditor({
           }
           // Abort deletion if the document changed while awaiting clipboard write.
           if ((cmRef.current?.getValue() ?? sourceMarkdownRef.current) !== text) return;
-          cmRef.current?.replaceRange(sel.from, sel.to, "");
+          cmRef.current?.replaceRange(sel.from, sel.to, "", "delete.cut");
         },
       },
       {
@@ -2018,24 +2038,29 @@ export function MarkdownEditor({
       setHeading: (value) =>
         cmRef.current?.applyEdit((text, start, end) => setSourceHeading(text, start, end, value)),
       toggleBold: () =>
-        cmRef.current?.applyEdit((text, start, end) =>
-          toggleSourceInlineWrap(text, start, end, "**"),
+        cmRef.current?.applyEdit(
+          (text, start, end) => toggleSourceInlineWrap(text, start, end, "**"),
+          { allowTableCell: true },
         ),
       toggleItalic: () =>
-        cmRef.current?.applyEdit((text, start, end) =>
-          toggleSourceInlineWrap(text, start, end, "*"),
+        cmRef.current?.applyEdit(
+          (text, start, end) => toggleSourceInlineWrap(text, start, end, "*"),
+          { allowTableCell: true },
         ),
       toggleStrike: () =>
-        cmRef.current?.applyEdit((text, start, end) =>
-          toggleSourceInlineWrap(text, start, end, "~~"),
+        cmRef.current?.applyEdit(
+          (text, start, end) => toggleSourceInlineWrap(text, start, end, "~~"),
+          { allowTableCell: true },
         ),
       toggleUnderline: () =>
-        cmRef.current?.applyEdit((text, start, end) =>
-          toggleSourceInlineWrap(text, start, end, "<u>", "</u>"),
+        cmRef.current?.applyEdit(
+          (text, start, end) => toggleSourceInlineWrap(text, start, end, "<u>", "</u>"),
+          { allowTableCell: true },
         ),
       toggleCode: () =>
-        cmRef.current?.applyEdit((text, start, end) =>
-          toggleSourceInlineWrap(text, start, end, "`"),
+        cmRef.current?.applyEdit(
+          (text, start, end) => toggleSourceInlineWrap(text, start, end, "`"),
+          { allowTableCell: true },
         ),
       toggleBlockquote: () =>
         cmRef.current?.applyEdit((text, start, end) =>
@@ -2043,15 +2068,26 @@ export function MarkdownEditor({
         ),
       toggleCodeBlock: () =>
         cmRef.current?.applyEdit((text, start, end) => toggleSourceCodeBlock(text, start, end)),
-      getLinkContext: () => ({
-        initialHref: cmToolbarSelectionStateRef.current?.linkMatch?.href ?? "",
-        hasSelection: cmSelectionRef.current.to > cmSelectionRef.current.from,
-        isLinkActive: cmToolbarSelectionStateRef.current?.linkMatch !== null,
-      }),
+      getLinkContext: () => {
+        const cellView =
+          editorModeRef.current === "edit"
+            ? getActiveTableCellEditorView(cmRef.current?.getView())
+            : null;
+        const sel = cellView ? cellView.state.selection.main : cmSelectionRef.current;
+        return {
+          initialHref: cmToolbarSelectionStateRef.current?.linkMatch?.href ?? "",
+          hasSelection: sel.to > sel.from,
+          isLinkActive: cmToolbarSelectionStateRef.current?.linkMatch !== null,
+        };
+      },
       applyLink: (href) =>
-        cmRef.current?.applyEdit((text, start, end) => applySourceLink(text, start, end, href)),
+        cmRef.current?.applyEdit((text, start, end) => applySourceLink(text, start, end, href), {
+          allowTableCell: true,
+        }),
       toggleLinkInline: () =>
-        cmRef.current?.applyEdit((text, start, end) => toggleSourceLinkInline(text, start, end)),
+        cmRef.current?.applyEdit((text, start, end) => toggleSourceLinkInline(text, start, end), {
+          allowTableCell: true,
+        }),
       getFootnoteContext: () => {
         const refMatch = cmToolbarSelectionStateRef.current?.footnoteRefMatch ?? null;
         const liveMarkdown = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
