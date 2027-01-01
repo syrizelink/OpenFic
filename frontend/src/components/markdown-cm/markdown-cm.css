@@ -552,13 +552,15 @@
 
 .cm-markdown-live .cm-md-task-checkbox[data-checked="true"]::after {
   content: "";
-  display: block;
+  position: absolute;
+  top: 50%;
+  left: 50%;
   width: 0.28em;
   height: 0.54em;
-  margin-top: -0.12em;
+  margin-top: -0.06em;
   border: solid #fff;
   border-width: 0 0.13em 0.13em 0;
-  transform: rotate(45deg);
+  transform: translate(-50%, -50%) rotate(45deg);
 }
 
 .cm-markdown-live .cm-md-task-done {
