@@ -189,7 +189,7 @@ export const NoteTreeItem = memo(function NoteTreeItem({
         : isActive
           ? "var(--accent-a3)"
           : isHovered
-            ? "var(--accent-a2)"
+            ? "var(--theme-list-hover-background)"
             : "transparent";
 
   const style = {
@@ -432,6 +432,7 @@ export const NoteTreeItem = memo(function NoteTreeItem({
           left: 0,
           right: 0,
           background: rowBackground,
+          transition: "background-color 0.15s ease",
           boxShadow: highlight ? "inset 0 0 0 1.5px var(--accent-a8)" : undefined,
           borderRadius: 6,
           pointerEvents: "none",

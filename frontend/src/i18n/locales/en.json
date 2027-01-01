@@ -728,7 +728,28 @@
     "chapterMode": {
       "switchToRead": "Switch to reading mode",
       "switchToEdit": "Switch to edit mode"
-    }
+    },
+    "table": {
+      "insertRowAbove": "Insert row above",
+      "insertRowBelow": "Insert row below",
+      "deleteRow": "Delete row",
+      "insertColLeft": "Insert column left",
+      "insertColRight": "Insert column right",
+      "deleteCol": "Delete column",
+      "alignLeft": "Align left",
+      "alignCenter": "Align center",
+      "alignRight": "Align right"
+    },
+    "codeBlockControls": {
+      "plainText": "Plain Text",
+      "selectLanguage": "Select language",
+      "toggleWrap": "Word wrap",
+      "copy": "Copy code",
+      "copied": "Copied"
+    },
+    "cellChangedRetry": "Cell content changed. Please try again.",
+    "cellDraftRecoveredHint": "The editing cell was changed or deleted remotely. Your uncommitted text was kept.",
+    "copyDraft": "Copy draft"
   },
   "worldInfo": {
     "title": "World Book",

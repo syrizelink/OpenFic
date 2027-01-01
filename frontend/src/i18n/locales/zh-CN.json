@@ -726,7 +726,28 @@
     "chapterMode": {
       "switchToRead": "切换到阅读模式",
       "switchToEdit": "切换到编辑模式"
-    }
+    },
+    "table": {
+      "insertRowAbove": "上方插入行",
+      "insertRowBelow": "下方插入行",
+      "deleteRow": "删除当前行",
+      "insertColLeft": "左侧插入列",
+      "insertColRight": "右侧插入列",
+      "deleteCol": "删除当前列",
+      "alignLeft": "左对齐",
+      "alignCenter": "居中对齐",
+      "alignRight": "右对齐"
+    },
+    "codeBlockControls": {
+      "plainText": "纯文本",
+      "selectLanguage": "选择代码语言",
+      "toggleWrap": "自动换行",
+      "copy": "复制代码",
+      "copied": "已复制"
+    },
+    "cellChangedRetry": "单元格内容已变更，请重新操作",
+    "cellDraftRecoveredHint": "正在编辑的单元格已被远端修改或删除，未提交内容已保留",
+    "copyDraft": "复制草稿"
   },
   "worldInfo": {
     "title": "世界书",

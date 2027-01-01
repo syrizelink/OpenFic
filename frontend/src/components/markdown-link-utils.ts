@@ -1,3 +1,5 @@
+import { markdownLanguage } from "@codemirror/lang-markdown";
+
 export type MarkdownLinkAction =
   | { kind: "anchor"; target: string }
   | { kind: "internal"; to: string }
@@ -100,4 +102,66 @@ export function findAnchorHeadingElement(
   }
 
   return null;
+}
+
+function stripBasicInlineMarkdown(text: string): string {
+  return text
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/(\*\*|__|~~|\*|_)/g, "")
+    .trim();
+}
+
+export function findAnchorHeadingOffsetInMarkdown(source: string, target: string): number | null {
+  const normalizedTarget = target.trim();
+  if (!normalizedTarget || !source) return null;
+
+  const lowerTarget = normalizedTarget.toLowerCase();
+  const slugTarget = slugifyHeadingText(normalizedTarget);
+  const tree = markdownLanguage.parser.parse(source);
+  let matchedOffset: number | null = null;
+
+  tree.iterate({
+    enter(node) {
+      if (matchedOffset !== null) return false;
+      const { name, from, to } = node;
+      if (name === "FencedCode" || name === "CodeBlock" || name === "HTMLBlock") {
+        return false;
+      }
+
+      let headingText: string | null = null;
+      if (name.startsWith("ATXHeading")) {
+        const raw = source.slice(from, to);
+        const match = /^#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/.exec(raw);
+        headingText = (match ? match[1] : raw.replace(/^#{1,6}[ \t]*/, "")).trim();
+      } else if (name === "SetextHeading1" || name === "SetextHeading2") {
+        const lines = source.slice(from, to).split("\n");
+        if (lines.length >= 2) {
+          headingText = lines
+            .slice(0, -1)
+            .map((line, idx) => (idx === 0 ? line : line.replace(/^[ \t]*(?:>[ \t]*)+/, "")).trim())
+            .join(" ")
+            .trim();
+        }
+      }
+
+      if (!headingText) return undefined;
+      const plain = stripBasicInlineMarkdown(headingText);
+      if (
+        headingText.toLowerCase() === lowerTarget ||
+        plain.toLowerCase() === lowerTarget ||
+        (slugTarget &&
+          (slugifyHeadingText(headingText) === slugTarget ||
+            slugifyHeadingText(plain) === slugTarget))
+      ) {
+        matchedOffset = from;
+        return false;
+      }
+      return false;
+    },
+  });
+
+  return matchedOffset;
 }
