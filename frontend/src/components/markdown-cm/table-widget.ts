@@ -33,6 +33,7 @@ import {
   insertTableColumn,
   insertTableRow,
   parseMarkdownTable,
+  sanitizeCellInput,
   setTableColumnAlignment,
   type ParsedTable,
   type TableAlignment,
@@ -60,6 +61,36 @@ function cellMarkdownToEditorDoc(raw: string): string {
 
 function editorDocToCellMarkdown(doc: string): string {
   return doc.replace(/\r\n?/g, "\n").replace(/\n/g, "<br>");
+}
+
+// Maps a caret offset from unescaped cell editor text through `trim()` and `sanitizeCellInput()`
+// (matching `cellMarkdownToEditorDoc(sanitizeCellInput(doc.trim()))`) so escaping `|` -> `\|`
+// never shifts the caret in front of the pipe.
+function mapCellCaretToEscapedDoc(rawDoc: string, pos: number): number {
+  const leadingTrim = rawDoc.length - rawDoc.trimStart().length;
+  const trimmedEnd = rawDoc.trimEnd().length;
+  const clampedPos = Math.max(leadingTrim, Math.min(pos, trimmedEnd));
+  let out = 0;
+  let backslashes = 0;
+  for (let i = leadingTrim; i < clampedPos; i += 1) {
+    const ch = rawDoc[i];
+    if (ch === "\r" && rawDoc[i + 1] === "\n") {
+      backslashes = 0;
+      continue;
+    }
+    if (ch === "\\") {
+      backslashes += 1;
+      out += 1;
+      continue;
+    }
+    if (ch === "|" && backslashes % 2 === 0) {
+      out += 2;
+    } else {
+      out += 1;
+    }
+    backslashes = 0;
+  }
+  return out;
 }
 
 function appendInlineMarkdownSegment(parent: HTMLElement, text: string): void {
@@ -678,6 +709,8 @@ class TableController {
   activeCellView: EditorView | null = null;
   isComposing = false;
   composingBaseDoc: string | null = null;
+  unmatchedComposingDraft: { row: number; col: number; baseDoc: string; localDoc: string } | null =
+    null;
   compositionFlushRaf: number | null = null;
   suppressCellCommit = false;
   pendingFocus: ActiveCellCoord | null = null;
@@ -923,8 +956,11 @@ class TableController {
         if (pendingComposing) {
           const candidates: Array<[number, number]> = [
             [pendingComposing.row, pendingComposing.col],
+            [pendingComposing.row - 1, pendingComposing.col],
             [pendingComposing.row + 1, pendingComposing.col],
+            [pendingComposing.row, pendingComposing.col - 1],
             [pendingComposing.row, pendingComposing.col + 1],
+            [pendingComposing.row - 1, pendingComposing.col - 1],
             [pendingComposing.row + 1, pendingComposing.col + 1],
           ];
           for (const [r, c] of candidates) {
@@ -937,15 +973,14 @@ class TableController {
               break;
             }
           }
-          if (
-            !matchedSurvivingCell &&
-            pendingComposing.row < nextParsed.allRows.length &&
-            pendingComposing.col < nextParsed.cols
-          ) {
-            targetRow = pendingComposing.row;
-            targetCol = pendingComposing.col;
-            matchedSurvivingCell = true;
-          }
+        }
+        if (pendingComposing && !matchedSurvivingCell) {
+          // Do not merge a composing draft into an unrelated neighbor occupying the same coordinates.
+          this.unmatchedComposingDraft = pendingComposing;
+          this.isComposing = false;
+          this.composingBaseDoc = null;
+          this.tryConsumePendingRestore();
+          return;
         }
         this.activateCell(targetRow, targetCol, "end", prevCaretStart, prevCaretEnd);
         if (pendingComposing && matchedSurvivingCell && this.activeCellView) {
@@ -979,7 +1014,8 @@ class TableController {
           }
           if (hadCompositionFlag) {
             this.isComposing = true;
-            this.composingBaseDoc = pendingComposing.baseDoc;
+            // Advance baseline to the already-merged remote version so subsequent commits don't double-apply remote edits.
+            this.composingBaseDoc = latestRemoteDoc;
           } else {
             this.composingBaseDoc = null;
             const tableFrom = this.from;
@@ -1021,8 +1057,14 @@ class TableController {
           const currentDoc = this.activeCellView.state.doc.toString();
           if (!this.isComposing && this.composingBaseDoc === null && currentDoc !== desiredDoc) {
             const sel = this.activeCellView.state.selection.main;
-            const anchor = Math.min(sel.anchor, desiredDoc.length);
-            const head = Math.min(sel.head, desiredDoc.length);
+            const isLocalEscapeSync =
+              desiredDoc === cellMarkdownToEditorDoc(sanitizeCellInput(currentDoc.trim()));
+            const anchor = isLocalEscapeSync
+              ? Math.min(mapCellCaretToEscapedDoc(currentDoc, sel.anchor), desiredDoc.length)
+              : Math.min(sel.anchor, desiredDoc.length);
+            const head = isLocalEscapeSync
+              ? Math.min(mapCellCaretToEscapedDoc(currentDoc, sel.head), desiredDoc.length)
+              : Math.min(sel.head, desiredDoc.length);
             this.activeCellView.dispatch({
               changes: { from: 0, to: currentDoc.length, insert: desiredDoc },
               selection: { anchor, head },
@@ -1126,12 +1168,14 @@ class TableController {
       const currentSlice = this.view.state.sliceDoc(replacement.from, replacement.to);
       if (currentSlice === replacement.insert) return;
       const sel = cellViewRef.state.selection.main;
+      const mappedAnchor = mapCellCaretToEscapedDoc(cellDoc, sel.anchor);
+      const mappedHead = mapCellCaretToEscapedDoc(cellDoc, sel.head);
       pendingRestore = {
         tableFrom: this.from,
         row: activeRow,
         col: activeCol,
-        caretStart: sel.anchor,
-        caretEnd: sel.head,
+        caretStart: mappedAnchor,
+        caretEnd: mappedHead,
       };
       const prevDoc = this.view.state.doc;
       this.view.dispatch({

@@ -141,6 +141,27 @@ export function findSourceFootnoteDefinitionContent(text: string, label: string)
   return match?.[1]?.trim() ?? "";
 }
 
+function collectInlineCodeRangesOnLine(line: string): Array<{ from: number; to: number }> {
+  const ranges: Array<{ from: number; to: number }> = [];
+  let cursor = 0;
+  while (cursor < line.length) {
+    if (line.charCodeAt(cursor) === 96 /* ` */) {
+      let tickCount = 1;
+      while (cursor + tickCount < line.length && line.charCodeAt(cursor + tickCount) === 96) {
+        tickCount += 1;
+      }
+      const closer = line.indexOf("`".repeat(tickCount), cursor + tickCount);
+      if (closer === -1) break;
+      const closeEnd = closer + tickCount;
+      ranges.push({ from: cursor, to: closeEnd });
+      cursor = closeEnd;
+      continue;
+    }
+    cursor += 1;
+  }
+  return ranges;
+}
+
 function isInsideInlineCodeOnLine(line: string, index: number): boolean {
   let cursor = 0;
   while (cursor < line.length) {
@@ -183,10 +204,20 @@ function findEnclosingStarWrap(
     canOpen: boolean;
     canClose: boolean;
   }
+  const codeRanges = line.includes("`") ? collectInlineCodeRangesOnLine(line) : [];
+  let codeRangeIdx = 0;
   const runs: StarRun[] = [];
   let i = 0;
   while (i < line.length) {
-    if (line.charCodeAt(i) === 42 /* * */ && !isInsideInlineCodeOnLine(line, i)) {
+    if (line.charCodeAt(i) === 42 /* * */) {
+      while (codeRangeIdx < codeRanges.length && codeRanges[codeRangeIdx].to <= i) {
+        codeRangeIdx += 1;
+      }
+      const activeCodeRange = codeRanges[codeRangeIdx];
+      if (activeCodeRange !== undefined && i >= activeCodeRange.from && i < activeCodeRange.to) {
+        i = activeCodeRange.to;
+        continue;
+      }
       let j = i + 1;
       while (j < line.length && line.charCodeAt(j) === 42) j += 1;
       if (i === 0 || line.charCodeAt(i - 1) !== 92 /* \ */) {
