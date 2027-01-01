@@ -79,7 +79,10 @@ export const activeTableCellAnchorField = StateField.define<ActiveTableCellAncho
       let deleted = next.deleted;
       if (!deleted) {
         tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-          if (fromA <= next!.from && toA >= next!.to && inserted.length === 0) {
+          if (
+            (fromA <= next!.from && toA >= next!.to && inserted.length === 0) ||
+            (fromA < next!.to && toA > next!.from && (fromA < next!.from || toA > next!.to))
+          ) {
             deleted = true;
           }
         });
@@ -656,6 +659,56 @@ export function getActiveTableCellSelectionInOuterDoc(
   const from = Math.max(anchor.from, Math.min(mapOffset(sel.from), anchor.to));
   const to = Math.max(from, Math.min(mapOffset(sel.to), anchor.to));
   return { from, to, text: cv.state.sliceDoc(sel.from, sel.to) };
+}
+
+export function resolveActiveTableCellPendingDoc(
+  view: EditorView | null | undefined,
+): { text: string; hadComposition: boolean } | null {
+  if (!view || view.state.readOnly) return null;
+  const ctrl = activeTableControllers.get(view);
+  const cv = ctrl?.activeCellView;
+  if (!ctrl || !ctrl.activeCell || !cv || !ctrl.parsed) return null;
+  const hadComposition =
+    ctrl.isComposing || ctrl.composingBaseDoc !== null || cv.compositionStarted || cv.composing;
+  if (!hadComposition) return null;
+
+  const { row, col } = ctrl.activeCell;
+  const rawCellDoc = cv.state.doc.toString();
+  const anchor = view.state.field(activeTableCellAnchorField, false);
+  if (anchor?.deleted) {
+    tableDraftRecoveryListeners.get(view)?.(rawCellDoc);
+    return null;
+  }
+
+  let cellDoc = rawCellDoc;
+  if (ctrl.composingBaseDoc !== null) {
+    const latestRemoteDoc = cellMarkdownToEditorDoc(ctrl.parsed.allRows[row]?.[col]?.text ?? "");
+    if (latestRemoteDoc !== ctrl.composingBaseDoc) {
+      const remoteDelta = textEditsToDelta(
+        computeTextEdits(ctrl.composingBaseDoc, latestRemoteDoc),
+        ctrl.composingBaseDoc.length,
+      );
+      const localEdits = computeTextEdits(ctrl.composingBaseDoc, cellDoc);
+      cellDoc = applyTextEditsToString(
+        latestRemoteDoc,
+        transformEditsThroughDelta(localEdits, remoteDelta),
+      );
+    }
+  }
+
+  const replacement = buildCellReplacement(
+    ctrl.raw,
+    ctrl.from,
+    row,
+    col,
+    editorDocToCellMarkdown(cellDoc),
+  );
+  if (!replacement) return null;
+  const outerDoc = view.state.doc.toString();
+  const nextDoc =
+    outerDoc.slice(0, replacement.from) + replacement.insert + outerDoc.slice(replacement.to);
+  if (nextDoc === outerDoc) return null;
+  return { text: nextDoc, hadComposition: true };
 }
 
 export function applySourceEditToActiveTableCell(

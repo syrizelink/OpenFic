@@ -83,6 +83,7 @@ import { createSmartMarkdownKeymap, type SmartMarkdownCallbacks } from "./smart-
 import {
   applySourceEditToActiveTableCell,
   getActiveTableCellEditorView,
+  resolveActiveTableCellPendingDoc,
   subscribeActiveTableCellSelection,
   subscribeActiveTableToolbar,
   subscribeTableDraftRecovery,
@@ -631,9 +632,12 @@ export const CodeMirrorMarkdownEditor = memo(
         return () => {
           const view = viewRef.current;
           if (view) {
+            const pendingCell = resolveActiveTableCellPendingDoc(view);
             callbacksRef.current.onBeforeUnmount?.(
-              view.state.doc.toString(),
-              isComposingPendingEndRef.current || view.compositionStarted,
+              pendingCell?.text ?? view.state.doc.toString(),
+              Boolean(pendingCell?.hadComposition) ||
+                isComposingPendingEndRef.current ||
+                view.compositionStarted,
             );
           }
         };
