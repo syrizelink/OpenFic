@@ -1219,16 +1219,22 @@ export function MarkdownEditor({
 
     if (
       editorModeRef.current !== "read" &&
-      !activeCellView &&
       onSelectionChangeRef.current &&
       (shouldEmitSelectionChangeRef.current?.() ?? true)
     ) {
       const text = cmView ? cmView.state.doc.toString() : sourceMarkdownRef.current;
-      const range = computePlainTextSelectionRange(text, snapshot.from, snapshot.to);
+      const cellSel =
+        editorModeRef.current === "edit" && activeCellView
+          ? getActiveTableCellSelectionInOuterDoc(cmView)
+          : null;
+      if (activeCellView && !cellSel) return;
+      const from = cellSel ? cellSel.from : snapshot.from;
+      const to = cellSel ? cellSel.to : snapshot.to;
+      const range = computePlainTextSelectionRange(text, from, to);
       onSelectionChangeRef.current({
-        from: snapshot.from,
-        to: snapshot.to,
-        text: text.slice(snapshot.from, snapshot.to),
+        from,
+        to,
+        text: cellSel ? cellSel.text : text.slice(from, to),
         ...range,
       });
     }
