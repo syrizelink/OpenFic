@@ -82,49 +82,54 @@ export function NotificationSettings({
   return (
     <Flex
       direction="column"
-      gap="3"
+      gap="5"
     >
       <Flex
-        align="center"
-        justify="between"
-        gap="4"
+        direction="column"
+        gap="2"
       >
         <Flex
-          direction="column"
-          gap="1"
+          align="center"
+          justify="between"
+          gap="4"
         >
-          <Text
-            size="2"
-            weight="medium"
+          <Flex
+            direction="column"
+            gap="1"
           >
-            {t("settings.notificationsEnabled")}
-          </Text>
+            <Text
+              size="2"
+              weight="medium"
+            >
+              {t("settings.notificationsEnabled")}
+            </Text>
+            <Text
+              size="1"
+              color="gray"
+            >
+              {t("settings.notificationsHint")}
+            </Text>
+          </Flex>
+          <Switch
+            checked={settings.notificationsEnabled}
+            disabled={isSaving || permission === "unsupported"}
+            aria-label={t("settings.notificationsEnabled")}
+            onCheckedChange={(checked) => void handleCheckedChange(checked)}
+          />
+        </Flex>
+        {permission === "denied" || permission === "unsupported" ? (
           <Text
             size="1"
-            color="gray"
+            color="red"
           >
-            {t("settings.notificationsHint")}
+            {t(
+              permission === "denied"
+                ? "settings.notificationsDenied"
+                : "settings.notificationsUnsupported",
+            )}
           </Text>
-        </Flex>
-        <Switch
-          checked={settings.notificationsEnabled}
-          disabled={isSaving || permission === "unsupported"}
-          aria-label={t("settings.notificationsEnabled")}
-          onCheckedChange={(checked) => void handleCheckedChange(checked)}
-        />
+        ) : null}
       </Flex>
-      {permission === "denied" || permission === "unsupported" ? (
-        <Text
-          size="1"
-          color="red"
-        >
-          {t(
-            permission === "denied"
-              ? "settings.notificationsDenied"
-              : "settings.notificationsUnsupported",
-          )}
-        </Text>
-      ) : null}
       {notificationEvents.map(({ key, labelKey, hintKey }) => (
         <Flex
           key={key}

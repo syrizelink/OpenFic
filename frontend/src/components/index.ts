@@ -61,3 +61,9 @@ export type { StepperNumberInputProps } from "./stepper-number-input";
 export { InfoTooltip } from "./info-tooltip";
 export { Tabs } from "./tabs";
 export type { TabsListProps } from "./tabs-list";
+export { SegmentedControl } from "./segmented-control";
+export type {
+  SegmentedControlItemProps,
+  SegmentedControlRootProps,
+  SegmentedControlSize,
+} from "./segmented-control";

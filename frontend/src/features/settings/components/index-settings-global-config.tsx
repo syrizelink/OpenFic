@@ -1,9 +1,8 @@
 import { Box, Flex, Text } from "@radix-ui/themes";
 import { useTranslation } from "react-i18next";
 
-import { MultiSelectField, UnitTextField } from "@/components";
+import { MultiSelectField, SegmentedControl, UnitTextField } from "@/components";
 import { ModelIdSelect, type ModelIdSelectOption } from "@/components/model-id-select";
-import { LabeledSelect } from "@/components/select";
 import type { IndexAutoStrategy, IndexMode } from "@/lib/index-status";
 
 import type { Settings } from "../lib/settings.types";
@@ -120,35 +119,59 @@ export function IndexSettingsGlobalConfig({
             />
           </Flex>
 
-          <LabeledSelect
-            label={t("index.enable")}
-            value={settings.indexMode}
-            options={modeOptions}
-            onChange={(value) => onModeChange(value as IndexMode)}
-            triggerStyle={FIELD_WIDTH}
-            labelSize="1"
-            labelWeight="regular"
-            labelColor="gray"
+          <Flex
+            direction="column"
             gap="1"
-            triggerClassName="select-trigger--background"
-            contentClassName="settings-background-panel"
-            disabled={isAgentSettingsLocked}
-          />
+          >
+            <Text
+              size="1"
+              color="gray"
+            >
+              {t("index.enable")}
+            </Text>
+            <SegmentedControl.Root
+              value={settings.indexMode}
+              aria-label={t("index.enable")}
+              onValueChange={(value) => onModeChange(value as IndexMode)}
+              disabled={isAgentSettingsLocked}
+            >
+              {modeOptions.map((option) => (
+                <SegmentedControl.Item
+                  key={option.value}
+                  value={option.value}
+                >
+                  {option.label}
+                </SegmentedControl.Item>
+              ))}
+            </SegmentedControl.Root>
+          </Flex>
 
-          <LabeledSelect
-            label={t("index.autoStrategy")}
-            value={settings.indexAutoStrategy}
-            options={autoStrategyOptions}
-            onChange={(value) => onAutoStrategyChange(value as IndexAutoStrategy)}
-            triggerStyle={FIELD_WIDTH}
-            labelSize="1"
-            labelWeight="regular"
-            labelColor="gray"
+          <Flex
+            direction="column"
             gap="1"
-            triggerClassName="select-trigger--background"
-            contentClassName="settings-background-panel"
-            disabled={isAgentSettingsLocked}
-          />
+          >
+            <Text
+              size="1"
+              color="gray"
+            >
+              {t("index.autoStrategy")}
+            </Text>
+            <SegmentedControl.Root
+              value={settings.indexAutoStrategy}
+              aria-label={t("index.autoStrategy")}
+              onValueChange={(value) => onAutoStrategyChange(value as IndexAutoStrategy)}
+              disabled={isAgentSettingsLocked}
+            >
+              {autoStrategyOptions.map((option) => (
+                <SegmentedControl.Item
+                  key={option.value}
+                  value={option.value}
+                >
+                  {option.label}
+                </SegmentedControl.Item>
+              ))}
+            </SegmentedControl.Root>
+          </Flex>
 
           {settings.indexMode === "selected" ? (
             <Box style={FULL_WIDTH_FIELD_STYLE}>

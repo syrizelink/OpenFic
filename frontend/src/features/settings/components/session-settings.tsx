@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ConfirmDialog, LabeledSelect, Spinner, StepperNumberInput, toast } from "@/components";
+import { ConfirmDialog, SegmentedControl, Spinner, StepperNumberInput, toast } from "@/components";
 import {
   clearAllPendingCollaborationEdits,
   hasPendingCollaborationEdits,
@@ -133,17 +133,20 @@ export function SessionSettings() {
               {t("settings.sessionProcessDisplayHint")}
             </Text>
           </Flex>
-          <LabeledSelect
-            triggerAriaLabel={t("settings.sessionProcessDisplay")}
+          <SegmentedControl.Root
+            aria-label={t("settings.sessionProcessDisplay")}
             value={processDisplayMode}
-            options={[
-              { value: "standard", label: t("settings.sessionProcessDisplayStandard") },
-              { value: "detailed", label: t("settings.sessionProcessDisplayDetailed") },
-            ]}
-            onChange={(value) => {
+            onValueChange={(value) => {
               if (value === "standard" || value === "detailed") setProcessDisplayMode(value);
             }}
-          />
+          >
+            <SegmentedControl.Item value="standard">
+              {t("settings.sessionProcessDisplayStandard")}
+            </SegmentedControl.Item>
+            <SegmentedControl.Item value="detailed">
+              {t("settings.sessionProcessDisplayDetailed")}
+            </SegmentedControl.Item>
+          </SegmentedControl.Root>
         </Flex>
         {fields.map(([key, , label]) => (
           <Flex
