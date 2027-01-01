@@ -632,6 +632,32 @@ export function getActiveTableCellEditorView(
   return ctrl?.activeCellView ?? null;
 }
 
+export function getActiveTableCellSelectionInOuterDoc(
+  view: EditorView | null | undefined,
+): { from: number; to: number; text: string } | null {
+  if (!view) return null;
+  const ctrl = activeTableControllers.get(view);
+  const cv = ctrl?.activeCellView;
+  if (!ctrl || !cv) return null;
+  const anchor = view.state.field(activeTableCellAnchorField, false);
+  if (!anchor || anchor.deleted) return null;
+  const rawSlice = view.state.sliceDoc(anchor.from, anchor.to);
+  const leadingSpaces = rawSlice.length - rawSlice.trimStart().length;
+  const cellDoc = cv.state.doc.toString();
+  const sel = cv.state.selection.main;
+  const mapOffset = (pos: number): number => {
+    let extra = 0;
+    const clamped = Math.max(0, Math.min(pos, cellDoc.length));
+    for (let i = 0; i < clamped; i += 1) {
+      if (cellDoc[i] === "\n") extra += 3; // `<br>` (4 chars) vs `\n` (1 char)
+    }
+    return anchor.from + leadingSpaces + clamped + extra;
+  };
+  const from = Math.max(anchor.from, Math.min(mapOffset(sel.from), anchor.to));
+  const to = Math.max(from, Math.min(mapOffset(sel.to), anchor.to));
+  return { from, to, text: cv.state.sliceDoc(sel.from, sel.to) };
+}
+
 export function applySourceEditToActiveTableCell(
   view: EditorView | null | undefined,
   transform: (text: string, selectionStart: number, selectionEnd: number) => SourceTextEditResult,
@@ -1021,7 +1047,6 @@ class TableController {
           // Resolve surviving cell strictly from the outer ChangeSet-mapped anchor rather than text heuristics.
           const anchor = view.state.field(activeTableCellAnchorField, false);
           if (anchor && !anchor.deleted) {
-            const mid = (anchor.from + anchor.to) / 2;
             outerLoop: for (let r = 0; r < nextParsed.allRows.length; r += 1) {
               const rowCells = nextParsed.allRows[r] ?? [];
               for (let c = 0; c < rowCells.length; c += 1) {
@@ -1029,7 +1054,8 @@ class TableController {
                 if (!cell) continue;
                 const cellFrom = this.from + cell.rawStart;
                 const cellTo = this.from + cell.rawEnd;
-                if (mid >= cellFrom && mid <= cellTo) {
+                // Require the entire mapped anchor to remain inside a single cell; never guess across multi-cell diffs.
+                if (anchor.from >= cellFrom && anchor.to <= cellTo) {
                   targetRow = r;
                   targetCol = c;
                   matchedSurvivingCell = true;

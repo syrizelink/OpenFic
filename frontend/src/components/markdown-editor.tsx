@@ -59,6 +59,7 @@ import {
 import {
   captureActiveTableCellContext,
   getActiveTableCellEditorView,
+  getActiveTableCellSelectionInOuterDoc,
   replaceTableCellContextRange,
   type TableCellContextSnapshot,
 } from "./markdown-cm/table-widget";
@@ -1780,6 +1781,14 @@ export function MarkdownEditor({
       getSelection: () => {
         if (editorModeRef.current !== "read") {
           const text = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
+          const cellSel =
+            editorModeRef.current === "edit"
+              ? getActiveTableCellSelectionInOuterDoc(cmRef.current?.getView())
+              : null;
+          if (cellSel) {
+            const range = computePlainTextSelectionRange(text, cellSel.from, cellSel.to);
+            return { from: cellSel.from, to: cellSel.to, text: cellSel.text, ...range };
+          }
           const sel = cmRef.current?.getSelection() ?? cmSelectionRef.current;
           const range = computePlainTextSelectionRange(text, sel.from, sel.to);
           return { from: sel.from, to: sel.to, text: text.slice(sel.from, sel.to), ...range };

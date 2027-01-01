@@ -162,26 +162,6 @@ function collectInlineCodeRangesOnLine(line: string): Array<{ from: number; to: 
   return ranges;
 }
 
-function isInsideInlineCodeOnLine(line: string, index: number): boolean {
-  let cursor = 0;
-  while (cursor < line.length) {
-    if (line.charCodeAt(cursor) === 96 /* ` */) {
-      let tickCount = 1;
-      while (cursor + tickCount < line.length && line.charCodeAt(cursor + tickCount) === 96) {
-        tickCount += 1;
-      }
-      const closer = line.indexOf("`".repeat(tickCount), cursor + tickCount);
-      if (closer === -1) return false;
-      const closeEnd = closer + tickCount;
-      if (index >= cursor && index < closeEnd) return true;
-      cursor = closeEnd;
-      continue;
-    }
-    cursor += 1;
-  }
-  return false;
-}
-
 export interface InlineWrapMatch {
   openStart: number;
   openEnd: number;
@@ -372,18 +352,27 @@ export function findEnclosingInlineWrap(
     return null;
   }
 
+  const codeRanges = line.includes("`") ? collectInlineCodeRangesOnLine(line) : [];
+  let codeRangeIdx = 0;
+  const isInCode = (pos: number): boolean => {
+    while (codeRangeIdx < codeRanges.length && codeRanges[codeRangeIdx].to <= pos) {
+      codeRangeIdx += 1;
+    }
+    const range = codeRanges[codeRangeIdx];
+    return range !== undefined && pos >= range.from && pos < range.to;
+  };
   let best: InlineWrapMatch | null = null;
   let bestLen = Infinity;
   let searchFrom = 0;
   while (searchFrom < line.length) {
     const openPos = line.indexOf(open, searchFrom);
     if (openPos === -1) break;
-    if (isInsideInlineCodeOnLine(line, openPos)) {
+    if (isInCode(openPos)) {
       searchFrom = openPos + open.length;
       continue;
     }
     let closePos = line.indexOf(close, openPos + open.length);
-    while (closePos !== -1 && isInsideInlineCodeOnLine(line, closePos)) {
+    while (closePos !== -1 && isInCode(closePos)) {
       closePos = line.indexOf(close, closePos + close.length);
     }
     if (closePos === -1) break;
