@@ -41,7 +41,7 @@ import {
   createLiveMathBlockGuard,
 } from "./mathblock-widget";
 import { isValidMarkdownTable } from "./table-utils";
-import { TableWidget } from "./table-widget";
+import { TableWidget, activeTableCellAnchorField } from "./table-widget";
 
 class SimpleLineGutterMarker extends GutterMarker {
   readonly elementClass: string;
@@ -1671,6 +1671,7 @@ const blockWidgetLineNumberExtension = lineNumberWidgetMarker.of((view, widget, 
 export function createLivePreviewExtension(): Extension {
   return [
     codeBlockWrapField,
+    activeTableCellAnchorField,
     livePreviewStructureField,
     activeTrailingBlankGutterField,
     livePreviewBlockField,

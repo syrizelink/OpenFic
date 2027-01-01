@@ -1822,6 +1822,26 @@ export function MarkdownEditor({
       },
       insertText: (text: string) => {
         if (isEditorLockedRef.current || editorModeRef.current === "read") return;
+        const activeCellView =
+          editorModeRef.current === "edit"
+            ? getActiveTableCellEditorView(cmRef.current?.getView())
+            : null;
+        if (activeCellView) {
+          const normalizedInsert = text.replace(/\r\n?/g, "\n");
+          const { from, to } = activeCellView.state.selection.main;
+          activeCellView.dispatch({
+            changes: { from, to, insert: normalizedInsert },
+            selection: { anchor: from + normalizedInsert.length },
+            userEvent: "input",
+          });
+          activeCellView.focus();
+          const next = cmRef.current?.getValue() ?? sourceMarkdownRef.current;
+          sourceMarkdownRef.current = next;
+          updateDocStatsFromText(next);
+          if (isSearchActiveRef.current) setSearchRevision((rev) => rev + 1);
+          flushLocalEdits();
+          return;
+        }
         if (cmRef.current) {
           const sel = cmRef.current.getSelection();
           cmRef.current.replaceRange(sel.from, sel.to, text);

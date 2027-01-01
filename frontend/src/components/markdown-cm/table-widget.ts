@@ -1,7 +1,7 @@
 import { defaultKeymap, redo, undo } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { syntaxTree } from "@codemirror/language";
-import { EditorState, type Range } from "@codemirror/state";
+import { EditorState, StateEffect, StateField, type Range } from "@codemirror/state";
 import {
   Decoration,
   EditorView,
@@ -63,16 +63,67 @@ function editorDocToCellMarkdown(doc: string): string {
   return doc.replace(/\r\n?/g, "\n").replace(/\n/g, "<br>");
 }
 
-// Maps a caret offset from unescaped cell editor text through `trim()` and `sanitizeCellInput()`
-// (matching `cellMarkdownToEditorDoc(sanitizeCellInput(doc.trim()))`) so escaping `|` -> `\|`
-// never shifts the caret in front of the pipe.
+export interface ActiveTableCellAnchor {
+  from: number;
+  to: number;
+  deleted: boolean;
+}
+
+export const setActiveTableCellAnchorEffect = StateEffect.define<ActiveTableCellAnchor | null>();
+
+export const activeTableCellAnchorField = StateField.define<ActiveTableCellAnchor | null>({
+  create: () => null,
+  update(prev, tr) {
+    let next = prev;
+    if (next && tr.docChanged) {
+      let deleted = next.deleted;
+      if (!deleted) {
+        tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+          if (fromA <= next!.from && toA >= next!.to && inserted.length === 0) {
+            deleted = true;
+          }
+        });
+      }
+      const nextFrom = tr.changes.mapPos(next.from, -1);
+      const nextTo = Math.max(nextFrom, tr.changes.mapPos(next.to, 1));
+      next = { from: nextFrom, to: nextTo, deleted };
+    }
+    for (const effect of tr.effects) {
+      if (effect.is(setActiveTableCellAnchorEffect)) {
+        next = effect.value;
+      }
+    }
+    return next;
+  },
+});
+
+// Maps a caret offset from unescaped cell editor text following commit order:
+// encode newlines to `<br>` first (preserving leading/trailing newlines across `trim()`),
+// then trim horizontal whitespace, escape unescaped `|`, and decode `<br>` back to `\n`.
 function mapCellCaretToEscapedDoc(rawDoc: string, pos: number): number {
-  const leadingTrim = rawDoc.length - rawDoc.trimStart().length;
-  const trimmedEnd = rawDoc.trimEnd().length;
-  const clampedPos = Math.max(leadingTrim, Math.min(pos, trimmedEnd));
+  let start = 0;
+  while (
+    start < rawDoc.length &&
+    rawDoc[start] !== "\n" &&
+    rawDoc[start] !== "\r" &&
+    /\s/.test(rawDoc[start])
+  ) {
+    start += 1;
+  }
+  let end = rawDoc.length;
+  while (
+    end > start &&
+    rawDoc[end - 1] !== "\n" &&
+    rawDoc[end - 1] !== "\r" &&
+    /\s/.test(rawDoc[end - 1])
+  ) {
+    end -= 1;
+  }
+  if (start >= end) return 0;
+  const clampedPos = Math.max(start, Math.min(pos, end));
   let out = 0;
   let backslashes = 0;
-  for (let i = leadingTrim; i < clampedPos; i += 1) {
+  for (let i = start; i < clampedPos; i += 1) {
     const ch = rawDoc[i];
     if (ch === "\r" && rawDoc[i + 1] === "\n") {
       backslashes = 0;
@@ -532,7 +583,20 @@ type TableToolbarListener = (state: ActiveTableToolbarState | null) => void;
 
 const tableToolbarListeners = new WeakMap<EditorView, TableToolbarListener>();
 const tableCellSelectionListeners = new WeakMap<EditorView, () => void>();
+const tableDraftRecoveryListeners = new WeakMap<EditorView, (draft: string) => void>();
 const activeTableControllers = new WeakMap<EditorView, TableController>();
+
+export function subscribeTableDraftRecovery(
+  view: EditorView,
+  listener: (draft: string) => void,
+): () => void {
+  tableDraftRecoveryListeners.set(view, listener);
+  return () => {
+    if (tableDraftRecoveryListeners.get(view) === listener) {
+      tableDraftRecoveryListeners.delete(view);
+    }
+  };
+}
 
 export function subscribeActiveTableToolbar(
   view: EditorView,
@@ -954,35 +1018,42 @@ class TableController {
         let targetCol = Math.min(prevActive.col, nextParsed.cols - 1);
         let matchedSurvivingCell = false;
         if (pendingComposing) {
-          const candidates: Array<[number, number]> = [
-            [pendingComposing.row, pendingComposing.col],
-            [pendingComposing.row - 1, pendingComposing.col],
-            [pendingComposing.row + 1, pendingComposing.col],
-            [pendingComposing.row, pendingComposing.col - 1],
-            [pendingComposing.row, pendingComposing.col + 1],
-            [pendingComposing.row - 1, pendingComposing.col - 1],
-            [pendingComposing.row + 1, pendingComposing.col + 1],
-          ];
-          for (const [r, c] of candidates) {
-            if (r < 0 || r >= nextParsed.allRows.length || c < 0 || c >= nextParsed.cols) continue;
-            const candidateDoc = cellMarkdownToEditorDoc(nextParsed.allRows[r]?.[c]?.text ?? "");
-            if (candidateDoc === pendingComposing.baseDoc) {
-              targetRow = r;
-              targetCol = c;
-              matchedSurvivingCell = true;
-              break;
+          // Resolve surviving cell strictly from the outer ChangeSet-mapped anchor rather than text heuristics.
+          const anchor = view.state.field(activeTableCellAnchorField, false);
+          if (anchor && !anchor.deleted) {
+            const mid = (anchor.from + anchor.to) / 2;
+            outerLoop: for (let r = 0; r < nextParsed.allRows.length; r += 1) {
+              const rowCells = nextParsed.allRows[r] ?? [];
+              for (let c = 0; c < rowCells.length; c += 1) {
+                const cell = rowCells[c];
+                if (!cell) continue;
+                const cellFrom = this.from + cell.rawStart;
+                const cellTo = this.from + cell.rawEnd;
+                if (mid >= cellFrom && mid <= cellTo) {
+                  targetRow = r;
+                  targetCol = c;
+                  matchedSurvivingCell = true;
+                  break outerLoop;
+                }
+              }
             }
           }
         }
         if (pendingComposing && !matchedSurvivingCell) {
-          // Do not merge a composing draft into an unrelated neighbor occupying the same coordinates.
+          // Preserve draft via recovery callback and never write into an unrelated neighboring cell.
           this.unmatchedComposingDraft = pendingComposing;
           this.isComposing = false;
           this.composingBaseDoc = null;
+          queueMicrotask(() => {
+            if (this.view.state.field(activeTableCellAnchorField, false)) {
+              this.view.dispatch({ effects: setActiveTableCellAnchorEffect.of(null) });
+            }
+            tableDraftRecoveryListeners.get(this.view)?.(pendingComposing.localDoc);
+          });
           this.tryConsumePendingRestore();
           return;
         }
-        this.activateCell(targetRow, targetCol, "end", prevCaretStart, prevCaretEnd);
+        this.activateCell(targetRow, targetCol, "end", prevCaretStart, prevCaretEnd, null, true);
         if (pendingComposing && matchedSurvivingCell && this.activeCellView) {
           const latestRemoteDoc = cellMarkdownToEditorDoc(
             nextParsed.allRows[targetRow]?.[targetCol]?.text ?? "",
@@ -1058,7 +1129,10 @@ class TableController {
           if (!this.isComposing && this.composingBaseDoc === null && currentDoc !== desiredDoc) {
             const sel = this.activeCellView.state.selection.main;
             const isLocalEscapeSync =
-              desiredDoc === cellMarkdownToEditorDoc(sanitizeCellInput(currentDoc.trim()));
+              desiredDoc ===
+              cellMarkdownToEditorDoc(
+                sanitizeCellInput(editorDocToCellMarkdown(currentDoc).trim()),
+              );
             const anchor = isLocalEscapeSync
               ? Math.min(mapCellCaretToEscapedDoc(currentDoc, sel.anchor), desiredDoc.length)
               : Math.min(sel.anchor, desiredDoc.length);
@@ -1099,6 +1173,7 @@ class TableController {
     explicitStart: number | null = null,
     explicitEnd: number | null = null,
     clickCoords: { x: number; y: number } | null = null,
+    deferAnchorSync = false,
   ): void {
     if (this.view.state.readOnly || !this.parsed) return;
     const clampedRow = Math.max(0, Math.min(row, this.parsed.allRows.length - 1));
@@ -1110,12 +1185,40 @@ class TableController {
       this.activeCell &&
       (this.activeCell.row !== clampedRow || this.activeCell.col !== clampedCol)
     ) {
-      this.deactivateActiveCell();
+      this.deactivateActiveCell(deferAnchorSync);
     } else if (this.activeCellView) {
       this.destroyActiveCellView();
     }
 
     this.activeCell = { row: clampedRow, col: clampedCol };
+    const parsedCell = this.parsed.allRows[clampedRow]?.[clampedCol];
+    if (parsedCell) {
+      const anchorEffect = setActiveTableCellAnchorEffect.of({
+        from: this.from + parsedCell.rawStart,
+        to: this.from + parsedCell.rawEnd,
+        deleted: false,
+      });
+      if (deferAnchorSync) {
+        queueMicrotask(() => {
+          if (
+            this.activeCell?.row === clampedRow &&
+            this.activeCell?.col === clampedCol &&
+            this.parsed?.allRows[clampedRow]?.[clampedCol]
+          ) {
+            const currentCell = this.parsed.allRows[clampedRow][clampedCol];
+            this.view.dispatch({
+              effects: setActiveTableCellAnchorEffect.of({
+                from: this.from + currentCell.rawStart,
+                to: this.from + currentCell.rawEnd,
+                deleted: false,
+              }),
+            });
+          }
+        });
+      } else {
+        this.view.dispatch({ effects: anchorEffect });
+      }
+    }
     const cellText = this.parsed.allRows[clampedRow]?.[clampedCol]?.text ?? "";
     const mount = document.createElement("div");
     mount.className = "cm-md-table-cell-editor";
@@ -1180,6 +1283,11 @@ class TableController {
       const prevDoc = this.view.state.doc;
       this.view.dispatch({
         changes: replacement,
+        effects: setActiveTableCellAnchorEffect.of({
+          from: replacement.from,
+          to: replacement.from + replacement.insert.length,
+          deleted: false,
+        }),
         userEvent: "input",
       });
       // Roll back the cell editor when the outer transaction is rejected (e.g. content limit / readOnly).
@@ -1481,7 +1589,7 @@ class TableController {
     }
   }
 
-  private deactivateActiveCell(): void {
+  private deactivateActiveCell(deferAnchorSync = false): void {
     if (!this.activeCell) return;
     const { row, col } = this.activeCell;
     const cellEl = this.rowElements[row]?.[col];
@@ -1489,6 +1597,15 @@ class TableController {
     this.composingBaseDoc = null;
     this.destroyActiveCellView();
     this.activeCell = null;
+    if (deferAnchorSync) {
+      queueMicrotask(() => {
+        if (!this.activeCell && this.view.state.field(activeTableCellAnchorField, false)) {
+          this.view.dispatch({ effects: setActiveTableCellAnchorEffect.of(null) });
+        }
+      });
+    } else if (this.view.state.field(activeTableCellAnchorField, false)) {
+      this.view.dispatch({ effects: setActiveTableCellAnchorEffect.of(null) });
+    }
     if (cellEl && this.parsed) {
       cellEl.replaceChildren();
       appendInlineMarkdown(cellEl, this.parsed.allRows[row]?.[col]?.text ?? "");

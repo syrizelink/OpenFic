@@ -1050,7 +1050,7 @@ export function createSmartMarkdownKeymap(callbacks: SmartMarkdownCallbacks = {}
       const pasted = event.clipboardData?.getData("text/plain")?.trim() ?? "";
       if (!isUrlString(pasted)) return false;
 
-      if (findEnclosingFencedCode(view)) return false;
+      if (isInsideCodeBlock(view, sel.from) || isInsideCodeBlock(view, sel.to)) return false;
 
       // Avoid wrapping inside inline code.
       let insideInlineCode = false;

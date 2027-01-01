@@ -747,7 +747,9 @@
       "copy": "Copy code",
       "copied": "Copied"
     },
-    "cellChangedRetry": "Cell content changed. Please try again."
+    "cellChangedRetry": "Cell content changed. Please try again.",
+    "cellDraftRecoveredHint": "The editing cell was changed or deleted remotely. Your uncommitted text was kept.",
+    "copyDraft": "Copy draft"
   },
   "worldInfo": {
     "title": "World Book",

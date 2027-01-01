@@ -85,6 +85,7 @@ import {
   getActiveTableCellEditorView,
   subscribeActiveTableCellSelection,
   subscribeActiveTableToolbar,
+  subscribeTableDraftRecovery,
   syncActiveTableReadOnly,
   type ActiveTableToolbarState,
 } from "./table-widget";
@@ -376,6 +377,7 @@ export const CodeMirrorMarkdownEditor = memo(
       const modeRef = useRef(mode);
 
       const callbacksRef = useRef({
+        t,
         shortcuts,
         onLimitExceeded,
         onChange,
@@ -387,6 +389,7 @@ export const CodeMirrorMarkdownEditor = memo(
         onModifierFootnoteClick,
       });
       callbacksRef.current = {
+        t,
         shortcuts,
         onLimitExceeded,
         onChange,
@@ -577,6 +580,20 @@ export const CodeMirrorMarkdownEditor = memo(
             emitSelection(view.state);
           }
         });
+        const unsubscribeDraftRecovery = subscribeTableDraftRecovery(view, (draft) => {
+          const translate = callbacksRef.current.t;
+          toast.warning(translate("editor.cellDraftRecoveredHint"), {
+            duration: 10000,
+            action: {
+              label: translate("editor.copyDraft"),
+              onClick: () => {
+                void writeClipboardText(draft).then((copied) => {
+                  if (!copied) toast.error(translate("editor.copyFailed"));
+                });
+              },
+            },
+          });
+        });
         emitSelection(view.state);
 
         const handleFontsLoaded = () => {
@@ -588,6 +605,7 @@ export const CodeMirrorMarkdownEditor = memo(
         return () => {
           unsubscribeTableToolbar();
           unsubscribeTableCellSelection();
+          unsubscribeDraftRecovery();
           fontSet?.removeEventListener("loadingdone", handleFontsLoaded);
           if (copyTimerRef.current !== null) {
             window.clearTimeout(copyTimerRef.current);
