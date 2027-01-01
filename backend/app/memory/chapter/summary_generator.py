@@ -9,6 +9,7 @@ from xml.sax.saxutils import escape
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from loguru import logger
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent_runtime.context.processors.compress import (
@@ -20,6 +21,8 @@ from app.core.errors import NotFoundError
 from app.macro.compiler import EntryInput, PromptChainCompiler
 from app.memory.summary_config import load_summary_settings
 from app.memory.chapter.summary_tools import (
+    ChapterSummaryToolArgs,
+    LongTermSummaryToolArgs,
     make_chapter_summary_tool,
     make_long_term_summary_tool,
 )
@@ -162,7 +165,10 @@ def _usage_token_count(usage: dict[str, Any] | None, fallback_text: str) -> int:
 _FENCED_JSON_RE = re.compile(r"^```(?:[a-zA-Z0-9_-]+)?\s*\n(.*?)\n?```$", re.S)
 
 
-def _extract_json_dict_from_content(content: str | None) -> dict[str, Any] | None:
+def _extract_json_dict_from_content(
+    content: str | None,
+    args_schema: type[BaseModel],
+) -> dict[str, Any] | None:
     if not content:
         return None
     text = content.strip()
@@ -177,15 +183,21 @@ def _extract_json_dict_from_content(content: str | None) -> dict[str, Any] | Non
         return None
     if not isinstance(parsed, dict):
         return None
-    summary = parsed.get("summary")
+    try:
+        validated = args_schema.model_validate(parsed)
+    except ValidationError:
+        return None
+    result = validated.model_dump()
+    summary = result.get("summary")
     if not isinstance(summary, str) or not summary.strip():
         return None
-    return parsed
+    return result
 
 
 def _first_tool_args(
     tool_calls: list[dict[str, Any]] | None,
     tool_name: str,
+    args_schema: type[BaseModel],
     *,
     content: str | None = None,
     finish_reason: str | None = None,
@@ -193,7 +205,7 @@ def _first_tool_args(
     for call in tool_calls or []:
         if call.get("name") == tool_name and isinstance(call.get("args"), dict):
             return call["args"]
-    fallback = _extract_json_dict_from_content(content)
+    fallback = _extract_json_dict_from_content(content, args_schema)
     if fallback is not None:
         logger.warning(
             "模型未调用必需工具，已从纯文本 JSON 回退解析参数: tool={} finish_reason={}",
@@ -276,6 +288,7 @@ async def generate_chapter_summary_from_prompt(
     args = _first_tool_args(
         response.tool_calls,
         "emit_chapter_summary",
+        ChapterSummaryToolArgs,
         content=response.content,
         finish_reason=response.finish_reason,
     )
@@ -374,6 +387,7 @@ async def generate_long_term_summary_from_prompt(
     args = _first_tool_args(
         response.tool_calls,
         "emit_long_term_summary",
+        LongTermSummaryToolArgs,
         content=response.content,
         finish_reason=response.finish_reason,
     )

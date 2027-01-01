@@ -417,6 +417,7 @@ async def test_generate_chapter_summary_prefers_tool_call_over_content() -> None
         "这不是 JSON 文本",
         '["not", "a", "dict"]',
         '{"error": "rate limit"}',
+        '{"summary": "主角抵达京城"}',
         '{"summary": ""}',
         '{"summary": "   "}',
         '{"summary": {"error": "invalid"}}',
