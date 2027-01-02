@@ -8,6 +8,7 @@ OpenAI Compatible Adapter - OpenAI兼容API适配器。
 
 import httpx
 from collections.abc import Mapping
+from urllib.parse import urlsplit, urlunsplit
 
 from app.models.adapters.base import BaseAdapter
 
@@ -64,7 +65,9 @@ class OpenAICompatibleAdapter(BaseAdapter):
         headers: Mapping[str, str] | None = None,
     ) -> list[dict[str, str]]:
         """获取所有可用模型。"""
-        url = f"{self._normalize_url(base_url)}/models"
+        parsed = urlsplit(base_url.strip())
+        path = parsed.path.rstrip("/")
+        url = urlunsplit(parsed._replace(path=f"{path}/models"))
         request_headers = self._build_auth_header(api_key, headers)
 
         response = await client.get(url, headers=request_headers)

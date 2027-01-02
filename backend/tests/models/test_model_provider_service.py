@@ -570,3 +570,46 @@ async def test_validate_and_get_models_normalizes_rerank_and_dashscope_urls(
 
     assert models == [{"id": "model-1", "name": "Model 1"}]
     assert seen_urls == [expected_url]
+
+
+@pytest.mark.asyncio
+async def test_validate_and_get_models_preserves_query_and_fragment_with_real_adapter(
+    monkeypatch,
+) -> None:
+    import httpx
+    import respx
+
+    encryption_service = EncryptionService("id-hEPdEELwlgep9FQhcYQtX7ow188l7WHwy65qOZGQ=")
+    service = ModelProviderService(encryption_service)
+    seen_urls: list[httpx.URL] = []
+    raw_get_urls: list[str] = []
+    original_get = httpx.AsyncClient.get
+
+    async def _recording_get(self, url, *args, **kwargs):
+        raw_get_urls.append(str(url))
+        return await original_get(self, url, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", _recording_get)
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(request.url)
+        return httpx.Response(200, json={"data": [{"id": "qwen3-rerank", "name": "Qwen3 Rerank"}]})
+
+    with respx.mock(assert_all_called=True) as router:
+        router.get(
+            "https://ws-123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/models"
+        ).mock(side_effect=_handler)
+
+        models = await service.validate_and_get_models(
+            "openai-compatible",
+            "https://ws-123.cn-beijing.maas.aliyuncs.com/compatible-api/v1/reranks/?foo=bar#frag",
+            "test-key",
+        )
+
+    assert models == [{"id": "qwen3-rerank", "name": "Qwen3 Rerank"}]
+    assert raw_get_urls == [
+        "https://ws-123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/models?foo=bar#frag"
+    ]
+    assert len(seen_urls) == 1
+    assert seen_urls[0].path == "/compatible-mode/v1/models"
+    assert seen_urls[0].query == b"foo=bar"
