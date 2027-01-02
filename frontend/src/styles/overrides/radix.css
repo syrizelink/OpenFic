@@ -197,6 +197,32 @@ button[data-state="closed"] {
     color 0.15s ease;
 }
 
+:is(.rt-Button, .rt-IconButton):not(:disabled, [data-disabled]) {
+  --cursor-button: pointer;
+  cursor: pointer;
+}
+
+:is(.rt-Button, .rt-IconButton):is(:disabled, [data-disabled]) {
+  --cursor-button: not-allowed;
+  cursor: not-allowed;
+}
+
+.rt-Button:not([data-radius]).rt-r-size-1 {
+  border-radius: var(--radius-2);
+}
+
+.rt-Button:not([data-radius]).rt-r-size-2 {
+  border-radius: var(--radius-3);
+}
+
+.rt-Button:not([data-radius]).rt-r-size-3 {
+  border-radius: var(--radius-4);
+}
+
+.rt-Button:not([data-radius]).rt-r-size-4 {
+  border-radius: calc(var(--radius-4) + 2px);
+}
+
 .rt-IconButton.rt-variant-ghost.rt-r-size-1 {
   --icon-button-size: 24px;
 }
@@ -265,7 +291,14 @@ button[data-state="closed"] {
 }
 
 .rt-SelectItem {
+  --cursor-menu-item: pointer;
   padding-inline: 12px !important;
+  cursor: pointer;
+}
+
+.rt-SelectItem:where([data-disabled]) {
+  --cursor-menu-item: not-allowed;
+  cursor: not-allowed;
 }
 
 .rt-SelectItem > *:not(.rt-SelectItemIndicator) {
@@ -302,4 +335,28 @@ button[data-state="closed"] {
   .rt-Skeleton::after {
     animation: none;
   }
+}
+
+.rt-SwitchRoot {
+  --switch-thumb-inset: 2px;
+  --cursor-switch: pointer;
+}
+
+.rt-SwitchRoot:not([data-disabled], :disabled),
+.rt-SwitchRoot:not([data-disabled], :disabled) .rt-SwitchThumb {
+  cursor: pointer;
+}
+
+.rt-SwitchRoot:where([data-disabled], :disabled),
+.rt-SwitchRoot:where([data-disabled], :disabled)::before,
+.rt-SwitchRoot:where([data-disabled], :disabled) .rt-SwitchThumb {
+  cursor: not-allowed;
+}
+
+.rt-SwitchRoot:where(.rt-variant-surface)::before,
+.rt-SwitchRoot:where(.rt-variant-surface):where([data-disabled])::before,
+.rt-SwitchRoot:where(.rt-variant-classic)::before,
+.rt-SwitchRoot:where(.rt-variant-classic):where([data-state="checked"])::before,
+.rt-SwitchRoot:where(.rt-variant-classic):where(.rt-high-contrast)::before {
+  box-shadow: none;
 }

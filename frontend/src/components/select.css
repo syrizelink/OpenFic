@@ -1,11 +1,23 @@
-.select-trigger--background {
+.rt-SelectTrigger.select-trigger--background,
+.rt-BaseButton.select-trigger--background {
+  --cursor-button: pointer;
   background: var(--color-background) !important;
+  background-image: none !important;
+  cursor: pointer;
+}
+
+.rt-SelectTrigger.select-trigger--background::before,
+.rt-BaseButton.select-trigger--background::before {
+  background: transparent !important;
   background-image: none !important;
 }
 
-.select-trigger--background::before {
-  background: transparent !important;
-  background-image: none !important;
+.rt-SelectTrigger.select-trigger--background:disabled,
+.rt-SelectTrigger.select-trigger--background[data-disabled],
+.rt-BaseButton.select-trigger--background:disabled,
+.rt-BaseButton.select-trigger--background[data-disabled] {
+  --cursor-button: not-allowed;
+  cursor: not-allowed;
 }
 
 .select-trigger--surface {
@@ -107,7 +119,8 @@
   min-width: 16px;
 }
 
-.select-trigger--icon {
+.rt-SelectTrigger.select-trigger--icon {
+  --cursor-button: pointer;
   width: 40px !important;
   min-width: 40px !important;
   height: 32px;
@@ -118,6 +131,7 @@
   background: transparent !important;
   box-shadow: none !important;
   color: var(--gray-11);
+  cursor: pointer;
 }
 
 .select-trigger--icon:hover,
@@ -131,7 +145,8 @@
   outline-offset: -1px;
 }
 
-.select-trigger--icon:disabled {
+.rt-SelectTrigger.select-trigger--icon:disabled {
+  --cursor-button: not-allowed;
   opacity: 0.5;
   cursor: not-allowed;
 }
