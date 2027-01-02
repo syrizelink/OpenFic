@@ -62,3 +62,15 @@ class AmazonNovaAdapter(OpenAICompatibleAdapter):
 
     def supports_rerank(self) -> bool:
         return False
+
+
+class AtlasCloudAdapter(OpenAICompatibleAdapter):
+    @property
+    def provider_type(self) -> str:
+        return "atlascloud"
+
+    def supports_embedding(self) -> bool:
+        return False
+
+    def supports_rerank(self) -> bool:
+        return False
