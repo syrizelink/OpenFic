@@ -1099,6 +1099,14 @@ class TestAgentAPI:
                 "key": "web_fetch",
                 "is_readonly": True,
             },
+            {
+                "key": "search_openfic_docs",
+                "is_readonly": True,
+            },
+            {
+                "key": "read_openfic_doc",
+                "is_readonly": True,
+            },
         ]
 
     async def test_create_agent_session_success(self, client: AsyncClient, session) -> None:

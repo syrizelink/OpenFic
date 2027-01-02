@@ -14,6 +14,7 @@ TOOL_CATEGORIES: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "interaction": ("ask_user",),
         "web_search": ("web_search",),
         "web_fetch": ("web_fetch",),
+        "docs": ("search_openfic_docs", "read_openfic_doc"),
         "plan": ("write_plan",),
         "skill_management": (
             "list_skills",
@@ -87,6 +88,7 @@ TOOL_CATEGORY_DISPLAY: Mapping[str, str] = MappingProxyType(
         "interaction": "提问",
         "web_search": "联网搜索",
         "web_fetch": "网页读取",
+        "docs": "官方文档",
         "plan": "计划",
         "skill_management": "技能管理",
         "file_read": "附件读取",
