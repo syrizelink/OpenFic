@@ -13,9 +13,8 @@ from app.agent_runtime.tools.errors import ToolExecutionError
 from app.agent_runtime.tools.impls.web_search.config import load_web_search_config
 from app.storage.database import create_session
 
-OPENFIC_DOCS_HOST = "openfic.syrizelink.top"
-OPENFIC_DOCS_PREFIX = "/docs"
-OPENFIC_DOCS_BASE_URL = f"https://{OPENFIC_DOCS_HOST}{OPENFIC_DOCS_PREFIX}"
+OPENFIC_DOCS_HOST = "docs.openfic.cc"
+OPENFIC_DOCS_BASE_URL = f"https://{OPENFIC_DOCS_HOST}"
 OPENFIC_DOCS_SEARCH_URL = f"{OPENFIC_DOCS_BASE_URL}/.well-known/search"
 
 DEFAULT_SEARCH_MAX_RESULTS = 5
@@ -84,20 +83,11 @@ def normalize_doc_path(value: str) -> str:
             raise ToolExecutionError("文档路径不允许包含凭据", code="validation_error")
         if parts.query:
             raise ToolExecutionError("文档路径不允许包含查询参数", code="validation_error")
-        if not parts.path.startswith(f"{OPENFIC_DOCS_PREFIX}/") and parts.path != OPENFIC_DOCS_PREFIX:
-            raise ToolExecutionError(
-                "read_openfic_doc 仅允许读取 /docs/ 下的文档页面",
-                code="validation_error",
-            )
-        raw_path = parts.path[len(OPENFIC_DOCS_PREFIX) :]
+        raw_path = parts.path
     else:
         if "?" in raw:
             raise ToolExecutionError("文档路径不允许包含查询参数", code="validation_error")
         raw_path = raw.split("#", 1)[0]
-        if raw_path.startswith(f"{OPENFIC_DOCS_PREFIX}/"):
-            raw_path = raw_path[len(OPENFIC_DOCS_PREFIX) :]
-        elif raw_path.startswith("docs/"):
-            raw_path = raw_path[len("docs/") :]
 
     if "\\" in raw_path or "\x00" in raw_path:
         raise ToolExecutionError("文档路径格式无效", code="validation_error")
@@ -225,10 +215,6 @@ async def _fetch_docs_text(
                 if (
                     parts.scheme.lower() != "https"
                     or (parts.hostname or "").lower() != OPENFIC_DOCS_HOST
-                    or (
-                        not parts.path.startswith(f"{OPENFIC_DOCS_PREFIX}/")
-                        and parts.path != OPENFIC_DOCS_PREFIX
-                    )
                 ):
                     raise ToolExecutionError(
                         "文档站重定向超出允许范围",

@@ -56,7 +56,6 @@ def test_docs_tools_registered_and_assigned() -> None:
         ("/feature/skill.md", "feature/skill"),
         ("/feature/skill.mdx", "feature/skill"),
         ("feature/skill#usage", "feature/skill"),
-        ("docs/feature/skill", "feature/skill"),
         (f"{OPENFIC_DOCS_BASE_URL}/feature/skill", "feature/skill"),
         (f"{OPENFIC_DOCS_BASE_URL}/feature/skill.md#section", "feature/skill"),
         ("/", "index"),
@@ -75,9 +74,9 @@ def test_normalize_doc_path_valid(raw: str, expected: str) -> None:
         "feature/../other",
         "feature\\skill",
         "feature/skill?raw=1",
-        "https://example.com/docs/feature/skill",
-        "http://openfic.syrizelink.top/docs/feature/skill",
-        "https://openfic.syrizelink.top/other/page",
+        "https://example.com/feature/skill",
+        "http://docs.openfic.cc/feature/skill",
+        "https://openfic.syrizelink.top/docs/feature/skill",
     ],
 )
 def test_normalize_doc_path_rejects_invalid(raw: str) -> None:
@@ -92,7 +91,7 @@ def test_strip_mintlify_frontmatter_removes_agent_header_and_index_note() -> Non
         "  instructions: Use search API\n"
         "---\n\n"
         "> ## Documentation Index\n"
-        "> Fetch the complete documentation index at: https://openfic.syrizelink.top/docs/llms.txt\n\n"
+        "> Fetch the complete documentation index at: https://docs.openfic.cc/llms.txt\n\n"
         "# 技能\n\n"
         "正文内容。\n"
     )
