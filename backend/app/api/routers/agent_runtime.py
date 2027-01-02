@@ -172,6 +172,8 @@ TOOL_DISPLAY_ORDER = {
     "reference_skill": 44,
     "web_search": 45,
     "web_fetch": 46,
+    "search_openfic_docs": 47,
+    "read_openfic_doc": 48,
 }
 
 def _build_default_agent_session_title(created_at: datetime) -> str:
