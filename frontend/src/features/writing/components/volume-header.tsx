@@ -81,6 +81,7 @@ function HeaderRenameInput({
 interface VolumeHeaderProps {
   volume: VolumeWithChapters;
   isExpanded: boolean;
+  isSelected?: boolean;
   isRenaming: boolean;
   isFirst: boolean;
   hasTopBorder: boolean;
@@ -103,6 +104,7 @@ interface VolumeHeaderProps {
 export function VolumeHeader({
   volume,
   isExpanded,
+  isSelected = false,
   isRenaming,
   isFirst,
   hasTopBorder,
@@ -220,6 +222,7 @@ export function VolumeHeader({
     <>
       <MotionBox
         className="volume-header"
+        data-selected={isSelected ? "true" : undefined}
         initial={false}
         onContextMenu={(event: MouseEvent<HTMLDivElement>) => {
           event.preventDefault();

@@ -44,9 +44,10 @@ import {
   useToggleNoteHidden,
   useDuplicateNote,
 } from "../hooks/use-notes";
+import { useNotesStore } from "../store/use-notes-store";
 import { NoteImportDialog } from "./note-import-dialog";
 import { NoteSearchPopover } from "./note-search-popover";
-import { NoteTree } from "./note-tree";
+import { NoteTree, type NoteTreeScrollRequest } from "./note-tree";
 
 interface NoteSidebarProps {
   projectId: string;
@@ -100,6 +101,8 @@ export function NoteSidebar({
   } | null>(null);
   const [currentNoteId, setCurrentNoteId] = useState<string | null>(null);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const [scrollRequest, setScrollRequest] = useState<NoteTreeScrollRequest | null>(null);
+  const scrollRequestSeqRef = useRef(0);
   const [noteImportOpen, setNoteImportOpen] = useState(false);
 
   const [contentSearchOpen, setContentSearchOpen] = useState(false);
@@ -159,18 +162,42 @@ export function NoteSidebar({
     }
   }, [deleteTarget, deleteNoteMutation, deleteCategoryMutation]);
 
+  const requestScrollToItem = useCallback((type: "category" | "note", id: string) => {
+    scrollRequestSeqRef.current += 1;
+    setScrollRequest({ key: scrollRequestSeqRef.current, type, id });
+  }, []);
+
+  const expandCategoryChain = useCallback(
+    (categoryId: string) => {
+      if (!data) return;
+      const store = useNotesStore.getState();
+      const ancestors = findCategoryAncestorChain(data.categories, categoryId);
+      for (const id of ancestors) {
+        if (!store.expandedNoteCategoryIds.has(id)) {
+          store.setNoteCategoryExpanded(id, true);
+        }
+      }
+    },
+    [data],
+  );
+
   const handleNewNote = useCallback(async () => {
     if (isAgentLocked) {
       showLockedToast();
       return;
     }
+    if (createNoteMutation.isPending) return;
     const targetCategoryId = resolveNewNoteCategoryId(data, selectedCategoryId);
     const note = await createNoteMutation.mutateAsync({
       title: t("writing.untitledNote"),
       categoryId: targetCategoryId,
     });
+    if (targetCategoryId) {
+      expandCategoryChain(targetCategoryId);
+    }
     setSelectedCategoryId(null);
     setCurrentNoteId(note.id);
+    requestScrollToItem("note", note.id);
     onNoteSelect(note.id, note.title);
   }, [
     createNoteMutation,
@@ -180,6 +207,8 @@ export function NoteSidebar({
     t,
     data,
     selectedCategoryId,
+    expandCategoryChain,
+    requestScrollToItem,
   ]);
 
   const handleNewCategory = useCallback(async () => {
@@ -187,10 +216,28 @@ export function NoteSidebar({
       showLockedToast();
       return;
     }
-    await createCategoryMutation.mutateAsync({
+    if (createCategoryMutation.isPending) return;
+    const parentId = resolveNewCategoryParentId(data, selectedCategoryId);
+    const category = await createCategoryMutation.mutateAsync({
       title: t("writing.untitledCategory"),
+      parentId,
     });
-  }, [createCategoryMutation, isAgentLocked, showLockedToast, t]);
+    if (parentId) {
+      expandCategoryChain(parentId);
+    }
+    setCurrentNoteId(null);
+    setSelectedCategoryId(category.id);
+    requestScrollToItem("category", category.id);
+  }, [
+    createCategoryMutation,
+    isAgentLocked,
+    showLockedToast,
+    t,
+    data,
+    selectedCategoryId,
+    expandCategoryChain,
+    requestScrollToItem,
+  ]);
 
   const handleOpenNoteImport = useCallback(() => {
     if (isAgentLocked) {
@@ -591,6 +638,7 @@ export function NoteSidebar({
                   color="gray"
                   highContrast
                   size="2"
+                  loading={createNoteMutation.isPending}
                   onClick={() => void handleNewNote()}
                 >
                   <FilePlus size={16} />
@@ -602,6 +650,7 @@ export function NoteSidebar({
                   color="gray"
                   highContrast
                   size="2"
+                  loading={createCategoryMutation.isPending}
                   onClick={() => void handleNewCategory()}
                 >
                   <FolderPlus size={16} />
@@ -614,6 +663,7 @@ export function NoteSidebar({
 
       <NoteTree
         data={data}
+        scrollRequest={scrollRequest}
         onNoteSelect={handleNoteSelect}
         onCategorySelect={handleCategorySelect}
         currentNoteId={currentNoteId}
@@ -713,4 +763,28 @@ function resolveNewNoteCategoryId(
   const depth = findCategoryDepth(data.categories, selectedCategoryId);
   if (depth === null || depth >= 2) return undefined;
   return selectedCategoryId;
+}
+
+function resolveNewCategoryParentId(
+  data: NoteTreeResponse | undefined,
+  selectedCategoryId: string | null,
+): string | undefined {
+  if (!selectedCategoryId || !data) return undefined;
+  const depth = findCategoryDepth(data.categories, selectedCategoryId);
+  if (depth === null || depth >= 1) return undefined;
+  return selectedCategoryId;
+}
+
+function findCategoryAncestorChain(
+  categories: NoteCategoryItem[],
+  categoryId: string,
+  ancestors: string[] = [],
+): string[] {
+  for (const cat of categories) {
+    const chain = [...ancestors, cat.id];
+    if (cat.id === categoryId) return chain;
+    const nested = findCategoryAncestorChain(cat.categories, categoryId, chain);
+    if (nested.length > 0) return nested;
+  }
+  return [];
 }

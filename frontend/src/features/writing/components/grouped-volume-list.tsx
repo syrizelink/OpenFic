@@ -383,6 +383,7 @@ interface GroupedVolumeListProps {
   volumes: VolumeWithChapters[];
   scrollRequest?: GroupedVolumeListScrollRequest | null;
   expandedVolumeIds: Set<string>;
+  selectedVolumeId?: string | null;
   renamingVolumeId: string | null;
   isAgentLocked?: boolean;
   compact?: boolean;
@@ -434,6 +435,7 @@ export function GroupedVolumeList({
   volumes,
   scrollRequest = null,
   expandedVolumeIds,
+  selectedVolumeId = null,
   renamingVolumeId,
   isAgentLocked = false,
   compact = false,
@@ -1403,7 +1405,7 @@ export function GroupedVolumeList({
         return (
           <DraggableChapterListItem
             chapter={row.chapter}
-            isActive={currentChapterId === row.chapter.id}
+            isActive={!selectedVolumeId && currentChapterId === row.chapter.id}
             isLastInVolume={isLastInVolume}
             isDragSource={activeChapterId === row.chapter.id}
             isDragActive={dragState !== null}
@@ -1423,7 +1425,7 @@ export function GroupedVolumeList({
           isActive={
             isSelectMode
               ? selectedChapterIds.has(row.chapter.id)
-              : currentChapterId === row.chapter.id
+              : !selectedVolumeId && currentChapterId === row.chapter.id
           }
           isSelected={isSelectMode ? selectedChapterIds.has(row.chapter.id) : undefined}
           isRenaming={!isSelectMode && renamingChapterId === row.chapter.id}
@@ -1456,6 +1458,7 @@ export function GroupedVolumeList({
       onToggleChapter,
       renamingChapterId,
       selectedChapterIds,
+      selectedVolumeId,
       summaryStatusMap,
       onOpenSummary,
       t,
@@ -1477,6 +1480,7 @@ export function GroupedVolumeList({
         <VolumeHeader
           volume={volume}
           isExpanded={expandedVolumeIds.has(volume.id)}
+          isSelected={selectedVolumeId === volume.id}
           isRenaming={renamingVolumeId === volume.id}
           isFirst={groupIndex === 0}
           hasTopBorder={hasTopBorder}
@@ -1512,6 +1516,7 @@ export function GroupedVolumeList({
       onStartRenameVolume,
       handleToggleVolume,
       renamingVolumeId,
+      selectedVolumeId,
       volumes,
       canDeleteVolume,
     ],

@@ -117,7 +117,12 @@ export function ChapterSidebar({
   const [batchDeletingChapters, setBatchDeletingChapters] = useState<ChapterListItem[]>([]);
   const [isBatchPending, setIsBatchPending] = useState(false);
   const isBatchPendingRef = useRef(false);
+  const [isCreatingChapter, setIsCreatingChapter] = useState(false);
+  const isCreatingChapterRef = useRef(false);
+  const [isCreatingVolume, setIsCreatingVolume] = useState(false);
+  const isCreatingVolumeRef = useRef(false);
   const [renamingVolumeId, setRenamingVolumeId] = useState<string | null>(null);
+  const [selectedVolumeId, setSelectedVolumeId] = useState<string | null>(null);
   const [editingVolume, setEditingVolume] = useState<VolumeWithChapters | null>(null);
   const [editingVolumeDescription, setEditingVolumeDescription] = useState("");
   const [chapterExportOpen, setChapterExportOpen] = useState(false);
@@ -140,6 +145,10 @@ export function ChapterSidebar({
   useEffect(() => {
     void hydrateExpandedVolumeIds();
   }, [hydrateExpandedVolumeIds]);
+
+  useEffect(() => {
+    setSelectedVolumeId(null);
+  }, [projectId]);
 
   const volumes = useMemo(() => {
     const source = data?.volumes ?? [];
@@ -220,6 +229,7 @@ export function ChapterSidebar({
     if (!volumeId) return;
 
     lastHandledSidebarSyncKeyRef.current = sidebarSyncRequest.key;
+    setSelectedVolumeId(null);
     if (!expandedVolumeIds.has(volumeId)) {
       setVolumeExpanded(volumeId, true);
     }
@@ -357,6 +367,7 @@ export function ChapterSidebar({
         title: t("writing.untitledChapter"),
       });
       setVolumeExpanded(volumeId, true);
+      setSelectedVolumeId(null);
       setScrollRequest({
         key: createScrollRequestKey("chapter", newChapter.id),
         type: "chapter",
@@ -379,32 +390,69 @@ export function ChapterSidebar({
   );
 
   const handleCreateChapter = useCallback(async () => {
-    const targetVolume = volumes[volumes.length - 1];
-    if (targetVolume) {
-      await createChapterInVolume(targetVolume.id);
+    if (isAgentLocked) {
+      showLockedToast();
       return;
     }
+    if (isCreatingChapterRef.current) return;
+    isCreatingChapterRef.current = true;
+    setIsCreatingChapter(true);
+    try {
+      const selectedVolume = selectedVolumeId
+        ? volumes.find((volume) => volume.id === selectedVolumeId)
+        : undefined;
+      const currentChapterVolumeId = findVolumeIdForChapter(volumes, currentChapterId);
+      const currentChapterVolume = currentChapterVolumeId
+        ? volumes.find((volume) => volume.id === currentChapterVolumeId)
+        : undefined;
+      const targetVolume = selectedVolume ?? currentChapterVolume ?? volumes[volumes.length - 1];
+      if (targetVolume) {
+        await createChapterInVolume(targetVolume.id);
+        return;
+      }
 
-    const volume = await createVolumeMutation.mutateAsync({
-      title: t("writing.firstVolumeDefaultTitle"),
-    });
-    await createChapterInVolume(volume.id);
-  }, [createChapterInVolume, createVolumeMutation, t, volumes]);
+      const volume = await createVolumeMutation.mutateAsync({
+        title: t("writing.firstVolumeDefaultTitle"),
+      });
+      await createChapterInVolume(volume.id);
+    } finally {
+      isCreatingChapterRef.current = false;
+      setIsCreatingChapter(false);
+    }
+  }, [
+    createChapterInVolume,
+    createVolumeMutation,
+    currentChapterId,
+    isAgentLocked,
+    selectedVolumeId,
+    showLockedToast,
+    t,
+    volumes,
+  ]);
 
   const handleCreateVolume = useCallback(async () => {
     if (isAgentLocked) {
       showLockedToast();
       return;
     }
-    const volume = await createVolumeMutation.mutateAsync({
-      title: t("volume.untitled"),
-    });
-    setVolumeExpanded(volume.id, true);
-    setScrollRequest({
-      key: createScrollRequestKey("volume", volume.id),
-      type: "volume",
-      volumeId: volume.id,
-    });
+    if (isCreatingVolumeRef.current) return;
+    isCreatingVolumeRef.current = true;
+    setIsCreatingVolume(true);
+    try {
+      const volume = await createVolumeMutation.mutateAsync({
+        title: t("volume.untitled"),
+      });
+      setSelectedVolumeId(volume.id);
+      setVolumeExpanded(volume.id, true);
+      setScrollRequest({
+        key: createScrollRequestKey("volume", volume.id),
+        type: "volume",
+        volumeId: volume.id,
+      });
+    } finally {
+      isCreatingVolumeRef.current = false;
+      setIsCreatingVolume(false);
+    }
   }, [
     createScrollRequestKey,
     createVolumeMutation,
@@ -414,9 +462,18 @@ export function ChapterSidebar({
     t,
   ]);
 
+  const handleToggleVolume = useCallback(
+    (volumeId: string) => {
+      setSelectedVolumeId(volumeId);
+      toggleVolumeExpanded(volumeId);
+    },
+    [toggleVolumeExpanded],
+  );
+
   const handleChapterSelect = useCallback(
     (chapterId: string) => {
       const chapter = allChapters.find((item) => item.id === chapterId);
+      setSelectedVolumeId(null);
       setCurrentChapter(chapterId);
       onChapterSelect(chapterId, chapter?.title ?? "");
     },
@@ -535,6 +592,7 @@ export function ChapterSidebar({
           volumeId: deletingVolume.id,
           cascade: deletingVolume.chapterCount > 0,
         });
+        setSelectedVolumeId((previous) => (previous === deletingVolume.id ? null : previous));
         toast.success(t("writing.deleteVolumeSuccess"));
         handleDeleteDialogChange(false);
       } catch {
@@ -721,6 +779,8 @@ export function ChapterSidebar({
         onChapterSelect={handleChapterSelect}
         onCreateChapter={handleCreateChapter}
         onCreateVolume={handleCreateVolume}
+        isCreatingChapter={isCreatingChapter}
+        isCreatingVolume={isCreatingVolume}
         onOpenSummary={onOpenSummary}
         onExport={() => {
           setExportSelection(null);
@@ -746,13 +806,14 @@ export function ChapterSidebar({
         isLoading={isLoading}
         scrollRequest={scrollRequest}
         expandedVolumeIds={expandedVolumeIds}
+        selectedVolumeId={selectedVolumeId}
         renamingVolumeId={renamingVolumeId}
         isAgentLocked={isAgentLocked}
         compact={compact}
         summaryStatusMap={summaryStatusMap}
         onOpenSummary={onOpenSummary}
         initialCurrentChapterNavigationKey={initialCurrentChapterNavigationKey}
-        onToggleVolume={toggleVolumeExpanded}
+        onToggleVolume={handleToggleVolume}
         onStartRenameVolume={setRenamingVolumeId}
         onRenameVolume={handleRenameVolume}
         onCancelRenameVolume={() => setRenamingVolumeId(null)}

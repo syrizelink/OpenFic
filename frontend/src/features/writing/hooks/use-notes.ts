@@ -231,6 +231,93 @@ function moveCategoryInTree(
   return next;
 }
 
+function compareByTitle<T extends { title: string }>(a: T, b: T): number {
+  return a.title.localeCompare(b.title);
+}
+
+function insertSorted<T extends { id: string; title: string }>(items: T[], item: T): T[] {
+  if (items.some((existing) => existing.id === item.id)) return items;
+  return [...items, item].sort(compareByTitle);
+}
+
+function mapCategoriesPreservingRefs(
+  cats: NoteCategoryItem[],
+  updater: (cat: NoteCategoryItem) => NoteCategoryItem,
+): NoteCategoryItem[] {
+  let changed = false;
+  const next = cats.map((cat) => {
+    const updated = updater(cat);
+    if (updated !== cat) changed = true;
+    return updated;
+  });
+  return changed ? next : cats;
+}
+
+function insertNoteIntoTree(tree: NoteTreeResponse, note: NoteListItem): NoteTreeResponse {
+  if (note.categoryId === null) {
+    const nextRootNotes = insertSorted(tree.rootNotes, note);
+    if (nextRootNotes === tree.rootNotes) return tree;
+    return {
+      ...tree,
+      rootNotes: nextRootNotes,
+      totalNotes: tree.totalNotes + 1,
+    };
+  }
+
+  let inserted = false;
+  const walk = (cats: NoteCategoryItem[]): NoteCategoryItem[] =>
+    mapCategoriesPreservingRefs(cats, (cat) => {
+      if (cat.id === note.categoryId) {
+        const nextNotes = insertSorted(cat.notes, note);
+        if (nextNotes === cat.notes) return cat;
+        inserted = true;
+        return { ...cat, notes: nextNotes };
+      }
+      if (cat.categories.length === 0) return cat;
+      const nextSub = walk(cat.categories);
+      if (nextSub === cat.categories) return cat;
+      return { ...cat, categories: nextSub };
+    });
+
+  const nextCategories = walk(tree.categories);
+  if (!inserted) return tree;
+  return {
+    ...tree,
+    categories: nextCategories,
+    totalNotes: tree.totalNotes + 1,
+  };
+}
+
+function insertCategoryIntoTree(
+  tree: NoteTreeResponse,
+  category: NoteCategoryItem,
+): NoteTreeResponse {
+  if (category.parentId === null) {
+    const nextCategories = insertSorted(tree.categories, category);
+    if (nextCategories === tree.categories) return tree;
+    return { ...tree, categories: nextCategories };
+  }
+
+  let inserted = false;
+  const walk = (cats: NoteCategoryItem[]): NoteCategoryItem[] =>
+    mapCategoriesPreservingRefs(cats, (cat) => {
+      if (cat.id === category.parentId) {
+        const nextSub = insertSorted(cat.categories, category);
+        if (nextSub === cat.categories) return cat;
+        inserted = true;
+        return { ...cat, categories: nextSub };
+      }
+      if (cat.categories.length === 0) return cat;
+      const nextSub = walk(cat.categories);
+      if (nextSub === cat.categories) return cat;
+      return { ...cat, categories: nextSub };
+    });
+
+  const nextCategories = walk(tree.categories);
+  if (!inserted) return tree;
+  return { ...tree, categories: nextCategories };
+}
+
 function countCategoryNotes(cats: NoteCategoryItem[]): number {
   return cats.reduce((sum, cat) => sum + cat.notes.length + countCategoryNotes(cat.categories), 0);
 }
@@ -259,8 +346,28 @@ export function useCreateNote(projectId: string) {
 
   return useMutation({
     mutationFn: (data: NoteCreate) => createNote(projectId, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["note-tree", projectId] });
+    onSuccess: (createdNote) => {
+      queryClient.setQueryData<Note>(["note", createdNote.id], createdNote);
+      const noteItem: NoteListItem = {
+        id: createdNote.id,
+        projectId: createdNote.projectId,
+        categoryId: createdNote.categoryId,
+        title: createdNote.title,
+        isLocked: createdNote.isLocked,
+        isHidden: createdNote.isHidden,
+        createdAt: createdNote.createdAt,
+        updatedAt: createdNote.updatedAt,
+      };
+      let updated = false;
+      queryClient.setQueryData<NoteTreeResponse>(["note-tree", projectId], (tree) => {
+        if (!tree) return tree;
+        const next = insertNoteIntoTree(tree, noteItem);
+        updated = next !== tree || Boolean(findNoteInTree(tree, createdNote.id));
+        return next;
+      });
+      if (!updated) {
+        void queryClient.invalidateQueries({ queryKey: ["note-tree", projectId] });
+      }
       toast.success(t("writing.noteCreated"));
     },
     onError: () => {
@@ -402,8 +509,22 @@ export function useCreateNoteCategory(projectId: string) {
 
   return useMutation({
     mutationFn: (data: NoteCategoryCreate) => createNoteCategory(projectId, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["note-tree", projectId] });
+    onSuccess: (createdCategory) => {
+      const categoryItem: NoteCategoryItem = {
+        ...createdCategory,
+        categories: [],
+        notes: [],
+      };
+      let updated = false;
+      queryClient.setQueryData<NoteTreeResponse>(["note-tree", projectId], (tree) => {
+        if (!tree) return tree;
+        const next = insertCategoryIntoTree(tree, categoryItem);
+        updated = next !== tree || Boolean(findCategoryInTree(tree, createdCategory.id));
+        return next;
+      });
+      if (!updated) {
+        void queryClient.invalidateQueries({ queryKey: ["note-tree", projectId] });
+      }
       toast.success(t("writing.categoryCreated"));
     },
     onError: () => {
