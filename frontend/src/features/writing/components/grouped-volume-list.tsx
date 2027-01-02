@@ -1559,7 +1559,7 @@ export function GroupedVolumeList({
             <Box style={{ width: scrollerElementRef.current?.clientWidth }}>
               <DraggableChapterListItem
                 chapter={activeChapter}
-                isActive={currentChapterId === activeChapter.id}
+                isActive={!selectedVolumeId && currentChapterId === activeChapter.id}
                 isLastInVolume={isActiveChapterLastInVolume}
                 isDragOverlay
                 summaryStatus={summaryStatusMap[activeChapter.id]?.status}

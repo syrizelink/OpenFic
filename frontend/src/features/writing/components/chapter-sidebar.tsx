@@ -136,6 +136,8 @@ export function ChapterSidebar({
   const scrollRequestSequenceRef = useRef(0);
   const lastHandledInitialCurrentChapterNavigationKeyRef = useRef<string | null>(null);
   const lastHandledSidebarSyncKeyRef = useRef<string | null>(null);
+  const activeProjectIdRef = useRef(projectId);
+  activeProjectIdRef.current = projectId;
 
   const showLockedToast = useMemo(
     () => createToastThrottler(t("writing.agentLockedChapterEdit")),
@@ -149,6 +151,10 @@ export function ChapterSidebar({
   useEffect(() => {
     setSelectedVolumeId(null);
   }, [projectId]);
+
+  useEffect(() => {
+    setSelectedVolumeId(null);
+  }, [currentChapterId]);
 
   const volumes = useMemo(() => {
     const source = data?.volumes ?? [];
@@ -442,6 +448,7 @@ export function ChapterSidebar({
       const volume = await createVolumeMutation.mutateAsync({
         title: t("volume.untitled"),
       });
+      if (volume.projectId !== activeProjectIdRef.current) return;
       setSelectedVolumeId(volume.id);
       setVolumeExpanded(volume.id, true);
       setScrollRequest({

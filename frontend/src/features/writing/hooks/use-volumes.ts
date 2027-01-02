@@ -7,7 +7,12 @@ import {
   moveVolume,
   updateVolume,
 } from "@/lib/api-client";
-import type { VolumeCreate, VolumeUpdate } from "@/lib/chapter.types";
+import type {
+  VolumeCreate,
+  VolumeTreeResponse,
+  VolumeUpdate,
+  VolumeWithChapters,
+} from "@/lib/chapter.types";
 
 export function useVolumeTree(projectId: string) {
   return useQuery({
@@ -23,9 +28,23 @@ export function useCreateVolume(projectId: string) {
 
   return useMutation({
     mutationFn: (data: VolumeCreate) => createVolume(projectId, data),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["volume-tree", projectId] });
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+    onSuccess: (createdVolume) => {
+      const targetProjectId = createdVolume.projectId;
+      const newVolume: VolumeWithChapters = {
+        ...createdVolume,
+        chapters: [],
+        chapterCount: 0,
+      };
+      queryClient.setQueryData<VolumeTreeResponse>(["volume-tree", targetProjectId], (tree) => {
+        if (!tree) return tree;
+        if (tree.volumes.some((volume) => volume.id === newVolume.id)) return tree;
+        return {
+          ...tree,
+          volumes: [...tree.volumes, newVolume].sort((a, b) => a.order - b.order),
+        };
+      });
+      void queryClient.invalidateQueries({ queryKey: ["volume-tree", targetProjectId] });
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
   });
 }

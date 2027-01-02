@@ -347,10 +347,11 @@ export function useCreateNote(projectId: string) {
   return useMutation({
     mutationFn: (data: NoteCreate) => createNote(projectId, data),
     onSuccess: (createdNote) => {
+      const targetProjectId = createdNote.projectId;
       queryClient.setQueryData<Note>(["note", createdNote.id], createdNote);
       const noteItem: NoteListItem = {
         id: createdNote.id,
-        projectId: createdNote.projectId,
+        projectId: targetProjectId,
         categoryId: createdNote.categoryId,
         title: createdNote.title,
         isLocked: createdNote.isLocked,
@@ -358,16 +359,11 @@ export function useCreateNote(projectId: string) {
         createdAt: createdNote.createdAt,
         updatedAt: createdNote.updatedAt,
       };
-      let updated = false;
-      queryClient.setQueryData<NoteTreeResponse>(["note-tree", projectId], (tree) => {
+      queryClient.setQueryData<NoteTreeResponse>(["note-tree", targetProjectId], (tree) => {
         if (!tree) return tree;
-        const next = insertNoteIntoTree(tree, noteItem);
-        updated = next !== tree || Boolean(findNoteInTree(tree, createdNote.id));
-        return next;
+        return insertNoteIntoTree(tree, noteItem);
       });
-      if (!updated) {
-        void queryClient.invalidateQueries({ queryKey: ["note-tree", projectId] });
-      }
+      void queryClient.invalidateQueries({ queryKey: ["note-tree", targetProjectId] });
       toast.success(t("writing.noteCreated"));
     },
     onError: () => {
@@ -510,21 +506,17 @@ export function useCreateNoteCategory(projectId: string) {
   return useMutation({
     mutationFn: (data: NoteCategoryCreate) => createNoteCategory(projectId, data),
     onSuccess: (createdCategory) => {
+      const targetProjectId = createdCategory.projectId;
       const categoryItem: NoteCategoryItem = {
         ...createdCategory,
         categories: [],
         notes: [],
       };
-      let updated = false;
-      queryClient.setQueryData<NoteTreeResponse>(["note-tree", projectId], (tree) => {
+      queryClient.setQueryData<NoteTreeResponse>(["note-tree", targetProjectId], (tree) => {
         if (!tree) return tree;
-        const next = insertCategoryIntoTree(tree, categoryItem);
-        updated = next !== tree || Boolean(findCategoryInTree(tree, createdCategory.id));
-        return next;
+        return insertCategoryIntoTree(tree, categoryItem);
       });
-      if (!updated) {
-        void queryClient.invalidateQueries({ queryKey: ["note-tree", projectId] });
-      }
+      void queryClient.invalidateQueries({ queryKey: ["note-tree", targetProjectId] });
       toast.success(t("writing.categoryCreated"));
     },
     onError: () => {

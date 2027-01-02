@@ -546,8 +546,21 @@ function createCollisionDetection(): CollisionDetection {
     const collisions = pointerWithin(args);
     if (collisions.length <= 1) return collisions;
 
+    const sourceType = (args.active.data.current as { itemType?: "category" | "note" } | undefined)
+      ?.itemType;
+
     const nonRoot = collisions
-      .filter((c) => c.id !== ROOT_DROP_ID)
+      .filter((c) => {
+        if (c.id === ROOT_DROP_ID) return false;
+        if (!sourceType) return true;
+        const targetData = c.data?.droppableContainer?.data?.current as
+          | { itemType?: string; depth?: number }
+          | undefined;
+        if (targetData?.itemType === "category") {
+          return canAcceptDrop(sourceType, "category", targetData.depth ?? -1);
+        }
+        return true;
+      })
       .sort((a, b) => {
         const depthA =
           (a.data?.droppableContainer?.data?.current as { depth?: number } | undefined)?.depth ??
@@ -558,7 +571,7 @@ function createCollisionDetection(): CollisionDetection {
         return depthB - depthA;
       });
     if (nonRoot.length > 0) return [nonRoot[0]];
-    return collisions;
+    return collisions.filter((c) => c.id === ROOT_DROP_ID);
   };
 }
 
@@ -630,8 +643,6 @@ export function NoteTree({
     const target = scroller.querySelector<HTMLElement>(`[data-note-tree-key="${targetKey}"]`);
     if (!target) return;
 
-    handledScrollKeyRef.current = scrollRequest.key;
-
     let cancelled = false;
     const animations: Animation[] = [];
     let current: HTMLElement | null = target.parentElement;
@@ -645,6 +656,7 @@ export function NoteTree({
     const scrollToTarget = () => {
       if (cancelled || !target.isConnected) return;
       target.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      handledScrollKeyRef.current = scrollRequest.key;
     };
 
     if (animations.length > 0) {
