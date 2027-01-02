@@ -1122,6 +1122,14 @@
       "webFetch": {
         "name": "Read Web Page",
         "description": "Read the static HTML content of a public web page."
+      },
+      "searchOpenficDocs": {
+        "name": "Search Official Docs",
+        "description": "Search OpenFic official documentation and return matching sections and paths."
+      },
+      "readOpenficDoc": {
+        "name": "Read Official Doc",
+        "description": "Read the full Markdown content of a page from OpenFic official documentation."
       }
     },
     "language": "Language",
@@ -2588,6 +2596,8 @@
       "searchChapters": "Search chapters",
       "webSearch": "Web search",
       "webFetch": "Read web page",
+      "searchOpenficDocs": "Search official docs",
+      "readOpenficDoc": "Read official doc",
       "webSearchQuery": "Query",
       "webSearchProvider": "Provider",
       "webSearchAnswer": "Answer",

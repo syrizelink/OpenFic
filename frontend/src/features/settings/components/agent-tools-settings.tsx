@@ -252,6 +252,14 @@ const TOOL_DISPLAY_KEYS: Record<string, { name: string; description: string }> =
     name: "settings.agentTool.webFetch.name",
     description: "settings.agentTool.webFetch.description",
   },
+  search_openfic_docs: {
+    name: "settings.agentTool.searchOpenficDocs.name",
+    description: "settings.agentTool.searchOpenficDocs.description",
+  },
+  read_openfic_doc: {
+    name: "settings.agentTool.readOpenficDoc.name",
+    description: "settings.agentTool.readOpenficDoc.description",
+  },
 };
 
 export function AgentToolsSettings({

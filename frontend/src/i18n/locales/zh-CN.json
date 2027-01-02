@@ -1120,6 +1120,14 @@
       "webFetch": {
         "name": "网页读取",
         "description": "读取指定公开网页的静态 HTML 正文"
+      },
+      "searchOpenficDocs": {
+        "name": "检索官方文档",
+        "description": "检索 OpenFic 官方文档，返回相关章节片段与文档路径"
+      },
+      "readOpenficDoc": {
+        "name": "读取官方文档",
+        "description": "读取 OpenFic 官方文档指定页面的完整 Markdown 内容"
       }
     },
     "language": "语言",
@@ -2649,6 +2657,8 @@
       "searchChapters": "章节搜索",
       "webSearch": "联网搜索",
       "webFetch": "网页读取",
+      "searchOpenficDocs": "检索官方文档",
+      "readOpenficDoc": "读取官方文档",
       "webSearchQuery": "检索关键词",
       "webSearchProvider": "搜索 provider",
       "webSearchAnswer": "答案",

@@ -539,6 +539,42 @@ const TOOL_REGISTRY = {
       return asString(data.title) ?? asString(data.final_url) ?? asString(data.url);
     },
   },
+  search_openfic_docs: {
+    toolName: "search_openfic_docs",
+    group: "context",
+    tag: "search",
+    isExplore: true,
+    contentMode: "hidden",
+    icon: BookSearch,
+    getTitle: () => i18n.t("assistant.tools.searchOpenficDocs"),
+    getDetail: (message) => {
+      const data = getToolResultData(message) ?? getStreamingData(message);
+      if (!isRecord(data)) return undefined;
+      const query = asString(data.query);
+      const results = Array.isArray(data.results) ? data.results : [];
+      if (query && results.length > 0) {
+        return `${query} · ${i18n.t("assistant.tools.matchCount", { count: results.length })}`;
+      }
+      if (results.length > 0) {
+        return i18n.t("assistant.tools.matchCount", { count: results.length });
+      }
+      return query;
+    },
+  },
+  read_openfic_doc: {
+    toolName: "read_openfic_doc",
+    group: "context",
+    tag: "read",
+    isExplore: true,
+    contentMode: "hidden",
+    icon: BookOpen,
+    getTitle: () => i18n.t("assistant.tools.readOpenficDoc"),
+    getDetail: (message) => {
+      const data = getToolResultData(message) ?? getStreamingData(message);
+      if (!isRecord(data)) return undefined;
+      return asString(data.title) ?? asString(data.path);
+    },
+  },
   update_index: {
     toolName: "update_index",
     group: "chapter",
