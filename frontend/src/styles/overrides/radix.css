@@ -207,19 +207,19 @@ button[data-state="closed"] {
   cursor: not-allowed;
 }
 
-.rt-Button:not([data-radius]).rt-r-size-1 {
+.rt-Button:where(:not([data-radius]).rt-r-size-1) {
   border-radius: var(--radius-2);
 }
 
-.rt-Button:not([data-radius]).rt-r-size-2 {
+.rt-Button:where(:not([data-radius]).rt-r-size-2) {
   border-radius: var(--radius-3);
 }
 
-.rt-Button:not([data-radius]).rt-r-size-3 {
+.rt-Button:where(:not([data-radius]).rt-r-size-3) {
   border-radius: var(--radius-4);
 }
 
-.rt-Button:not([data-radius]).rt-r-size-4 {
+.rt-Button:where(:not([data-radius]).rt-r-size-4) {
   border-radius: calc(var(--radius-4) + 2px);
 }
 

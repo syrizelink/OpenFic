@@ -57,6 +57,7 @@ export function GlobalLoading({ error, onRetry }: GlobalLoadingProps) {
             onClick={onRetry}
             variant="ghost"
             color="gray"
+            radius="full"
             aria-label={t("common.retryInitialization")}
           >
             <RefreshCw size={18} />

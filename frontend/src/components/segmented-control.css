@@ -76,7 +76,7 @@
   border: 0;
   border-radius: calc(var(--segmented-control-radius) - var(--segmented-control-padding));
   background: transparent;
-  color: var(--gray-10);
+  color: var(--gray-11);
   font-family: inherit;
   font-size: var(--segmented-control-font-size);
   font-weight: var(--font-weight-medium);
