@@ -47,6 +47,7 @@ export function getProviderDisplayName(providerType: string): string {
     openrouter: "OpenRouter",
     requesty: "Requesty",
     opper: "Opper",
+    trustedrouter: "TrustedRouter",
     "amazon-nova": "Amazon Nova",
     deepseek: "DeepSeek",
     infistar: "Infistar",

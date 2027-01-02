@@ -63,6 +63,7 @@ _PROVIDER_DEFINITIONS: tuple[_ProviderDefinition, ...] = (
     _ProviderDefinition("openrouter", "openrouter"),
     _ProviderDefinition("requesty", "requesty"),
     _ProviderDefinition("opper", "opper"),
+    _ProviderDefinition("trustedrouter", "trustedrouter"),
     _ProviderDefinition("amazon-nova", "nova"),
     _ProviderDefinition("deepseek", "deepseek"),
 )
