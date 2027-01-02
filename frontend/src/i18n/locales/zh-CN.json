@@ -126,6 +126,7 @@
     "sortByCreated": "创建时间",
     "sortByTitle": "名称",
     "sort": "排序",
+    "viewMode": "视图模式",
     "gridView": "网格视图",
     "listView": "列表视图",
     "switchToListView": "切换到列表视图",

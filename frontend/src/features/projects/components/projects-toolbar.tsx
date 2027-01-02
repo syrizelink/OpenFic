@@ -130,7 +130,7 @@ export function ProjectsToolbar({
             value={viewMode}
             onValueChange={(value) => setViewMode(value as ViewMode)}
             size="2"
-            aria-label={t("projects.viewMode", { defaultValue: "View mode" })}
+            aria-label={t("projects.viewMode")}
           >
             <SegmentedControl.Item
               value="grid"

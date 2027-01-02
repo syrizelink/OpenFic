@@ -126,6 +126,7 @@
     "sortByCreated": "Date created",
     "sortByTitle": "Name",
     "sort": "Sort",
+    "viewMode": "View mode",
     "gridView": "Grid view",
     "listView": "List view",
     "switchToListView": "Switch to list view",
