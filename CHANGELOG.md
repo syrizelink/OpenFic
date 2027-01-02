@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.15.1](https://github.com/syrizelink/OpenFic/compare/v0.15.0...v0.15.1) (2027-01-02)
+
+
+### 🐛 问题修复
+
+* **backend:** 当模型摘要时在 response.content 中返回 JSON 时支持从纯文本回退解析 ([#575](https://github.com/syrizelink/OpenFic/issues/575)) (@JoelObinnaEze) ([863525c](https://github.com/syrizelink/OpenFic/commit/863525c10ee635d1967f81c66e5bbd73429d2ee4))
+* **desktop:** 修复桌面端协同编辑 WebSocket 认证与后端启停锁冲突的问题 ([#564](https://github.com/syrizelink/OpenFic/issues/564)) ([@syrizelink](https://github.com/syrizelink)) ([dc3993c](https://github.com/syrizelink/OpenFic/commit/dc3993c771fd469151f61479ee5a73ed5e2fe411))
+* **rerank:** 修复 DashScope 的 Rerank 模型端点拼接错误的问题 ([#529](https://github.com/syrizelink/OpenFic/issues/529)) ([@bsbofmusic](https://github.com/bsbofmusic)) ([b583ee3](https://github.com/syrizelink/OpenFic/commit/b583ee33fb293bc5bcf6991e74d07f54b1a785da))
+
+
+### ♻️ 代码重构
+
+* **frontend:** 基于 CodeMirror 6 重构 Markdown 编辑器实时预览模式并完善交互体验 ([#572](https://github.com/syrizelink/OpenFic/issues/572)) ([@syrizelink](https://github.com/syrizelink)) ([1454367](https://github.com/syrizelink/OpenFic/commit/1454367826967460bba3c4751f2a33b482ec2d83))
+
+
+### 🔧 杂项
+
+* **agent:** 为内置 Agent 接入 OpenFic 官方文档检索与读取工具 ([#577](https://github.com/syrizelink/OpenFic/issues/577)) ([@syrizelink](https://github.com/syrizelink)) ([909a94d](https://github.com/syrizelink/OpenFic/commit/909a94d6a7709f56b70d9554ef1dcc85a6cb00de))
+* **frontend:** 优化编辑器状态栏、写作侧边栏与笔记树交互体验 ([#578](https://github.com/syrizelink/OpenFic/issues/578)) ([@syrizelink](https://github.com/syrizelink)) ([24e32f5](https://github.com/syrizelink/OpenFic/commit/24e32f5da01e178da2df32e368dbf9d236be3e18))
+* **frontend:** 新增 SegmentedControl 组件并优化基础控件样式 ([#576](https://github.com/syrizelink/OpenFic/issues/576)) ([@syrizelink](https://github.com/syrizelink)) ([a258e72](https://github.com/syrizelink/OpenFic/commit/a258e7202a17e5b3c8549a50e4c0db4ae6b86b23))
+* **frontend:** 添加新版本首次打开的更新日志弹窗 ([#566](https://github.com/syrizelink/OpenFic/issues/566)) ([@syrizelink](https://github.com/syrizelink)) ([4236069](https://github.com/syrizelink/OpenFic/commit/4236069512a8f219004172fe4af94b44ca6b8bec))
+
 ## [0.15.0](https://github.com/syrizelink/OpenFic/compare/v0.14.0...v0.15.0) (2026-12-22)
 
 
