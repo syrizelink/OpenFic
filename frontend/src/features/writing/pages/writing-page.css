@@ -31,14 +31,13 @@
   background: var(--theme-sidebar-background);
 }
 
-.writing-sidebar-segmented-control {
-  background-color: var(--theme-input-background);
-  background-image: linear-gradient(var(--theme-input-background), var(--theme-input-background));
+.segmented-control.writing-sidebar-segmented-control {
+  width: 100%;
 }
 
-.writing-sidebar-segmented-control .rt-SegmentedControlItem[data-state="off"]:not([disabled]),
-.writing-sidebar-segmented-control .rt-SegmentedControlItem[data-state="off"]:not([disabled]) * {
-  cursor: pointer !important;
+.writing-sidebar-segmented-control .segmented-control-item {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .note-sidebar-toolbar button:not(:disabled, [data-disabled]),

@@ -1,0 +1,68 @@
+.note-tree-branch {
+  position: relative;
+  border-radius: 6px;
+  transition: background-color 0.12s ease;
+}
+
+.note-tree-branch[data-drop-over="true"] {
+  background: var(--accent-a3);
+}
+
+.note-tree-branch[data-drop-over="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1.5px var(--accent-a8);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.note-tree-children {
+  position: relative;
+  overflow: visible;
+}
+
+.note-tree-children--animating {
+  overflow: hidden;
+  contain: layout style paint;
+  will-change: height, opacity;
+}
+
+.note-tree-children[data-collapsing="true"] {
+  pointer-events: none;
+}
+
+.note-tree-row__bg {
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  background: transparent;
+  transition: background-color 0.15s ease;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.note-tree-row[data-hovered="true"] .note-tree-row__bg {
+  background: var(--theme-list-hover-background);
+}
+
+[data-note-tree-dragging="true"] .note-tree-row[data-hovered="true"] .note-tree-row__bg {
+  background: transparent;
+}
+
+.note-tree-row[data-active="true"] .note-tree-row__bg {
+  background: var(--accent-a3);
+}
+
+.note-tree-row[data-pressed="pending"] .note-tree-row__bg {
+  background: var(--gray-a6);
+}
+
+.note-tree-row[data-pressed="dark"] .note-tree-row__bg {
+  background: var(--gray-12);
+}
+
+[data-note-tree-dragging="true"] .note-tree-row__menu-btn {
+  display: none !important;
+}

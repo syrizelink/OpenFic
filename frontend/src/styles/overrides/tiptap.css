@@ -101,7 +101,7 @@
   outline-offset: -2px;
 }
 
-.editor-status-bar__mode-trigger {
+.rt-SelectTrigger.select-trigger--icon.editor-status-bar__mode-trigger {
   justify-content: center;
   width: 30px !important;
   min-width: 30px !important;
@@ -119,9 +119,8 @@
   color: var(--gray-12);
 }
 
-.editor-status-bar__mode-trigger:focus-visible {
-  outline: 1px solid var(--accent-8);
-  outline-offset: -2px;
+.rt-SelectTrigger.select-trigger--icon.editor-status-bar__mode-trigger:focus-visible {
+  outline: none;
 }
 
 .editor-status-bar__mode-trigger .rt-SelectIcon {

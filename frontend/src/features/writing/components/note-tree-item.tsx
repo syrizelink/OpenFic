@@ -1,5 +1,4 @@
-import { useDraggable, useDroppable } from "@dnd-kit/core";
-import { CSS } from "@dnd-kit/utilities";
+import { useDraggable } from "@dnd-kit/core";
 import { Flex, Text } from "@radix-ui/themes";
 import {
   Folder,
@@ -137,15 +136,8 @@ export const NoteTreeItem = memo(function NoteTreeItem({
   const didDragAfterLongPressRef = useRef(false);
 
   const draggableId = `${data.type}:${data.id}`;
-  const isCategory = data.type === "category";
 
-  const {
-    attributes,
-    listeners,
-    setNodeRef: setDragNodeRef,
-    transform,
-    isDragging,
-  } = useDraggable({
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: draggableId,
     data: {
       itemType: data.type,
@@ -155,49 +147,17 @@ export const NoteTreeItem = memo(function NoteTreeItem({
     },
   });
 
-  const { setNodeRef: setDropNodeRef, isOver } = useDroppable({
-    id: `${draggableId}:drop`,
-    data: {
-      itemType: "category",
-      itemId: data.id,
-      depth: data.depth,
-    },
-    disabled: !isCategory,
-  });
-
-  const setNodeRef = useCallback(
-    (node: HTMLElement | null) => {
-      setDragNodeRef(node);
-      if (isCategory) setDropNodeRef(node);
-    },
-    [setDragNodeRef, setDropNodeRef, isCategory],
-  );
-
-  const highlight = isCategory && isOver && !isDragging;
-
   const isPressed = isLongPressPending || isLongPressActive;
   const isDarkPressed = isLongPressActive;
   const isPendingPressed = isLongPressPending && !isLongPressActive;
   const textColor = isDarkPressed ? "var(--gray-1)" : undefined;
-
-  const rowBackground = isDarkPressed
-    ? "var(--gray-12)"
-    : isPendingPressed
-      ? "var(--gray-a6)"
-      : highlight
-        ? "var(--accent-a4)"
-        : isActive
-          ? "var(--accent-a3)"
-          : isHovered
-            ? "var(--theme-list-hover-background)"
-            : "transparent";
+  const pressedState = isDarkPressed ? "dark" : isPendingPressed ? "pending" : undefined;
 
   const style = {
-    transform: CSS.Translate.toString(transform),
     transition: isDragging
       ? "none"
-      : "transform 0.2s ease, background-color 0.08s ease, color 0.08s ease, opacity 0.08s ease",
-    opacity: isDragging ? 0.4 : isPressed ? 0.5 : 1,
+      : "background-color 0.08s ease, color 0.08s ease, opacity 0.08s ease",
+    opacity: isDragging ? 0.35 : isPressed ? 0.5 : 1,
     position: "relative" as const,
     cursor: isDragging ? "grabbing" : "pointer",
     touchAction: "pan-y",
@@ -403,11 +363,17 @@ export const NoteTreeItem = memo(function NoteTreeItem({
   return (
     <div
       ref={setNodeRef}
+      className="note-tree-row"
+      data-note-tree-key={draggableId}
+      data-hovered={isHovered ? "true" : undefined}
+      data-active={isActive ? "true" : undefined}
+      data-pressed={pressedState}
       style={style}
       {...attributes}
       {...listeners}
       onPointerEnter={(event) => {
         if (event.pointerType === "mouse") {
+          if (event.currentTarget.closest("[data-note-tree-dragging='true']")) return;
           setIsHovered(true);
         }
       }}
@@ -425,19 +391,7 @@ export const NoteTreeItem = memo(function NoteTreeItem({
 
       <div
         aria-hidden="true"
-        style={{
-          position: "absolute",
-          top: 0,
-          bottom: 0,
-          left: 0,
-          right: 0,
-          background: rowBackground,
-          transition: "background-color 0.15s ease",
-          boxShadow: highlight ? "inset 0 0 0 1.5px var(--accent-a8)" : undefined,
-          borderRadius: 6,
-          pointerEvents: "none",
-          zIndex: 0,
-        }}
+        className="note-tree-row__bg"
       />
 
       <Flex
@@ -532,6 +486,7 @@ export const NoteTreeItem = memo(function NoteTreeItem({
           {isHovered && (
             <button
               type="button"
+              className="note-tree-row__menu-btn"
               onPointerDown={(event) => event.stopPropagation()}
               onClick={handleOpenMenu}
               style={{
@@ -556,6 +511,82 @@ export const NoteTreeItem = memo(function NoteTreeItem({
     </div>
   );
 });
+
+export function NoteTreeDragOverlay({
+  type,
+  title,
+  isLocked,
+  isHidden,
+}: {
+  type: "category" | "note";
+  title: string;
+  isLocked?: boolean;
+  isHidden?: boolean;
+}) {
+  const { t } = useTranslation();
+  const Icon = type === "category" ? Folder : NotebookText;
+
+  return (
+    <Flex
+      gap="2"
+      align="center"
+      style={{
+        minWidth: 0,
+        padding: "6px 12px 6px 8px",
+        borderRadius: 6,
+        background: "var(--color-panel-solid)",
+        boxShadow: "0 4px 12px var(--black-a4), 0 0 0 1px var(--gray-a5)",
+        opacity: 0.92,
+        cursor: "grabbing",
+        pointerEvents: "none",
+        userSelect: "none",
+        WebkitUserSelect: "none",
+      }}
+    >
+      <span
+        style={{ width: 18, flexShrink: 0 }}
+        aria-hidden="true"
+      />
+      <Icon
+        size={14}
+        style={{ flexShrink: 0, opacity: 0.55 }}
+      />
+      <Box style={{ flex: 1, minWidth: 0 }}>
+        <Text
+          size="2"
+          weight="medium"
+          style={{
+            display: "block",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {title ||
+            (type === "category" ? t("writing.untitledCategory") : t("writing.untitledNote"))}
+        </Text>
+      </Box>
+      <Flex
+        align="center"
+        gap="1"
+        style={{ flexShrink: 0 }}
+      >
+        {isLocked && (
+          <Lock
+            size={12}
+            style={{ opacity: 0.4 }}
+          />
+        )}
+        {isHidden && (
+          <EyeOff
+            size={12}
+            style={{ opacity: 0.4 }}
+          />
+        )}
+      </Flex>
+    </Flex>
+  );
+}
 
 function Box({ style, children }: { style?: React.CSSProperties; children: React.ReactNode }) {
   return <div style={style}>{children}</div>;

@@ -13,8 +13,16 @@
   transition: background-color 150ms ease;
 }
 
+.volume-header[data-selected="true"] {
+  background: var(--accent-a3);
+}
+
 .volume-header:hover {
   background: var(--theme-list-hover-background);
+}
+
+.volume-header[data-selected="true"]:hover {
+  background: var(--accent-a3);
 }
 
 .grouped-volume-list-scroller::-webkit-scrollbar {

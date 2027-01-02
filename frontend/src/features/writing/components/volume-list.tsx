@@ -15,6 +15,7 @@ interface VolumeListProps {
   onAddToConversation?: (markup: string) => void;
   scrollRequest?: GroupedVolumeListScrollRequest | null;
   expandedVolumeIds: Set<string>;
+  selectedVolumeId?: string | null;
   renamingVolumeId: string | null;
   isAgentLocked?: boolean;
   compact?: boolean;
@@ -54,6 +55,7 @@ export function VolumeList({
   onAddToConversation,
   scrollRequest = null,
   expandedVolumeIds,
+  selectedVolumeId = null,
   renamingVolumeId,
   isAgentLocked = false,
   compact = false,
@@ -137,6 +139,7 @@ export function VolumeList({
       volumes={volumes}
       scrollRequest={scrollRequest}
       expandedVolumeIds={expandedVolumeIds}
+      selectedVolumeId={selectedVolumeId}
       renamingVolumeId={renamingVolumeId}
       isAgentLocked={isAgentLocked}
       compact={compact}

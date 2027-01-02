@@ -1,6 +1,7 @@
-import { SegmentedControl } from "@radix-ui/themes";
 import { memo } from "react";
 import { useTranslation } from "react-i18next";
+
+import { SegmentedControl } from "@/components";
 
 import { useWritingStore } from "../store/use-writing-store";
 import { ChapterSidebar } from "./chapter-sidebar";
@@ -42,8 +43,7 @@ export const WritingSidebar = memo(function WritingSidebar({
     >
       <div
         style={{
-          padding: compact ? "8px 8px" : "12px 12px",
-          borderBottom: "1px solid var(--gray-a4)",
+          padding: compact ? "8px 8px 0" : "12px 12px 0",
         }}
       >
         <SegmentedControl.Root
@@ -51,7 +51,6 @@ export const WritingSidebar = memo(function WritingSidebar({
           onValueChange={(value) => setSidebarView(value as "chapters" | "notes")}
           size="2"
           className="writing-sidebar-segmented-control"
-          style={{ width: "100%" }}
         >
           <SegmentedControl.Item value="chapters">{t("writing.chapters")}</SegmentedControl.Item>
           <SegmentedControl.Item value="notes">{t("writing.notes")}</SegmentedControl.Item>

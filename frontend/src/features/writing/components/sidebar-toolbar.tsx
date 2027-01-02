@@ -30,6 +30,8 @@ interface SidebarToolbarProps {
   onChapterSelect: (chapterId: string) => void;
   onCreateChapter: () => void;
   onCreateVolume: () => void;
+  isCreatingChapter?: boolean;
+  isCreatingVolume?: boolean;
   onOpenSummary?: () => void;
   onExport: () => void;
   onSaveOrder: () => void;
@@ -52,6 +54,8 @@ export function SidebarToolbar({
   onChapterSelect,
   onCreateChapter,
   onCreateVolume,
+  isCreatingChapter = false,
+  isCreatingVolume = false,
   onOpenSummary,
   onExport,
   onSaveOrder,
@@ -466,6 +470,7 @@ export function SidebarToolbar({
                     color="gray"
                     highContrast
                     size="2"
+                    loading={isCreatingChapter}
                     onClick={handleCreate}
                   >
                     <FilePlus size={16} />
@@ -477,6 +482,7 @@ export function SidebarToolbar({
                     color="gray"
                     highContrast
                     size="2"
+                    loading={isCreatingVolume}
                     onClick={handleCreateVolume}
                   >
                     <BookPlus size={16} />
