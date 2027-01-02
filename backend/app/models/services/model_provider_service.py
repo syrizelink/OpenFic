@@ -71,6 +71,8 @@ def _get_model_discovery_provider_type(provider_type: str) -> str:
         return "requesty"
     if provider_type == "opper":
         return "opper"
+    if provider_type == "aiapi-network":
+        return "aiapi-network"
     return "openai-compatible"
 
 
@@ -331,6 +333,16 @@ class ModelProviderService:
             encrypted_key = self.encryption_service.encrypt(api_key) if api_key else ""
 
         effective_provider_type = provider_type or existing.provider_type
+        if (
+            effective_provider_type == "aiapi-network"
+            and existing.provider_type != effective_provider_type
+            and (api_key is None or not api_key.strip())
+        ):
+            # 已保存的 Key 属于之前的提供商，不能随类型切换发送给 AI API
+            raise ValueError("切换到 AI API (aiapi.network) 时需要填写它的 API Key")
+        if effective_provider_type == "aiapi-network" and existing.provider_type != effective_provider_type:
+            # 新 Key 不能发送到之前提供商的地址
+            url = await self._resolve_provider_url(effective_provider_type, url or existing.url)
         encrypted_headers = None
         if custom_headers is not None:
             normalized_headers = self._normalize_custom_headers(

@@ -15,6 +15,10 @@ CatalogIconSource = Literal["models_dev", "jsdelivr", "local", "default"]
 
 _LOCAL_ICON_PATHS = {
     "infistar": Path(__file__).resolve().parent / "assets" / "logos" / "infistar.svg",
+    "aiapi-network": Path(__file__).resolve().parent
+    / "assets"
+    / "logos"
+    / "aiapi-network.svg",
 }
 
 _MAX_CONCURRENT_UPSTREAM_REQUESTS = 8

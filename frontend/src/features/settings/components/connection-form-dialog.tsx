@@ -243,6 +243,15 @@ export function ConnectionFormDialog({
       if (!isEditing && !data.apiKey?.trim()) {
         return;
       }
+      if (
+        data.providerType === "aiapi-network" &&
+        initialFormValues.providerType !== data.providerType &&
+        !data.apiKey?.trim()
+      ) {
+        // 已保存的 Key 属于之前的提供商
+        showErrorToast(t("connections.updateFailed"), t("connections.apiKeyRequired"));
+        return;
+      }
 
       const formData = new FormData();
 
@@ -283,7 +292,7 @@ export function ConnectionFormDialog({
       reset();
       setValidationStatus("idle");
     },
-    [catalogProviders, isEditing, onSubmit, reset],
+    [catalogProviders, initialFormValues, isEditing, onSubmit, reset, t],
   );
 
   const handleOpenChange = useCallback(
