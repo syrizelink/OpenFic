@@ -6,7 +6,7 @@ Rerank Client - Rerank 模型调用客户端。
 import math
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import asyncio
 
@@ -24,26 +24,45 @@ from app.models.clients.client_factory import ClientFactory
 from app.models.helpers.openrouter_attribution import get_openrouter_attribution_headers
 
 
-_PLURAL_RERANK_HOSTS = {
-    "dashscope.aliyuncs.com",
-    "dashscope-intl.aliyuncs.com",
-}
+_PLURAL_RERANK_HOSTS = frozenset(
+    {
+        "dashscope.aliyuncs.com",
+        "dashscope-intl.aliyuncs.com",
+        "dashscope-us.aliyuncs.com",
+    }
+)
+_MAAS_HOST_SUFFIX = ".maas.aliyuncs.com"
+_DASHSCOPE_COMPAT_MODE_SUFFIX = "/compatible-mode/v1"
+_DASHSCOPE_COMPAT_API_SUFFIX = "/compatible-api/v1"
+
+
+def is_dashscope_host(hostname: str | None) -> bool:
+    """Return whether ``hostname`` belongs to Aliyun DashScope / Model Studio."""
+    if not hostname:
+        return False
+    normalized = hostname.lower()
+    return normalized in _PLURAL_RERANK_HOSTS or normalized.endswith(_MAAS_HOST_SUFFIX)
 
 
 def resolve_rerank_url(base_url: str) -> str:
     """Resolve the rerank endpoint URL.
 
     Preserves explicit ``/rerank`` or ``/reranks`` suffixes, uses plural ``/reranks``
-    for Aliyun DashScope compatible endpoints, and defaults to ``/rerank``.
+    (and ``/compatible-api/v1``) for Aliyun DashScope compatible endpoints, and
+    defaults to ``/rerank`` while preserving query strings and fragments.
     """
-    normalized = base_url.rstrip("/")
-    parsed = urlsplit(normalized)
+    parsed = urlsplit(base_url.strip())
     path = parsed.path.rstrip("/")
     if path.endswith("/rerank") or path.endswith("/reranks"):
-        return normalized
-    if (parsed.hostname or "").lower() in _PLURAL_RERANK_HOSTS:
-        return f"{normalized}/reranks"
-    return f"{normalized}/rerank"
+        return urlunsplit(parsed._replace(path=path))
+    if is_dashscope_host(parsed.hostname):
+        if path.endswith(_DASHSCOPE_COMPAT_MODE_SUFFIX):
+            prefix = path[: -len(_DASHSCOPE_COMPAT_MODE_SUFFIX)]
+            return urlunsplit(
+                parsed._replace(path=f"{prefix}{_DASHSCOPE_COMPAT_API_SUFFIX}/reranks")
+            )
+        return urlunsplit(parsed._replace(path=f"{path}/reranks"))
+    return urlunsplit(parsed._replace(path=f"{path}/rerank"))
 
 
 DEFAULT_RERANK_TIMEOUT = 60

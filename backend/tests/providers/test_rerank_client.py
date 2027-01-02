@@ -166,6 +166,34 @@ def test_resolve_rerank_url_handles_dashscope_and_explicit_suffixes() -> None:
         == "https://dashscope-intl.aliyuncs.com/compatible-api/v1/reranks"
     )
     assert (
+        resolve_rerank_url("https://dashscope-us.aliyuncs.com/compatible-api/v1")
+        == "https://dashscope-us.aliyuncs.com/compatible-api/v1/reranks"
+    )
+    assert (
+        resolve_rerank_url("https://ws-123.cn-beijing.maas.aliyuncs.com/compatible-api/v1")
+        == "https://ws-123.cn-beijing.maas.aliyuncs.com/compatible-api/v1/reranks"
+    )
+    assert (
+        resolve_rerank_url("https://dashscope.aliyuncs.com/compatible-mode/v1")
+        == "https://dashscope.aliyuncs.com/compatible-api/v1/reranks"
+    )
+    assert (
+        resolve_rerank_url("https://dashscope-intl.aliyuncs.com/compatible-mode/v1/")
+        == "https://dashscope-intl.aliyuncs.com/compatible-api/v1/reranks"
+    )
+    assert (
+        resolve_rerank_url("https://ws-123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1")
+        == "https://ws-123.cn-beijing.maas.aliyuncs.com/compatible-api/v1/reranks"
+    )
+    assert (
+        resolve_rerank_url("https://dashscope.aliyuncs.com/compatible-api/v1?foo=bar")
+        == "https://dashscope.aliyuncs.com/compatible-api/v1/reranks?foo=bar"
+    )
+    assert (
+        resolve_rerank_url("https://dashscope.aliyuncs.com/compatible-api/v1/?foo=bar#frag")
+        == "https://dashscope.aliyuncs.com/compatible-api/v1/reranks?foo=bar#frag"
+    )
+    assert (
         resolve_rerank_url("https://custom.example/v1/reranks")
         == "https://custom.example/v1/reranks"
     )
@@ -174,8 +202,20 @@ def test_resolve_rerank_url_handles_dashscope_and_explicit_suffixes() -> None:
         == "https://custom.example/v1/rerank"
     )
     assert (
+        resolve_rerank_url("https://custom.example/v1/rerank/?foo=bar")
+        == "https://custom.example/v1/rerank?foo=bar"
+    )
+    assert (
         resolve_rerank_url("https://api.siliconflow.cn/v1")
         == "https://api.siliconflow.cn/v1/rerank"
+    )
+    assert (
+        resolve_rerank_url("https://api.siliconflow.cn/v1?key=1")
+        == "https://api.siliconflow.cn/v1/rerank?key=1"
+    )
+    assert (
+        resolve_rerank_url("https://maas.aliyuncs.com.evil.example/v1")
+        == "https://maas.aliyuncs.com.evil.example/v1/rerank"
     )
 
 

@@ -506,3 +506,67 @@ async def test_create_provider_uses_supplied_url_when_directory_provider_lacks_a
     )
 
     assert captured["url"] == "https://override.example/v1"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("raw_url", "expected_url"),
+    [
+        (
+            "https://custom.example/v1/reranks",
+            "https://custom.example/v1",
+        ),
+        (
+            "https://custom.example/v1/rerank/",
+            "https://custom.example/v1",
+        ),
+        (
+            "https://dashscope.aliyuncs.com/compatible-api/v1/reranks",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        ),
+        (
+            "https://dashscope.aliyuncs.com/compatible-api/v1",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        ),
+        (
+            "https://ws-123.cn-beijing.maas.aliyuncs.com/compatible-api/v1/reranks?foo=bar",
+            "https://ws-123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1?foo=bar",
+        ),
+        (
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        ),
+        (
+            "https://api.siliconflow.cn/v1",
+            "https://api.siliconflow.cn/v1",
+        ),
+    ],
+)
+async def test_validate_and_get_models_normalizes_rerank_and_dashscope_urls(
+    monkeypatch,
+    raw_url: str,
+    expected_url: str,
+) -> None:
+    encryption_service = EncryptionService("id-hEPdEELwlgep9FQhcYQtX7ow188l7WHwy65qOZGQ=")
+    service = ModelProviderService(encryption_service)
+    seen_urls: list[str] = []
+
+    class _CapturingAdapter:
+        async def get_llm_models(self, client, base_url, api_key, *, headers=None):
+            seen_urls.append(base_url)
+            return [{"id": "model-1", "name": "Model 1"}]
+
+    monkeypatch.setattr(
+        AdapterRegistry,
+        "get_adapter",
+        classmethod(lambda cls, provider_type: _CapturingAdapter()),
+    )
+
+    models = await service.validate_and_get_models(
+        "openai-compatible",
+        raw_url,
+        "test-key",
+    )
+
+    assert models == [{"id": "model-1", "name": "Model 1"}]
+    assert seen_urls == [expected_url]
