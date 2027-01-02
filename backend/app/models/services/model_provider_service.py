@@ -18,6 +18,7 @@ from app.core.encryption import EncryptionService
 from app.core.errors import NotFoundError
 from app.models.adapters.anthropic_compatible import ANTHROPIC_COMPATIBLE_PROVIDER_TYPES
 from app.models.catalog import CatalogMatch, ModelProviderCatalogService
+from app.models.clients.rerank_client import is_dashscope_host
 from app.models.services.openai_codex_service import (
     OPENAI_CODEX_API_BASE_URL,
     OPENAI_CODEX_PROVIDER_TYPE,
@@ -40,18 +41,31 @@ CUSTOM_PROVIDER_TYPES = frozenset(
 
 
 def _model_discovery_url(provider_type: str, base_url: str) -> str:
-    """OpenCode lists models at the shared endpoint, outside protocol routes."""
-    if provider_type not in {"opencode", "opencode-go"}:
+    """Resolve the base URL used to list models for validation and discovery."""
+    url = urlsplit(base_url.strip())
+    if provider_type in {"opencode", "opencode-go"}:
+        if url.hostname != "opencode.ai":
+            return base_url
+        root = "/inference/go" if provider_type == "opencode-go" else "/inference"
+        if url.path.rstrip("/") in {
+            f"{root}/openai/v1", f"{root}/anthropic/v1",
+            f"{root}/google/v1", f"{root}/google/v1beta",
+        }:
+            return urlunsplit(url._replace(path=f"{root}/v1"))
         return base_url
-    url = urlsplit(base_url)
-    if url.hostname != "opencode.ai":
-        return base_url
-    root = "/inference/go" if provider_type == "opencode-go" else "/inference"
-    if url.path.rstrip("/") in {
-        f"{root}/openai/v1", f"{root}/anthropic/v1",
-        f"{root}/google/v1", f"{root}/google/v1beta",
-    }:
-        return urlunsplit(url._replace(path=f"{root}/v1"))
+
+    path = url.path.rstrip("/")
+    changed = False
+    for suffix in ("/reranks", "/rerank"):
+        if path.endswith(suffix):
+            path = path[: -len(suffix)]
+            changed = True
+            break
+    if is_dashscope_host(url.hostname) and path.endswith("/compatible-api/v1"):
+        path = f"{path[: -len('/compatible-api/v1')]}/compatible-mode/v1"
+        changed = True
+    if changed:
+        return urlunsplit(url._replace(path=path))
     return base_url
 
 
