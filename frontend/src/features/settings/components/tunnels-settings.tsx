@@ -17,9 +17,8 @@ import QRCodeStyling from "qr-code-styling";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
-import { Spinner, toast } from "@/components";
+import { SegmentedControl, Spinner, toast } from "@/components";
 import { ExternalLinkSafetyDialog } from "@/components/external-link-safety-dialog";
-import { LabeledSelect } from "@/components/select";
 
 import "./tunnels-settings.css";
 
@@ -363,37 +362,34 @@ export function TunnelsSettings() {
           align="center"
           justify="between"
           gap="4"
+          wrap="wrap"
           className="tunnel-setting-row"
         >
           <TunnelSettingLabel
             label={t("settings.tunnelProvider")}
             description={t("settings.tunnelProviderDescription")}
           />
-          <LabeledSelect
+          <SegmentedControl.Root
             value={provider}
-            options={[
-              {
-                value: "cloudflare",
-                label: "Cloudflare",
-                prefix: <TunnelProviderIcon provider="cloudflare" />,
-              },
-              {
-                value: "ngrok",
-                label: "Ngrok",
-                prefix: <TunnelProviderIcon provider="ngrok" />,
-              },
-            ]}
-            onChange={(value) => {
+            aria-label={t("settings.tunnelProvider")}
+            disabled={active || busy}
+            onValueChange={(value) => {
               const nextProvider = value as TunnelProvider;
               const nextMode: TunnelMode = "quick";
               setProvider(nextProvider);
               setMode(nextMode);
               persistConfig({ provider: nextProvider, mode: nextMode });
             }}
-            disabled={active || busy}
-            triggerAriaLabel={t("settings.tunnelProvider")}
-            triggerStyle={{ width: 160 }}
-          />
+          >
+            <SegmentedControl.Item value="cloudflare">
+              <TunnelProviderIcon provider="cloudflare" />
+              Cloudflare
+            </SegmentedControl.Item>
+            <SegmentedControl.Item value="ngrok">
+              <TunnelProviderIcon provider="ngrok" />
+              Ngrok
+            </SegmentedControl.Item>
+          </SegmentedControl.Root>
         </Flex>
         {!data.providers[provider] && (
           <Flex
@@ -471,24 +467,27 @@ export function TunnelsSettings() {
               align="center"
               justify="between"
               gap="4"
+              wrap="wrap"
               className="tunnel-setting-row"
             >
               <TunnelSettingLabel label={t("settings.tunnelMode")} />
-              <LabeledSelect
+              <SegmentedControl.Root
                 value={mode}
-                options={[
-                  { value: "quick", label: t("settings.tunnelQuick") },
-                  { value: "managed-remote", label: t("settings.tunnelManaged") },
-                ]}
-                onChange={(value) => {
+                aria-label={t("settings.tunnelMode")}
+                disabled={active || busy}
+                onValueChange={(value) => {
                   const nextMode = value as TunnelMode;
                   setMode(nextMode);
                   persistConfig({ mode: nextMode });
                 }}
-                disabled={active || busy}
-                triggerAriaLabel={t("settings.tunnelMode")}
-                triggerStyle={{ width: 160 }}
-              />
+              >
+                <SegmentedControl.Item value="quick">
+                  {t("settings.tunnelQuick")}
+                </SegmentedControl.Item>
+                <SegmentedControl.Item value="managed-remote">
+                  {t("settings.tunnelManaged")}
+                </SegmentedControl.Item>
+              </SegmentedControl.Root>
             </Flex>
             <TunnelInfoCallout>
               {mode === "quick" ? (

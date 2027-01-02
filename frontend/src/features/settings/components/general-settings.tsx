@@ -7,7 +7,7 @@
 import { Box, Flex, Text } from "@radix-ui/themes";
 import { useTranslation } from "react-i18next";
 
-import { StepperNumberInput } from "@/components";
+import { SegmentedControl, StepperNumberInput } from "@/components";
 import { LabeledSelect } from "@/components/select";
 import { supportedLanguages, type LanguageCode } from "@/i18n";
 
@@ -101,32 +101,58 @@ export function GeneralSettings({
         gap="4"
       >
         {/* 语言设置 */}
-        <LabeledSelect
-          label={t("settings.language")}
-          labelColor="gray"
-          value={settings.language}
-          options={supportedLanguages.map((lang) => ({
-            value: lang.code,
-            label: lang.name,
-          }))}
-          onChange={handleLanguageChange}
-          disabled={isSaving}
-          triggerStyle={{ width: 200 }}
-        />
+        <Flex
+          direction="column"
+          gap="2"
+        >
+          <Text
+            size="2"
+            weight="medium"
+            color="gray"
+          >
+            {t("settings.language")}
+          </Text>
+          <SegmentedControl.Root
+            value={settings.language}
+            aria-label={t("settings.language")}
+            onValueChange={handleLanguageChange}
+            disabled={isSaving}
+          >
+            {supportedLanguages.map((lang) => (
+              <SegmentedControl.Item
+                key={lang.code}
+                value={lang.code}
+              >
+                {lang.name}
+              </SegmentedControl.Item>
+            ))}
+          </SegmentedControl.Root>
+        </Flex>
 
-        <LabeledSelect
-          label={t("settings.theme")}
-          labelColor="gray"
-          value={settings.theme}
-          options={[
-            { value: "system", label: t("settings.themeSystem") },
-            { value: "light", label: t("settings.themeLight") },
-            { value: "dark", label: t("settings.themeDark") },
-          ]}
-          onChange={(value) => onSettingsChange({ ...settings, theme: value as ThemeMode })}
-          disabled={isSaving}
-          triggerStyle={{ width: 200 }}
-        />
+        <Flex
+          direction="column"
+          gap="2"
+        >
+          <Text
+            size="2"
+            weight="medium"
+            color="gray"
+          >
+            {t("settings.theme")}
+          </Text>
+          <SegmentedControl.Root
+            value={settings.theme}
+            aria-label={t("settings.theme")}
+            onValueChange={(value) => onSettingsChange({ ...settings, theme: value as ThemeMode })}
+            disabled={isSaving}
+          >
+            <SegmentedControl.Item value="system">
+              {t("settings.themeSystem")}
+            </SegmentedControl.Item>
+            <SegmentedControl.Item value="light">{t("settings.themeLight")}</SegmentedControl.Item>
+            <SegmentedControl.Item value="dark">{t("settings.themeDark")}</SegmentedControl.Item>
+          </SegmentedControl.Root>
+        </Flex>
 
         {/* 字体设置 */}
         <LabeledSelect

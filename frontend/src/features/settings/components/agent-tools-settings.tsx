@@ -8,7 +8,7 @@ import { Box, Flex, Text } from "@radix-ui/themes";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import { LabeledSelect, type SelectOption } from "@/components/select";
+import { SegmentedControl } from "@/components";
 
 import type { AgentToolMetadata, AgentToolPermissionMode, Settings } from "../lib/settings.types";
 import { PluginSourceInfo } from "./plugin-source-info";
@@ -263,7 +263,7 @@ export function AgentToolsSettings({
 }: AgentToolsSettingsProps) {
   const { t } = useTranslation();
 
-  const permissionOptions = useMemo<SelectOption[]>(
+  const permissionOptions = useMemo(
     () =>
       PERMISSION_OPTIONS.map((mode) => ({
         value: mode,
@@ -373,13 +373,25 @@ export function AgentToolsSettings({
                 </Text>
               </Flex>
 
-              <LabeledSelect
+              <SegmentedControl.Root
                 value={permissionMap.get(tool.key) ?? (tool.isReadonly ? "allow" : "ask")}
-                options={permissionOptions}
-                onChange={(value) => handlePermissionChange(tool.key, value)}
+                aria-label={
+                  TOOL_DISPLAY_KEYS[tool.key]
+                    ? t(TOOL_DISPLAY_KEYS[tool.key].name)
+                    : (tool.displayName ?? tool.key)
+                }
                 disabled={isSaving}
-                triggerStyle={{ width: 120 }}
-              />
+                onValueChange={(value) => handlePermissionChange(tool.key, value)}
+              >
+                {permissionOptions.map((option) => (
+                  <SegmentedControl.Item
+                    key={option.value}
+                    value={option.value}
+                  >
+                    {option.label}
+                  </SegmentedControl.Item>
+                ))}
+              </SegmentedControl.Root>
             </Flex>
           ))}
         </Flex>

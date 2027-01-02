@@ -30,10 +30,10 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
 import {
-  LabeledSelect,
   InfoTooltip,
   ModelIdSelect,
   ReasoningEffortSelect,
+  SegmentedControl,
   type ModelIdSelectOption,
 } from "@/components";
 import { ContextMenu, type ContextMenuItem, toast, ConfirmDialog, Spinner } from "@/components";
@@ -431,13 +431,21 @@ function AgentForm({
               </button>
             </InfoTooltip>
           </Flex>
-          <LabeledSelect
+          <SegmentedControl.Root
             value={formKind}
-            options={getAgentKindOptions()}
-            onChange={handleKindChange}
+            aria-label={t("settings.agentsKind")}
             disabled={isAgentSettingsLocked}
-            triggerStyle={{ width: "100%" }}
-          />
+            onValueChange={handleKindChange}
+          >
+            {getAgentKindOptions().map((option) => (
+              <SegmentedControl.Item
+                key={option.value}
+                value={option.value}
+              >
+                {option.label}
+              </SegmentedControl.Item>
+            ))}
+          </SegmentedControl.Root>
         </Flex>
       ) : null}
 
@@ -1618,13 +1626,21 @@ export function AgentDefinitionsSettings({
                   </button>
                 </InfoTooltip>
               </Flex>
-              <LabeledSelect
+              <SegmentedControl.Root
                 value={newKind}
-                options={getAgentKindOptions()}
-                onChange={(value) => setNewKind(value as "primary" | "subagent")}
+                aria-label={t("settings.agentsKind")}
                 disabled={isAgentSettingsLocked}
-                triggerStyle={{ width: "100%" }}
-              />
+                onValueChange={(value) => setNewKind(value as "primary" | "subagent")}
+              >
+                {getAgentKindOptions().map((option) => (
+                  <SegmentedControl.Item
+                    key={option.value}
+                    value={option.value}
+                  >
+                    {option.label}
+                  </SegmentedControl.Item>
+                ))}
+              </SegmentedControl.Root>
             </Flex>
 
             {newKind === "primary" ? (

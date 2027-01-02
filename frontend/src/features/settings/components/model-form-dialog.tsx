@@ -6,7 +6,7 @@ import { useForm, Controller, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
-import { Spinner } from "@/components";
+import { SegmentedControl, Spinner } from "@/components";
 import { ModelIdSelect } from "@/components/model-id-select";
 import { LabeledSelect } from "@/components/select";
 import type {
@@ -558,18 +558,22 @@ export function ModelFormDialog({
                   name="taskType"
                   control={control}
                   render={({ field }) => (
-                    <LabeledSelect
+                    <SegmentedControl.Root
                       value={field.value}
-                      options={[
-                        { value: "llm", label: t("models.taskTypeLLM") },
-                        { value: "embedding", label: t("models.taskTypeEmbedding") },
-                        { value: "rerank", label: t("models.taskTypeRerank") },
-                      ]}
-                      onChange={handleTaskTypeChange}
-                      triggerStyle={{ width: "100%" }}
-                      placeholder={t("models.taskTypePlaceholder")}
+                      aria-label={t("models.taskType")}
                       disabled={isAgentSettingsLocked}
-                    />
+                      onValueChange={handleTaskTypeChange}
+                    >
+                      <SegmentedControl.Item value="llm">
+                        {t("models.taskTypeLLM")}
+                      </SegmentedControl.Item>
+                      <SegmentedControl.Item value="embedding">
+                        {t("models.taskTypeEmbedding")}
+                      </SegmentedControl.Item>
+                      <SegmentedControl.Item value="rerank">
+                        {t("models.taskTypeRerank")}
+                      </SegmentedControl.Item>
+                    </SegmentedControl.Root>
                   )}
                 />
                 {errors.taskType && (

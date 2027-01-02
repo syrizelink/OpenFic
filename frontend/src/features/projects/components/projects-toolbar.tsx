@@ -4,19 +4,12 @@
  * 项目列表工具栏，包含创建、导入、搜索、排序、视图切换功能。
  */
 
-import {
-  Box,
-  Button,
-  Flex,
-  TextField,
-  DropdownMenu,
-  Tooltip,
-  SegmentedControl,
-  IconButton,
-} from "@radix-ui/themes";
+import { Box, Button, Flex, TextField, DropdownMenu, Tooltip, IconButton } from "@radix-ui/themes";
 import { Plus, Upload, Search, ArrowUpDown, LayoutGrid, List } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+
+import { SegmentedControl } from "@/components";
 
 import { useProjectsStore, type ViewMode, type SortBy } from "../store/use-projects-store";
 
@@ -136,27 +129,32 @@ export function ProjectsToolbar({
           <SegmentedControl.Root
             value={viewMode}
             onValueChange={(value) => setViewMode(value as ViewMode)}
-            size="1"
+            size="2"
+            aria-label={t("projects.viewMode")}
           >
-            <SegmentedControl.Item value="grid">
+            <SegmentedControl.Item
+              value="grid"
+              aria-label={t("projects.gridView")}
+            >
               <Tooltip content={t("projects.gridView")}>
                 <Flex
                   align="center"
                   justify="center"
-                  width="24px"
-                  height="24px"
+                  height="26px"
                 >
                   <LayoutGrid size={14} />
                 </Flex>
               </Tooltip>
             </SegmentedControl.Item>
-            <SegmentedControl.Item value="list">
+            <SegmentedControl.Item
+              value="list"
+              aria-label={t("projects.listView")}
+            >
               <Tooltip content={t("projects.listView")}>
                 <Flex
                   align="center"
                   justify="center"
-                  width="24px"
-                  height="24px"
+                  height="26px"
                 >
                   <List size={14} />
                 </Flex>
