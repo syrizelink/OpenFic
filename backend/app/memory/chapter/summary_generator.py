@@ -2,12 +2,14 @@
 """Structured summary generation using tool calls."""
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 from xml.sax.saxutils import escape
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from loguru import logger
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent_runtime.context.processors.compress import (
@@ -19,6 +21,8 @@ from app.core.errors import NotFoundError
 from app.macro.compiler import EntryInput, PromptChainCompiler
 from app.memory.summary_config import load_summary_settings
 from app.memory.chapter.summary_tools import (
+    ChapterSummaryToolArgs,
+    LongTermSummaryToolArgs,
     make_chapter_summary_tool,
     make_long_term_summary_tool,
 )
@@ -158,10 +162,57 @@ def _usage_token_count(usage: dict[str, Any] | None, fallback_text: str) -> int:
     return max(1, len(fallback_text) // 2) if fallback_text else 0
 
 
-def _first_tool_args(tool_calls: list[dict[str, Any]] | None, tool_name: str) -> dict[str, Any]:
+_FENCED_JSON_RE = re.compile(r"^```(?:[a-zA-Z0-9_-]+)?\s*\n(.*?)\n?```$", re.S)
+
+
+def _extract_json_dict_from_content(
+    content: str | None,
+    args_schema: type[BaseModel],
+) -> dict[str, Any] | None:
+    if not content:
+        return None
+    text = content.strip()
+    if not text:
+        return None
+    match = _FENCED_JSON_RE.match(text)
+    if match:
+        text = match.group(1).strip()
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    try:
+        validated = args_schema.model_validate(parsed)
+    except ValidationError:
+        return None
+    result = validated.model_dump()
+    summary = result.get("summary")
+    if not isinstance(summary, str) or not summary.strip():
+        return None
+    return result
+
+
+def _first_tool_args(
+    tool_calls: list[dict[str, Any]] | None,
+    tool_name: str,
+    args_schema: type[BaseModel],
+    *,
+    content: str | None = None,
+    finish_reason: str | None = None,
+) -> dict[str, Any]:
     for call in tool_calls or []:
         if call.get("name") == tool_name and isinstance(call.get("args"), dict):
             return call["args"]
+    fallback = _extract_json_dict_from_content(content, args_schema)
+    if fallback is not None:
+        logger.warning(
+            "模型未调用必需工具，已从纯文本 JSON 回退解析参数: tool={} finish_reason={}",
+            tool_name,
+            finish_reason,
+        )
+        return fallback
     raise ValueError(f"模型未调用必需工具: {tool_name}")
 
 
@@ -234,7 +285,13 @@ async def generate_chapter_summary_from_prompt(
             tool_calls=response.tool_calls,
             usage=response.usage,
         )
-    args = _first_tool_args(response.tool_calls, "emit_chapter_summary")
+    args = _first_tool_args(
+        response.tool_calls,
+        "emit_chapter_summary",
+        ChapterSummaryToolArgs,
+        content=response.content,
+        finish_reason=response.finish_reason,
+    )
     summary = _clean_text(args.get("summary"))
     if not summary:
         raise ValueError("章节摘要为空")
@@ -327,7 +384,13 @@ async def generate_long_term_summary_from_prompt(
             tool_calls=response.tool_calls,
             usage=response.usage,
         )
-    args = _first_tool_args(response.tool_calls, "emit_long_term_summary")
+    args = _first_tool_args(
+        response.tool_calls,
+        "emit_long_term_summary",
+        LongTermSummaryToolArgs,
+        content=response.content,
+        finish_reason=response.finish_reason,
+    )
     summary = _clean_text(args.get("summary"))
     if not summary:
         raise ValueError("远期摘要为空")
