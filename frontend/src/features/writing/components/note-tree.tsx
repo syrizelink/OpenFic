@@ -640,35 +640,52 @@ export function NoteTree({
     if (!scroller) return;
 
     const targetKey = `${scrollRequest.type}:${scrollRequest.id}`;
-    const target = scroller.querySelector<HTMLElement>(`[data-note-tree-key="${targetKey}"]`);
-    if (!target) return;
-
     let cancelled = false;
-    const animations: Animation[] = [];
-    let current: HTMLElement | null = target.parentElement;
-    while (current && current !== scroller) {
-      if (current.classList.contains("note-tree-children--animating")) {
-        animations.push(...current.getAnimations());
-      }
-      current = current.parentElement;
-    }
+    let observer: MutationObserver | null = null;
 
-    const scrollToTarget = () => {
-      if (cancelled || !target.isConnected) return;
-      target.scrollIntoView({ block: "nearest", behavior: "smooth" });
-      handledScrollKeyRef.current = scrollRequest.key;
+    const tryScrollToTarget = (): boolean => {
+      if (cancelled || handledScrollKeyRef.current === scrollRequest.key) return true;
+      const target = scroller.querySelector<HTMLElement>(`[data-note-tree-key="${targetKey}"]`);
+      if (!target) return false;
+
+      observer?.disconnect();
+      observer = null;
+
+      const animations: Animation[] = [];
+      let current: HTMLElement | null = target.parentElement;
+      while (current && current !== scroller) {
+        if (current.classList.contains("note-tree-children--animating")) {
+          animations.push(...current.getAnimations());
+        }
+        current = current.parentElement;
+      }
+
+      const scrollToTarget = () => {
+        if (cancelled || !target.isConnected) return;
+        target.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        handledScrollKeyRef.current = scrollRequest.key;
+      };
+
+      if (animations.length > 0) {
+        void Promise.allSettled(animations.map((animation) => animation.finished)).then(
+          scrollToTarget,
+        );
+      } else {
+        scrollToTarget();
+      }
+      return true;
     };
 
-    if (animations.length > 0) {
-      void Promise.allSettled(animations.map((animation) => animation.finished)).then(
-        scrollToTarget,
-      );
-    } else {
-      scrollToTarget();
+    if (!tryScrollToTarget()) {
+      observer = new MutationObserver(() => {
+        tryScrollToTarget();
+      });
+      observer.observe(scroller, { childList: true, subtree: true });
     }
 
     return () => {
       cancelled = true;
+      observer?.disconnect();
     };
   }, [scrollRequest, data]);
 
